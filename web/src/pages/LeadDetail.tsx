@@ -1,0 +1,163 @@
+import { useCallback, useEffect, useState } from 'react';
+import { useSession } from '../session';
+import { Link, useParams } from 'react-router-dom';
+import { api, formatPhone, fullName, get, type Email, type Lead, type LeadEvent, type Member, type LeadStatus } from '../api';
+import { STATUSES, statusLabel } from '../components/StatusPill';
+import DraftPanel from '../components/DraftPanel';
+import { EmailThread, EventList } from '../components/Timeline';
+import { areaInfo, timeIn } from '../lib/areaCodes';
+
+function CopyButton({ text }: { text: string }) {
+  const [done, setDone] = useState(false);
+  return (
+    <button className={`copy${done ? ' done' : ''}`} title="Copy" aria-label="Copy"
+      onClick={async () => { await navigator.clipboard.writeText(text); setDone(true); setTimeout(() => setDone(false), 1200); }}>
+      {done
+        ? <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5" /></svg>
+        : <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></svg>}
+    </button>
+  );
+}
+
+/** One row of the contact card: label on the left (right-aligned), optional copy button, value. */
+function Row({ label, value, copy }: { label: string; value: string; copy?: boolean }) {
+  return (
+    <>
+      <span className="k">{label}</span>
+      <span className="v">{copy && value ? <CopyButton text={value} /> : <span style={{ width: 22, flex: 'none' }} />}<span className="t" title={value}>{value || '-'}</span></span>
+    </>
+  );
+}
+
+function LocalTime({ tz }: { tz: string }) {
+  const [now, setNow] = useState(new Date());
+  useEffect(() => { const t = setInterval(() => setNow(new Date()), 30_000); return () => clearInterval(t); }, []);
+  return <>{timeIn(tz, now)}</>;
+}
+
+type Tab = 'overview' | 'email' | 'phone';
+
+export default function LeadDetail() {
+  const { id } = useParams();
+  const { projectId, setProjectId } = useSession();
+  const [lead, setLead] = useState<Lead | null>(null);
+  const [events, setEvents] = useState<LeadEvent[]>([]);
+  const [members, setMembers] = useState<Member[]>([]);
+  const [emails, setEmails] = useState<Email[]>([]);
+  const [tab, setTab] = useState<Tab>('overview');
+  const [error, setError] = useState('');
+  const [noteText, setNoteText] = useState('');
+  const [edit, setEdit] = useState<Partial<Lead> | null>(null);
+
+  const load = useCallback(async () => {
+    const [d, e] = await Promise.all([get(`/api/leads/${id}`), get(`/api/leads/${id}/emails`)]);
+    setLead(d.lead); setEvents(d.timeline); setMembers(d.members); setEmails(e.emails);
+  }, [id]);
+  useEffect(() => { load().catch((e) => setError(e.message)); }, [load]);
+  useEffect(() => { if (lead && lead.project_id !== projectId) setProjectId(lead.project_id); }, [lead?.project_id]);
+
+  const patch = async (p: Record<string, unknown>) => {
+    setError('');
+    try { await api('PATCH', `/api/leads/${id}`, p); await load(); return true; }
+    catch (e) { setError((e as Error).message); return false; }
+  };
+
+  const addNote = async () => {
+    if (!noteText.trim()) return;
+    await api('POST', `/api/leads/${id}/notes`, { text: noteText });
+    setNoteText('');
+    await load();
+  };
+
+  if (!lead) return error ? <div className="err">{error}</div> : null;
+  const area = areaInfo(lead.phone);
+
+  return (
+    <>
+      <div className="head">
+        <Link to="/leads" className="muted">← Leads</Link>
+      </div>
+      <div className="head">
+        <div className="avatar" style={{ width: 44, height: 44, borderRadius: 22, fontSize: 17 }}>{(lead.first_name || '?')[0].toUpperCase()}</div>
+        <div>
+          <h1>{fullName(lead)}</h1>
+          <div className="muted">{lead.vehicle_interest || 'No vehicle yet'}{lead.source ? ` · ${lead.source}` : ''}</div>
+        </div>
+        <div className="grow" />
+        <select value={lead.status} onChange={(e) => patch({ status: e.target.value as LeadStatus })}>
+          {STATUSES.map((s) => <option key={s} value={s}>{statusLabel(s)}</option>)}
+        </select>
+        <select value={lead.assigned_to ?? ''} onChange={(e) => patch({ assigned_to: e.target.value || null })}>
+          <option value="">Unassigned</option>
+          {members.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+        </select>
+        <button className="btn" onClick={() => patch({ is_spam: !lead.is_spam })}>{lead.is_spam ? 'Not spam' : 'Mark spam'}</button>
+      </div>
+      {error && <div className="err">{error}</div>}
+
+      <div className="tabs">
+        {(['overview', 'email', 'phone'] as Tab[]).map((t) => (
+          <button key={t} className={tab === t ? 'on' : ''} onClick={() => setTab(t)}>
+            {t === 'overview' ? 'Overview' : t === 'email' ? `Email${emails.length ? ` (${emails.length})` : ''}` : 'Phone'}
+          </button>
+        ))}
+      </div>
+
+      <div className="lead-grid">
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 18, minWidth: 0 }}>
+          {tab === 'phone' ? (
+            <div className="card muted">Calls and texts come in the next phase.</div>
+          ) : (
+            <>
+              <DraftPanel lead={lead} onSent={load} />
+              <div className="card">
+                <h2>{tab === 'email' ? 'Emails' : 'Timeline'}</h2>
+                {tab === 'email' ? <EmailThread emails={emails} /> : <EventList events={events} members={members} />}
+              </div>
+            </>
+          )}
+        </div>
+
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+          <div className="card">
+            <div className="row" style={{ justifyContent: 'space-between', marginBottom: 12 }}>
+              <h2 style={{ margin: 0 }}>Contact</h2>
+              {!edit && <button className="btn small" onClick={() => setEdit({ ...lead, phone: formatPhone(lead.phone) })}>Edit</button>}
+            </div>
+            {edit ? (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <label className="f">First name<input value={edit.first_name ?? ''} onChange={(e) => setEdit({ ...edit, first_name: e.target.value })} /></label>
+                <label className="f">Last name<input value={edit.last_name ?? ''} onChange={(e) => setEdit({ ...edit, last_name: e.target.value })} /></label>
+                <label className="f">Email<input value={edit.email ?? ''} onChange={(e) => setEdit({ ...edit, email: e.target.value })} /></label>
+                <label className="f">Phone<input placeholder="(123) 456-7890" value={edit.phone ?? ''} onChange={(e) => setEdit({ ...edit, phone: e.target.value })} /></label>
+                <label className="f">Vehicle<input value={edit.vehicle_interest ?? ''} onChange={(e) => setEdit({ ...edit, vehicle_interest: e.target.value })} /></label>
+                <div className="row">
+                  <button className="btn primary" onClick={async () => {
+                    const ok = await patch({ first_name: edit.first_name, last_name: edit.last_name, email: edit.email || null, phone: edit.phone || null, vehicle_interest: edit.vehicle_interest });
+                    if (ok) setEdit(null);
+                  }}>Save</button>
+                  <button className="btn" onClick={() => setEdit(null)}>Cancel</button>
+                </div>
+              </div>
+            ) : (
+              <div className="ckv">
+                <Row label="Email" value={lead.email ?? ''} copy />
+                <Row label="Phone" value={formatPhone(lead.phone)} copy />
+                {area && <Row label="State" value={area.stateName} />}
+                {area && <><span className="k">Local time</span><span className="v"><span style={{ width: 22, flex: 'none' }} /><span className="t"><LocalTime tz={area.timeZone} /></span></span></>}
+                <Row label="Vehicle" value={lead.vehicle_interest} copy />
+                <Row label="Source" value={lead.source} />
+                <Row label="Created" value={new Date(lead.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })} />
+              </div>
+            )}
+          </div>
+          <div className="card">
+            <h2>Add a note</h2>
+            <textarea rows={3} value={noteText} onChange={(e) => setNoteText(e.target.value)} placeholder="Only your team sees notes" />
+            <div className="row" style={{ marginTop: 8 }}><button className="btn" onClick={addNote} disabled={!noteText.trim()}>Save note</button></div>
+          </div>
+        </div>
+      </div>
+    </>
+  );
+}

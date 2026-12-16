@@ -1,0 +1,343 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { setup, settle } from './helpers.js';
+
+let s: Awaited<ReturnType<typeof setup>>;
+beforeEach(async () => { s = await setup(); });
+afterEach(async () => { await s.close(); });
+
+async function project(name = 'Main St Motors') {
+  const r = await s.call(s.adminAuth, 'POST', '/api/projects', { name, dealership: name, address: '1 Main St' });
+  expect(r.status).toBe(200);
+  return r.body.project as { id: string; intake_token: string };
+}
+
+async function user(email: string, projectId?: string) {
+  const r = await s.call(s.adminAuth, 'POST', '/api/users', { email, name: email.split('@')[0], password: 'user-password-1', role: 'user', projectIds: projectId ? [projectId] : [] });
+  expect(r.status).toBe(200);
+  return { user: r.body.user as { id: string }, auth: await s.login(email, 'user-password-1') };
+}
+
+const mailbox = {
+  from_name: 'Main St Motors', email: 'sales@mainst.test', smtp_host: 'smtp.test', smtp_port: 587, smtp_secure: false,
+  smtp_user: 'sales', smtp_pass: 'pw', imap_host: 'imap.test', imap_port: 993, imap_secure: true, imap_user: 'sales', imap_pass: 'pw',
+};
+
+describe('core', () => {
+  it('rejects bad login and requires login for the API', async () => {
+    const bad = await s.app.inject({ method: 'POST', url: '/api/auth/login', payload: { email: 'admin@test.com', password: 'wrong' } });
+    expect(bad.statusCode).toBe(401);
+    expect((await s.call(null, 'GET', '/api/projects')).status).toBe(401);
+  });
+
+  it('users only see their own projects; admins see all', async () => {
+    const p1 = await project('One');
+    await project('Two');
+    const u = await user('u@test.com', p1.id);
+    const mine = await s.call(u.auth, 'GET', '/api/projects');
+    expect(mine.body.projects.map((p: any) => p.name)).toEqual(['One']);
+    expect((await s.call(s.adminAuth, 'GET', '/api/projects')).body.projects).toHaveLength(2);
+    expect((await s.call(u.auth, 'GET', '/api/users')).status).toBe(403);
+    expect((await s.call(u.auth, 'DELETE', `/api/projects/${p1.id}`)).status).toBe(403);
+  });
+
+  it('copies basic templates into a new project, and deleting a copy leaves the basics', async () => {
+    const p = await project();
+    const t = await s.call(s.adminAuth, 'GET', `/api/projects/${p.id}/templates`);
+    expect(t.body.templates.length).toBe(3);
+    await s.call(s.adminAuth, 'DELETE', `/api/templates/${t.body.templates[0].id}`);
+    expect((await s.call(s.adminAuth, 'GET', `/api/projects/${p.id}/templates`)).body.templates.length).toBe(2);
+    expect((await s.call(s.adminAuth, 'GET', '/api/basic-templates')).body.templates.length).toBe(3);
+  });
+});
+
+describe('intake and leads', () => {
+  it('creates a lead, rotates assignment, and dedupes by email or phone', async () => {
+    const p = await project();
+    const a = await user('a@test.com', p.id);
+    const b = await user('b@test.com', p.id);
+    // admin created the project, so admin is a member too
+    const send = (payload: object) => s.app.inject({ method: 'POST', url: `/api/intake/${p.intake_token}`, payload });
+    const r1 = await send({ first_name: 'Maria', email: 'maria@x.com', phone: '(555) 111-2222', vehicle: '2022 Honda Civic' });
+    const r2 = await send({ name: 'Tom Ray', email: 'tom@x.com' });
+    const r3 = await send({ name: 'Ann Lee', phone: '5553334444' });
+    const r4 = await send({ name: 'Maria', phone: '555-111-2222', message: 'Still available?' });
+    expect(r1.json().created).toBe(true);
+    expect(r4.json()).toMatchObject({ created: false, leadId: r1.json().leadId });
+    const leads = (await s.call(s.adminAuth, 'GET', `/api/leads?projectId=${p.id}`)).body.leads;
+    expect(leads).toHaveLength(3);
+    const owners = new Set(leads.map((l: any) => l.assigned_to));
+    expect(owners.size).toBe(3);
+    expect(owners).toContain(a.user.id);
+    expect(owners).toContain(b.user.id);
+    const maria = leads.find((l: any) => l.email === 'maria@x.com');
+    expect(maria.phone).toBe('5551112222');
+    expect((await send({ foo: 'bar' })).statusCode).toBe(202);
+    expect((await s.app.inject({ method: 'POST', url: '/api/intake/nope', payload: {} })).statusCode).toBe(404);
+  });
+
+  it('reopens a lost lead as working, keeps a sold lead sold, and notes it', async () => {
+    const p = await project();
+    const send = (payload: object) => s.app.inject({ method: 'POST', url: `/api/intake/${p.intake_token}`, payload });
+    const lost = (await send({ name: 'L', email: 'l@x.com' })).json().leadId;
+    const sold = (await send({ name: 'S', email: 's@x.com' })).json().leadId;
+    await s.call(s.adminAuth, 'PATCH', `/api/leads/${lost}`, { status: 'lost' });
+    await s.call(s.adminAuth, 'PATCH', `/api/leads/${sold}`, { status: 'sold' });
+    await send({ email: 'l@x.com' });
+    await send({ email: 's@x.com' });
+    const l = (await s.call(s.adminAuth, 'GET', `/api/leads/${lost}`)).body;
+    const so = (await s.call(s.adminAuth, 'GET', `/api/leads/${sold}`)).body;
+    expect(l.lead.status).toBe('working');
+    expect(so.lead.status).toBe('sold');
+    expect(l.timeline.at(-1).body.note).toMatch(/Reopened as Working/);
+    expect(so.timeline.at(-1).body.note).toMatch(/stays Sold/);
+  });
+
+  it('hides leads from users outside the project', async () => {
+    const p = await project();
+    const other = await project('Other');
+    const u = await user('u@test.com', other.id);
+    const id = (await s.app.inject({ method: 'POST', url: `/api/intake/${p.intake_token}`, payload: { email: 'z@x.com' } })).json().leadId;
+    expect((await s.call(u.auth, 'GET', `/api/leads/${id}`)).status).toBe(404);
+    expect((await s.call(u.auth, 'GET', `/api/leads?projectId=${p.id}`)).body.leads).toHaveLength(0);
+    expect((await s.call(u.auth, 'GET', '/api/leads')).status).toBe(400); // always one project at a time
+  });
+
+  it('deleting a user hands their open leads to the rotation', async () => {
+    const p = await project();
+    const a = await user('a@test.com', p.id);
+    await s.call(s.adminAuth, 'PUT', `/api/projects/${p.id}/members/${s.admin.id}`, { inRotation: false });
+    const id = (await s.app.inject({ method: 'POST', url: `/api/intake/${p.intake_token}`, payload: { email: 'q@x.com' } })).json().leadId;
+    expect((await s.call(s.adminAuth, 'GET', `/api/leads/${id}`)).body.lead.assigned_to).toBe(a.user.id);
+    const b = await user('b@test.com', p.id);
+    const del = await s.call(s.adminAuth, 'DELETE', `/api/users/${a.user.id}`);
+    expect(del.body.leadsReassigned).toBe(1);
+    expect((await s.call(s.adminAuth, 'GET', `/api/leads/${id}`)).body.lead.assigned_to).toBe(b.user.id);
+  });
+});
+
+describe('AI email drafts (gate 1)', () => {
+  async function ready() {
+    const p = await project();
+    expect((await s.call(s.adminAuth, 'PUT', `/api/projects/${p.id}/mailbox`, mailbox)).status).toBe(200);
+    expect((await s.call(s.adminAuth, 'PUT', '/api/admin/ai', { provider: 'claude', apiKey: 'sk-test' })).status).toBe(200);
+    await s.call(s.adminAuth, 'PUT', `/api/projects/${p.id}/ai-guide`, { guide: 'Always offer a test drive on Saturday.' });
+    await s.call(s.adminAuth, 'PUT', `/api/projects/${p.id}/signature`, { body: 'Ada\nMain St Motors\n(555) 000-0000' });
+    await s.call(s.adminAuth, 'POST', `/api/projects/${p.id}/cars`, { year: 2022, make: 'Honda', model: 'Civic', price: 21000 });
+    // first IMAP check sets the starting point
+    await s.services.email.poll(p.id);
+    return p;
+  }
+
+  it('a new lead gets a first-email draft that follows the guide; sending adds the signature', async () => {
+    const p = await ready();
+    const id = (await s.app.inject({ method: 'POST', url: `/api/intake/${p.intake_token}`,
+      payload: { first_name: 'Maria', email: 'maria@x.com', vehicle: 'Civic', message: 'Is the Civic available?' } })).json().leadId;
+    await settle(s);
+    const prompt = s.provider.calls[0].user;
+    expect(prompt).toContain('Always offer a test drive on Saturday.');
+    expect(prompt).toContain('2022 Honda Civic ($21,000)');
+    expect(prompt).toContain('Is the Civic available?');
+    const d = await s.call(s.adminAuth, 'GET', `/api/leads/${id}/drafts`);
+    expect(d.body.drafts).toHaveLength(1);
+    expect(d.body.drafts[0]).toMatchObject({ kind: 'first', status: 'ready', subject: 'About your inquiry' });
+    expect(s.transport.sent).toHaveLength(0); // nothing goes out by itself
+
+    const draftId = d.body.drafts[0].id;
+    await s.call(s.adminAuth, 'PATCH', `/api/drafts/${draftId}`, { body: 'Edited body' });
+    const sent = await s.call(s.adminAuth, 'POST', `/api/drafts/${draftId}/send`);
+    expect(sent.status).toBe(200);
+    expect(s.transport.sent[0]).toMatchObject({ to: 'maria@x.com', subject: 'About your inquiry', text: 'Edited body\n\nAda\nMain St Motors\n(555) 000-0000' });
+    expect(s.transport.sent[0].from).toBe('"Main St Motors" <sales@mainst.test>');
+    expect((await s.call(s.adminAuth, 'POST', `/api/drafts/${draftId}/send`)).status).toBe(400); // no double send
+    const lead = (await s.call(s.adminAuth, 'GET', `/api/leads/${id}`)).body;
+    expect(lead.lead.status).toBe('working');
+    expect(lead.timeline.map((e: any) => e.kind)).toContain('email_out');
+  });
+
+  it('a customer reply gets a reply draft, threaded to their email', async () => {
+    const p = await ready();
+    const id = (await s.app.inject({ method: 'POST', url: `/api/intake/${p.intake_token}`, payload: { name: 'Maria', email: 'maria@x.com' } })).json().leadId;
+    await settle(s);
+    const first = (await s.call(s.adminAuth, 'GET', `/api/leads/${id}/drafts`)).body.drafts[0];
+    await s.call(s.adminAuth, 'POST', `/api/drafts/${first.id}/send`);
+    s.transport.inbox.push({ uid: 1, messageId: '<in-1@x.com>', inReplyTo: '<out-1@crm.test>', references: '<out-1@crm.test>',
+      fromAddr: 'Maria@X.com', toAddrs: 'sales@mainst.test', subject: 'Re: About your inquiry',
+      text: 'Can I come Saturday at 10?\n\nOn Wed, Dec 10, 2026 Sales wrote:\n> old text', html: null, date: new Date() });
+    expect(await s.services.email.poll(p.id)).toBe(1);
+    expect(await s.services.email.poll(p.id)).toBe(0); // not imported twice
+    await settle(s);
+    const drafts = (await s.call(s.adminAuth, 'GET', `/api/leads/${id}/drafts`)).body.drafts;
+    const reply = drafts.find((d: any) => d.kind === 'reply');
+    expect(reply).toMatchObject({ status: 'ready', subject: 'Re: test' });
+    expect(s.provider.calls.at(-1)!.user).toContain('Can I come Saturday at 10?');
+    expect(s.provider.calls.at(-1)!.user).not.toContain('old text');
+    await s.call(s.adminAuth, 'POST', `/api/drafts/${reply.id}/send`);
+    expect(s.transport.sent[1]).toMatchObject({ inReplyTo: '<in-1@x.com>', references: '<out-1@crm.test> <in-1@x.com>' });
+  });
+
+  it('a user can ask for a new draft with extra instructions', async () => {
+    const p = await ready();
+    await s.call(s.adminAuth, 'PUT', `/api/projects/${p.id}/ai-guide`, { auto_first_draft: false });
+    const id = (await s.app.inject({ method: 'POST', url: `/api/intake/${p.intake_token}`, payload: { email: 'k@x.com' } })).json().leadId;
+    await settle(s);
+    expect(s.provider.calls).toHaveLength(0);
+    const r = await s.call(s.adminAuth, 'POST', `/api/leads/${id}/drafts`, { instructions: 'Mention we are open Sunday' });
+    expect(r.body.draft.status).toBe('ready');
+    expect(s.provider.calls[0].user).toContain('Mention we are open Sunday');
+  });
+
+  it('AI settings never return the key, and switching provider needs a new key', async () => {
+    await s.call(s.adminAuth, 'PUT', '/api/admin/ai', { provider: 'claude', apiKey: 'sk-secret' });
+    const g = await s.call(s.adminAuth, 'GET', '/api/admin/ai');
+    expect(g.body.settings).toEqual({ provider: 'claude', model: 'claude-opus-5-5', base_url: '', has_api_key: true });
+    expect(JSON.stringify(g.body)).not.toContain('sk-secret');
+    expect((await s.call(s.adminAuth, 'PUT', '/api/admin/ai', { provider: 'openai' })).status).toBe(400);
+    expect((await s.call(s.adminAuth, 'PUT', '/api/admin/ai', { provider: 'openai', apiKey: 'sk-o' })).status).toBe(400); // needs a model
+    expect((await s.call(s.adminAuth, 'PUT', '/api/admin/ai', { provider: 'openai', apiKey: 'sk-o', model: 'some-model' })).body.settings.provider).toBe('openai');
+    const mb = await s.call(s.adminAuth, 'GET', `/api/projects/${(await project()).id}/mailbox`);
+    expect(mb.body.mailbox).toBeNull();
+  });
+});
+
+describe('global settings', () => {
+  it('default templates: untouched copies follow the admin, edited ones stay, restore brings defaults back', async () => {
+    const p = await project();
+    const u = await user('u@test.com', p.id);
+    const basics = (await s.call(s.adminAuth, 'GET', '/api/basic-templates')).body.templates;
+    const mine = (await s.call(u.auth, 'GET', `/api/projects/${p.id}/templates`)).body.templates;
+    const [a, b] = basics;
+    const copyA = mine.find((t: any) => t.copied_from === a.id);
+    const copyB = mine.find((t: any) => t.copied_from === b.id);
+    expect((await s.call(u.auth, 'PATCH', `/api/templates/${copyB.id}`, { body: 'My own wording' })).status).toBe(200);
+    expect((await s.call(u.auth, 'PATCH', `/api/templates/${a.id}`, { body: 'x' })).status).toBe(403); // defaults are admin only
+    await s.call(s.adminAuth, 'PATCH', `/api/templates/${a.id}`, { body: 'New default A' });
+    await s.call(s.adminAuth, 'PATCH', `/api/templates/${b.id}`, { body: 'New default B' });
+    let now = (await s.call(u.auth, 'GET', `/api/projects/${p.id}/templates`)).body.templates;
+    expect(now.find((t: any) => t.id === copyA.id).body).toBe('New default A');
+    expect(now.find((t: any) => t.id === copyB.id).body).toBe('My own wording');
+    await s.call(u.auth, 'POST', `/api/projects/${p.id}/templates`, { name: 'Extra', body: 'Project only' });
+    await s.call(u.auth, 'DELETE', `/api/templates/${copyA.id}`);
+    const r = await s.call(u.auth, 'POST', `/api/projects/${p.id}/templates/restore-defaults`);
+    now = r.body.templates;
+    expect(now).toHaveLength(4);
+    expect(now.find((t: any) => t.copied_from === b.id).body).toBe('New default B');
+    expect(now.some((t: any) => t.name === 'Extra')).toBe(true);
+    // another project is not touched
+    const other = await project('Other');
+    expect((await s.call(s.adminAuth, 'GET', `/api/projects/${other.id}/templates`)).body.templates).toHaveLength(3);
+  });
+
+  it('global instructions and project variables reach the AI, filled per project', async () => {
+    const p1 = await project('One');
+    const p2 = await project('Two');
+    const u = await user('u@test.com', p1.id);
+    for (const p of [p1, p2]) {
+      await s.call(s.adminAuth, 'PUT', `/api/projects/${p.id}/mailbox`, mailbox);
+      await s.services.email.poll(p.id);
+    }
+    await s.call(s.adminAuth, 'PUT', '/api/admin/ai', { provider: 'claude', apiKey: 'sk-test' });
+    expect((await s.call(u.auth, 'PUT', '/api/ai/global-instructions', { instructions: 'Mention our {{warranty}} on every car. Hours: {{hours}}.' })).status).toBe(200);
+    expect((await s.call(u.auth, 'GET', '/api/ai/global-instructions')).body.instructions).toContain('{{warranty}}');
+    const v = await s.call(u.auth, 'GET', `/api/projects/${p1.id}/variables`);
+    expect(v.body.variables.map((x: any) => x.name)).toEqual(['hours', 'warranty']);
+    await s.call(u.auth, 'PUT', `/api/projects/${p1.id}/variables`, { values: { warranty: '90-day warranty', hours: '9-7' } });
+    await s.call(s.adminAuth, 'PUT', `/api/projects/${p2.id}/variables`, { values: { warranty: '1-year warranty' } });
+    expect((await s.call(u.auth, 'PUT', `/api/projects/${p2.id}/variables`, { values: { hours: 'x' } })).status).toBe(403);
+
+    // defaults: admin sets, projects without their own value use them
+    expect((await s.call(u.auth, 'PUT', '/api/admin/default-variables', { values: { hours: 'x' } })).status).toBe(403);
+    const dv = await s.call(s.adminAuth, 'PUT', '/api/admin/default-variables', { values: { hours: '8-6 default', warranty: '' } });
+    expect(dv.body.variables).toEqual([{ name: 'hours', value: '8-6 default', used: true }, { name: 'warranty', value: '', used: true }]);
+    const v2 = (await s.call(s.adminAuth, 'GET', `/api/projects/${p2.id}/variables`)).body.variables;
+    expect(v2.find((x: any) => x.name === 'hours')).toMatchObject({ value: '', default: '8-6 default' });
+    await s.app.inject({ method: 'POST', url: `/api/intake/${p1.intake_token}`, payload: { email: 'a@x.com' } });
+    await settle(s);
+    expect(s.provider.calls[0].user).toContain('Mention our 90-day warranty on every car. Hours: 9-7.');
+    await s.app.inject({ method: 'POST', url: `/api/intake/${p2.intake_token}`, payload: { email: 'b@x.com' } });
+    await settle(s);
+    const second = s.provider.calls[1].user;
+    expect(second).toContain('Mention our 1-year warranty on every car. Hours: 8-6 default.');
+    expect(second).not.toContain('90-day');
+  });
+
+  it('AI link: custom provider needs a https link, key and model, and strips /chat/completions', async () => {
+    expect((await s.call(s.adminAuth, 'PUT', '/api/admin/ai', { provider: 'custom', apiKey: 'k', model: 'm' })).status).toBe(400);
+    const r = await s.call(s.adminAuth, 'PUT', '/api/admin/ai', { provider: 'custom', baseUrl: 'https://api.example.com/v1/chat/completions/', apiKey: 'k', model: 'vendor/model-1' });
+    expect(r.body.settings).toEqual({ provider: 'custom', model: 'vendor/model-1', base_url: 'https://api.example.com/v1', has_api_key: true });
+    // changing only the model keeps the link and key
+    const r2 = await s.call(s.adminAuth, 'PUT', '/api/admin/ai', { provider: 'custom', model: 'vendor/model-2' });
+    expect(r2.body.settings).toMatchObject({ model: 'vendor/model-2', base_url: 'https://api.example.com/v1', has_api_key: true });
+    expect((await s.call(s.adminAuth, 'POST', '/api/admin/ai/test')).body.ok).toBe(true);
+  });
+});
+
+describe('car photos', () => {
+  const sharpLib = async () => (await import('sharp')).default;
+  async function upload(carId: string, files: { name: string; data: Buffer }[], auth = s.adminAuth) {
+    const boundary = '----crmtest';
+    const parts = files.map((f) => Buffer.concat([
+      Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${f.name}"\r\nContent-Type: application/octet-stream\r\n\r\n`),
+      f.data, Buffer.from('\r\n')]));
+    const body = Buffer.concat([...parts, Buffer.from(`--${boundary}--\r\n`)]);
+    const r = await s.app.inject({ method: 'POST', url: `/api/cars/${carId}/photos`, payload: body,
+      headers: { cookie: auth.cookie, 'content-type': `multipart/form-data; boundary=${boundary}` } });
+    return { status: r.statusCode, body: r.json() };
+  }
+  const png = async (w: number, h: number) => (await sharpLib())({ create: { width: w, height: h, channels: 3, background: '#3366cc' } }).png().toBuffer();
+
+  it('uploads, shrinks, previews, attaches to the first email draft, and stays in its project', async () => {
+    const p = await project();
+    await s.call(s.adminAuth, 'PUT', `/api/projects/${p.id}/mailbox`, mailbox);
+    await s.services.email.poll(p.id);
+    await s.call(s.adminAuth, 'PUT', '/api/admin/ai', { provider: 'claude', apiKey: 'sk-test' });
+    const civic = (await s.call(s.adminAuth, 'POST', `/api/projects/${p.id}/cars`, { year: 2022, make: 'Honda', model: 'Civic', trim: 'EX' })).body.car;
+    await s.call(s.adminAuth, 'POST', `/api/projects/${p.id}/cars`, { year: 2021, make: 'Toyota', model: 'Camry' });
+    const up = await upload(civic.id, [{ name: 'front.png', data: await png(4000, 3000) }, { name: 'side.png', data: await png(800, 600) }]);
+    expect(up.status).toBe(200);
+    expect(up.body.photos).toHaveLength(2);
+    expect(up.body.photos[0]).toMatchObject({ file_name: 'front.jpg', width: 1600, height: 1200, mime: 'image/jpeg' });
+    expect((await upload(civic.id, [{ name: 'bad.png', data: Buffer.from('not an image') }])).status).toBe(400);
+    const thumb = await s.app.inject({ method: 'GET', url: `/api/car-photos/${up.body.photos[0].id}?size=thumb`, headers: { cookie: s.adminAuth.cookie } });
+    expect(thumb.headers['content-type']).toBe('image/jpeg');
+    expect((await (await sharpLib())(thumb.rawPayload).metadata()).width).toBe(320);
+
+    const id = (await s.app.inject({ method: 'POST', url: `/api/intake/${p.intake_token}`,
+      payload: { email: 'm@x.com', vehicle: 'Honda Civic 2022', message: 'Pictures?' } })).json().leadId;
+    await settle(s);
+    expect(s.provider.calls[0].user).toContain('2 photos of the 2022 Honda Civic EX');
+    const draft = (await s.call(s.adminAuth, 'GET', `/api/leads/${id}/drafts`)).body.drafts[0];
+    expect(draft.photo_ids).toEqual(up.body.photos.map((x: any) => x.id));
+    // user removes one photo, then sends
+    await s.call(s.adminAuth, 'PATCH', `/api/drafts/${draft.id}`, { photo_ids: [draft.photo_ids[1]] });
+    await s.call(s.adminAuth, 'POST', `/api/drafts/${draft.id}/send`);
+    expect(s.transport.sent[0].attachments!.map((a) => a.filename)).toEqual(['side.jpg']);
+    const emails = (await s.call(s.adminAuth, 'GET', `/api/leads/${id}/emails`)).body.emails;
+    expect(emails[0].attachments[0]).toMatchObject({ filename: 'side.jpg' });
+
+    // another project can't see, attach or open these photos
+    const other = await project('Other');
+    const u = await user('u@test.com', other.id);
+    expect((await s.call(u.auth, 'GET', `/api/car-photos/${up.body.photos[0].id}`)).status).toBe(403);
+    expect((await upload(civic.id, [{ name: 'x.png', data: await png(10, 10) }], u.auth)).status).toBe(403);
+    const lead2 = (await s.app.inject({ method: 'POST', url: `/api/intake/${other.intake_token}`, payload: { email: 'o@x.com' } })).json().leadId;
+    await settle(s);
+    await s.call(s.adminAuth, 'PUT', `/api/projects/${other.id}/mailbox`, mailbox);
+    const sent = await s.call(u.auth, 'POST', `/api/leads/${lead2}/emails`, { subject: 'Hi', text: 'Hello', photoIds: [up.body.photos[0].id] });
+    expect(sent.status).toBe(200);
+    expect(s.transport.sent.at(-1)!.attachments).toEqual([]);
+
+    // deleting the car removes its photos
+    await s.call(s.adminAuth, 'DELETE', `/api/cars/${civic.id}`);
+    expect((await s.call(s.adminAuth, 'GET', `/api/projects/${p.id}/car-photos`)).body.photos).toHaveLength(0);
+  });
+
+  it('matches the asked-about car only when make and model, or model and year, fit', async () => {
+    const p = await project();
+    await s.call(s.adminAuth, 'POST', `/api/projects/${p.id}/cars`, { year: 2022, make: 'Honda', model: 'Civic' });
+    const inv = s.services.inventory;
+    expect((await inv.matchCar(p.id, 'honda civic'))?.model).toBe('Civic');
+    expect((await inv.matchCar(p.id, '2022 Civic'))?.model).toBe('Civic');
+    expect(await inv.matchCar(p.id, 'Honda Accord')).toBeNull();
+    expect(await inv.matchCar(p.id, 'Civic')).toBeNull();
+  });
+});

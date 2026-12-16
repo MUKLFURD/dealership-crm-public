@@ -1,0 +1,109 @@
+import Fastify, { type FastifyInstance } from 'fastify';
+import cookie from '@fastify/cookie';
+import formbody from '@fastify/formbody';
+import multipart from '@fastify/multipart';
+import fstatic from '@fastify/static';
+import { existsSync } from 'node:fs';
+import type { Sql } from './db.js';
+import type { Config } from './config.js';
+import { EventBus } from './shared/events.js';
+import { SecretBox } from './shared/crypto.js';
+import { HttpError } from './shared/errors.js';
+import { SESSION_COOKIE } from './shared/http.js';
+import { CoreService } from './modules/core/service.js';
+import { coreRoutes } from './modules/core/routes.js';
+import { LeadsService } from './modules/leads/service.js';
+import { leadsRoutes } from './modules/leads/routes.js';
+import { IntakeService } from './modules/intake/service.js';
+import { intakeRoutes } from './modules/intake/routes.js';
+import { TemplatesService } from './modules/templates/service.js';
+import { templatesRoutes } from './modules/templates/routes.js';
+import { InventoryService } from './modules/inventory/service.js';
+import { inventoryRoutes } from './modules/inventory/routes.js';
+import { EmailService } from './modules/email/service.js';
+import { emailRoutes } from './modules/email/routes.js';
+import { realTransport, type MailTransport } from './modules/email/transport.js';
+import { AiService } from './modules/ai/service.js';
+import { aiRoutes } from './modules/ai/routes.js';
+import type { LlmProvider, ProviderName } from './modules/ai/providers.js';
+
+export interface AppDeps {
+  sql: Sql;
+  config: Config;
+  transport?: MailTransport;
+  providerFactory?: (s: { provider: ProviderName; model: string; apiKey: string }) => LlmProvider;
+  logger?: boolean;
+  webDir?: string;
+}
+
+export interface Services {
+  events: EventBus; core: CoreService; leads: LeadsService; intake: IntakeService; templates: TemplatesService;
+  inventory: InventoryService; email: EmailService; ai: AiService;
+}
+
+/** Wires the modules together. Each module only gets the services it needs. */
+export async function buildApp(deps: AppDeps): Promise<{ app: FastifyInstance; services: Services }> {
+  const { sql, config } = deps;
+  const app = Fastify({ logger: deps.logger ?? false, bodyLimit: 2 * 1024 * 1024, trustProxy: true });
+  const events = new EventBus((m, e) => app.log.error({ err: e }, m));
+  const box = new SecretBox(config.appSecret);
+
+  const core = new CoreService(sql, events);
+  const leads = new LeadsService(sql, events, core);
+  const intake = new IntakeService(sql, events, leads);
+  const templates = new TemplatesService(sql, events);
+  const inventory = new InventoryService(sql, config.uploadDir);
+  const email = new EmailService(sql, events, box, leads, deps.transport ?? realTransport);
+  const ai = new AiService(sql, events, box, core, leads, email, templates, inventory, deps.providerFactory);
+
+  await app.register(cookie);
+  await app.register(formbody);
+  await app.register(multipart);
+
+  app.decorateRequest('user', null);
+  app.addHook('onRequest', async (req) => {
+    if (req.url.startsWith('/api/')) req.user = await core.userForToken(req.cookies[SESSION_COOKIE]);
+  });
+
+  // Simple CSRF guard: browsers send Origin on cross-site POSTs; reject ones from other sites (the intake webhook is exempt).
+  const allowedOrigin = new URL(config.publicUrl).origin;
+  app.addHook('onRequest', async (req, reply) => {
+    if (req.method === 'GET' || req.method === 'HEAD' || req.url.startsWith('/api/intake/')) return;
+    const origin = req.headers.origin;
+    if (origin && origin !== allowedOrigin && !origin.startsWith('http://localhost')) {
+      return reply.code(403).send({ error: 'Bad origin' });
+    }
+  });
+
+  app.setErrorHandler((err, req, reply) => {
+    if (err instanceof HttpError) return reply.code(err.statusCode).send({ error: err.message });
+    const status = (err as { statusCode?: number }).statusCode;
+    if (status && status < 500) return reply.code(status).send({ error: (err as Error).message });
+    req.log.error(err);
+    return reply.code(500).send({ error: 'Something went wrong' });
+  });
+
+  app.get('/api/health', async () => {
+    await sql`select 1`;
+    return { ok: true };
+  });
+
+  coreRoutes(app, core, { secureCookies: config.publicUrl.startsWith('https://'), publicUrl: config.publicUrl });
+  leadsRoutes(app, leads, core);
+  intakeRoutes(app, intake, core);
+  templatesRoutes(app, templates, core);
+  inventoryRoutes(app, inventory, core);
+  emailRoutes(app, email, core, leads, (projectId, ids) => inventory.attachments(projectId, ids));
+  aiRoutes(app, ai, core, templates, leads);
+
+  // Serve the built web app, with client-side routing.
+  if (deps.webDir && existsSync(deps.webDir)) {
+    await app.register(fstatic, { root: deps.webDir, wildcard: false });
+    app.setNotFoundHandler((req, reply) => {
+      if (req.url.startsWith('/api/')) return reply.code(404).send({ error: 'Not found' });
+      return reply.sendFile('index.html');
+    });
+  }
+
+  return { app, services: { events, core, leads, intake, templates, inventory, email, ai } };
+}

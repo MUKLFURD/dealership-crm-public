@@ -1,0 +1,133 @@
+import type { FastifyInstance } from 'fastify';
+import { z } from 'zod';
+import type { CoreService } from './service.js';
+import { idParam, parse, requireAdmin, requireUser, SESSION_COOKIE } from '../../shared/http.js';
+import { notFound } from '../../shared/errors.js';
+
+const projectBody = z.object({
+  name: z.string().min(1).max(120),
+  dealership: z.string().max(200).optional(),
+  website: z.string().max(300).optional(),
+  address: z.string().max(300).optional(),
+});
+
+export function coreRoutes(app: FastifyInstance, core: CoreService, opts: { secureCookies: boolean; publicUrl: string }) {
+  app.post('/api/auth/login', async (req, reply) => {
+    const body = parse(z.object({ email: z.string(), password: z.string() }), req.body);
+    const r = await core.login(body.email, body.password);
+    if (!r) return reply.code(401).send({ error: 'Wrong email or password' });
+    reply.setCookie(SESSION_COOKIE, r.token, {
+      path: '/', httpOnly: true, sameSite: 'lax', secure: opts.secureCookies, maxAge: 14 * 86400,
+    });
+    await core.audit(r.user.id, 'login');
+    return { user: r.user };
+  });
+
+  app.post('/api/auth/logout', async (req, reply) => {
+    const token = req.cookies[SESSION_COOKIE];
+    if (token) await core.logout(token);
+    reply.clearCookie(SESSION_COOKIE, { path: '/' });
+    return { ok: true };
+  });
+
+  app.get('/api/me', async (req) => {
+    const user = requireUser(req);
+    const projects = await core.projectsFor(user);
+    return { user, projects: projects.map((p) => ({ id: p.id, name: p.name })) };
+  });
+
+  // ---- users (admin) ----
+  app.get('/api/users', async (req) => {
+    requireAdmin(req);
+    return { users: await core.listUsers() };
+  });
+
+  app.post('/api/users', async (req) => {
+    const admin = requireAdmin(req);
+    const body = parse(z.object({
+      email: z.string(), name: z.string().min(1), password: z.string().min(10), role: z.enum(['admin', 'user']),
+      projectIds: z.array(z.uuid()).optional(),
+    }), req.body);
+    const user = await core.createUser(body);
+    for (const pid of body.projectIds ?? []) await core.addMember(pid, user.id);
+    await core.audit(admin.id, 'user.create', user.id);
+    return { user };
+  });
+
+  app.patch('/api/users/:id', async (req) => {
+    const admin = requireAdmin(req);
+    const { id } = parse(idParam, req.params);
+    const body = parse(z.object({
+      name: z.string().min(1).optional(), role: z.enum(['admin', 'user']).optional(),
+      active: z.boolean().optional(), password: z.string().min(10).optional(),
+    }), req.body);
+    const user = await core.updateUser(id, body);
+    await core.audit(admin.id, 'user.update', id, { ...body, password: body.password ? '***' : undefined });
+    return { user };
+  });
+
+  // ---- projects ----
+  app.get('/api/projects', async (req) => {
+    const user = requireUser(req);
+    const projects = await core.projectsFor(user);
+    return {
+      projects: projects.map((p) => ({
+        ...p,
+        intake_url: `${opts.publicUrl}/api/intake/${p.intake_token}`,
+      })),
+    };
+  });
+
+  app.post('/api/projects', async (req) => {
+    const user = requireUser(req);
+    const body = parse(projectBody, req.body);
+    const project = await core.createProject(user, body);
+    await core.audit(user.id, 'project.create', project.id);
+    return { project };
+  });
+
+  app.get('/api/projects/:id', async (req) => {
+    const user = requireUser(req);
+    const { id } = parse(idParam, req.params);
+    await core.assertProjectAccess(user, id);
+    const project = await core.getProject(id);
+    if (!project) throw notFound();
+    return {
+      project: { ...project, intake_url: `${opts.publicUrl}/api/intake/${project.intake_token}` },
+      members: await core.members(id),
+    };
+  });
+
+  app.patch('/api/projects/:id', async (req) => {
+    const user = requireUser(req);
+    const { id } = parse(idParam, req.params);
+    await core.assertProjectAccess(user, id);
+    const project = await core.updateProject(id, parse(projectBody.partial(), req.body));
+    return { project };
+  });
+
+  app.delete('/api/projects/:id', async (req) => {
+    const admin = requireAdmin(req);
+    const { id } = parse(idParam, req.params);
+    await core.deleteProject(id);
+    await core.audit(admin.id, 'project.delete', id);
+    return { ok: true };
+  });
+
+  app.put('/api/projects/:id/members/:userId', async (req) => {
+    const admin = requireAdmin(req);
+    const p = parse(z.object({ id: z.uuid(), userId: z.uuid() }), req.params);
+    const body = parse(z.object({ inRotation: z.boolean().default(true) }), req.body ?? {});
+    await core.addMember(p.id, p.userId, body.inRotation);
+    await core.audit(admin.id, 'project.member.add', p.id, { userId: p.userId });
+    return { members: await core.members(p.id) };
+  });
+
+  app.delete('/api/projects/:id/members/:userId', async (req) => {
+    const admin = requireAdmin(req);
+    const p = parse(z.object({ id: z.uuid(), userId: z.uuid() }), req.params);
+    await core.removeMember(p.id, p.userId);
+    await core.audit(admin.id, 'project.member.remove', p.id, { userId: p.userId });
+    return { members: await core.members(p.id) };
+  });
+}

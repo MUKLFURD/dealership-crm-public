@@ -1,0 +1,58 @@
+import type { FastifyInstance } from 'fastify';
+import { z } from 'zod';
+import type { LeadsService } from './service.js';
+import { LEAD_STATUSES } from './service.js';
+import type { CoreService } from '../core/service.js';
+import { idParam, parse, requireAdmin, requireUser } from '../../shared/http.js';
+import { badRequest } from '../../shared/errors.js';
+
+const statusEnum = z.enum(LEAD_STATUSES as [string, ...string[]]);
+
+export function leadsRoutes(app: FastifyInstance, leads: LeadsService, core: CoreService) {
+  app.get('/api/leads', async (req) => {
+    const user = requireUser(req);
+    const q = parse(z.object({
+      projectId: z.uuid(), status: statusEnum.optional(), assignedTo: z.uuid().optional(),
+      q: z.string().max(100).optional(), spam: z.enum(['true', 'false']).optional(),
+      limit: z.coerce.number().int().min(1).max(200).optional(), offset: z.coerce.number().int().min(0).optional(),
+    }), req.query);
+    return leads.list(user, { ...q, status: q.status as any, spam: q.spam === 'true' });
+  });
+
+  app.get('/api/leads/:id', async (req) => {
+    const user = requireUser(req);
+    const { id } = parse(idParam, req.params);
+    const lead = await leads.getForUser(user, id);
+    return { lead, timeline: await leads.timeline(id), members: await core.members(lead.project_id) };
+  });
+
+  app.patch('/api/leads/:id', async (req) => {
+    const user = requireUser(req);
+    const { id } = parse(idParam, req.params);
+    const body = parse(z.object({
+      first_name: z.string().max(100).optional(), last_name: z.string().max(100).optional(),
+      email: z.string().max(200).nullable().optional(), phone: z.string().max(30).nullable().optional(),
+      status: statusEnum.optional(), assigned_to: z.uuid().nullable().optional(),
+      vehicle_interest: z.string().max(300).optional(), is_spam: z.boolean().optional(),
+    }), req.body);
+    return { lead: await leads.update(user, id, body as any) };
+  });
+
+  app.post('/api/leads/:id/notes', async (req) => {
+    const user = requireUser(req);
+    const { id } = parse(idParam, req.params);
+    const body = parse(z.object({ text: z.string().min(1).max(5000) }), req.body);
+    return { event: await leads.addNote(user, id, body.text) };
+  });
+
+  /** Lives here because deleting a user first hands their open leads to the rotation. */
+  app.delete('/api/users/:id', async (req) => {
+    const admin = requireAdmin(req);
+    const { id } = parse(idParam, req.params);
+    if (id === admin.id) throw badRequest('You cannot delete yourself');
+    const moved = await leads.reassignOpenLeadsOf(id);
+    await core.deleteUser(id);
+    await core.audit(admin.id, 'user.delete', id, { leadsReassigned: moved });
+    return { ok: true, leadsReassigned: moved };
+  });
+}

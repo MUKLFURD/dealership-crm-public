@@ -1,0 +1,75 @@
+import { useEffect, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { formatPhone, fullName, get, when, type Lead } from '../api';
+import { useSession } from '../session';
+import StatusPill, { STATUSES, statusLabel } from '../components/StatusPill';
+
+export default function Leads() {
+  const { projects, user, projectId } = useSession();
+  const nav = useNavigate();
+  const [params, setParams] = useSearchParams();
+  const [data, setData] = useState<{ leads: Lead[]; total: number } | null>(null);
+  const [error, setError] = useState('');
+  const [q, setQ] = useState(params.get('q') ?? '');
+  const status = params.get('status') ?? '';
+  const mine = params.get('mine') === '1';
+  const spam = params.get('spam') === '1';
+
+  const set = (k: string, v: string) => { const p = new URLSearchParams(params); if (v) p.set(k, v); else p.delete(k); setParams(p, { replace: true }); };
+
+  useEffect(() => {
+    if (!projectId) return;
+    const p = new URLSearchParams();
+    p.set('projectId', projectId);
+    if (status) p.set('status', status);
+    if (mine) p.set('assignedTo', user.id);
+    if (spam) p.set('spam', 'true');
+    if (params.get('q')) p.set('q', params.get('q')!);
+    get(`/api/leads?${p}`).then(setData, (e) => setError(e.message));
+  }, [projectId, status, mine, spam, params, user.id]);
+
+  if (!projectId) return <div className="empty">You are not in any project yet. Ask an admin to add you.</div>;
+
+  return (
+    <>
+      <div className="head">
+        <h1>Leads</h1>
+        <span className="muted">{projects.find((p) => p.id === projectId)?.name}</span>
+        <span className="muted">{data ? `${data.total} total` : ''}</span>
+        <div className="grow" />
+        <form onSubmit={(e) => { e.preventDefault(); set('q', q.trim()); }}>
+          <input placeholder="Search name, email or phone" value={q} onChange={(e) => setQ(e.target.value)} style={{ width: 260 }} />
+        </form>
+      </div>
+      <div className="row">
+        <select value={status} onChange={(e) => set('status', e.target.value)}>
+          <option value="">Any status</option>
+          {STATUSES.map((s) => <option key={s} value={s}>{statusLabel(s)}</option>)}
+        </select>
+        <label className="row muted"><input type="checkbox" checked={mine} onChange={(e) => set('mine', e.target.checked ? '1' : '')} style={{ height: 'auto' }} /> Only mine</label>
+        <label className="row muted"><input type="checkbox" checked={spam} onChange={(e) => set('spam', e.target.checked ? '1' : '')} style={{ height: 'auto' }} /> Spam</label>
+      </div>
+      {error && <div className="err">{error}</div>}
+      <div className="card" style={{ padding: 0, overflow: 'auto' }}>
+        {data && data.leads.length === 0 ? (
+          <div className="empty">No leads yet. New inquiries from your website show up here.</div>
+        ) : (
+          <table>
+            <thead><tr><th>Name</th><th>Vehicle</th><th>Contact</th><th>Status</th><th>Last activity</th></tr></thead>
+            <tbody>
+              {data?.leads.map((l) => (
+                <tr key={l.id} className="click" onClick={() => nav(`/leads/${l.id}`)}>
+                  <td style={{ fontWeight: 600 }}>{fullName(l)}</td>
+                  <td>{l.vehicle_interest || <span className="muted">-</span>}</td>
+                  <td><div>{l.email}</div><div className="muted">{formatPhone(l.phone)}</div></td>
+                  <td><StatusPill status={l.status} /></td>
+                  <td className="muted">{when(l.last_activity_at)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+    </>
+  );
+}

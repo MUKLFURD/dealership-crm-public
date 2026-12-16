@@ -1,0 +1,68 @@
+import type { FastifyInstance } from 'fastify';
+import { z } from 'zod';
+import type { Attachment, EmailService } from './service.js';
+import type { CoreService } from '../core/service.js';
+import type { LeadsService } from '../leads/service.js';
+import { idParam, parse, requireUser } from '../../shared/http.js';
+
+const mailboxBody = z.object({
+  from_name: z.string().max(100).default(''), email: z.string().max(200),
+  smtp_host: z.string().min(1), smtp_port: z.number().int().min(1).max(65535), smtp_secure: z.boolean(),
+  smtp_user: z.string().min(1), smtp_pass: z.string().optional(),
+  imap_host: z.string().min(1), imap_port: z.number().int().min(1).max(65535), imap_secure: z.boolean(),
+  imap_user: z.string().min(1), imap_pass: z.string().optional(),
+  enabled: z.boolean().default(true),
+});
+
+export function emailRoutes(app: FastifyInstance, email: EmailService, core: CoreService, leads: LeadsService,
+  photosAsAttachments: (projectId: string, ids: string[]) => Promise<Attachment[]>) {
+  app.get('/api/projects/:id/mailbox', async (req) => {
+    const user = requireUser(req);
+    const { id } = parse(idParam, req.params);
+    await core.assertProjectAccess(user, id);
+    return { mailbox: await email.mailbox(id) };
+  });
+
+  app.put('/api/projects/:id/mailbox', async (req) => {
+    const user = requireUser(req);
+    const { id } = parse(idParam, req.params);
+    await core.assertProjectAccess(user, id);
+    const mailbox = await email.saveMailbox(id, parse(mailboxBody, req.body));
+    await core.audit(user.id, 'mailbox.save', id);
+    return { mailbox };
+  });
+
+  app.post('/api/projects/:id/mailbox/test', async (req) => {
+    const user = requireUser(req);
+    const { id } = parse(idParam, req.params);
+    await core.assertProjectAccess(user, id);
+    return email.testMailbox(id);
+  });
+
+  app.post('/api/projects/:id/mailbox/check', async (req) => {
+    const user = requireUser(req);
+    const { id } = parse(idParam, req.params);
+    await core.assertProjectAccess(user, id);
+    return { received: await email.poll(id) };
+  });
+
+  app.get('/api/leads/:id/emails', async (req) => {
+    const user = requireUser(req);
+    const { id } = parse(idParam, req.params);
+    await leads.getForUser(user, id);
+    return { emails: await email.forLead(id) };
+  });
+
+  /** Send without a draft (user typed it themselves). */
+  app.post('/api/leads/:id/emails', async (req) => {
+    const user = requireUser(req);
+    const { id } = parse(idParam, req.params);
+    const lead = await leads.getForUser(user, id);
+    const body = parse(z.object({
+      subject: z.string().min(1).max(300), text: z.string().min(1).max(50000), replyToEmailId: z.uuid().nullable().optional(),
+      photoIds: z.array(z.uuid()).max(30).optional(),
+    }), req.body);
+    const attachments = await photosAsAttachments(lead.project_id, body.photoIds ?? []);
+    return { email: await email.sendToLead(lead, user.id, { ...body, attachments }) };
+  });
+}

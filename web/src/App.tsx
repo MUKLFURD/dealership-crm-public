@@ -1,0 +1,77 @@
+import { useCallback, useEffect, useState } from 'react';
+import { NavLink, Navigate, Route, Routes } from 'react-router-dom';
+import { api, ApiError, get, type ProjectRef, type User } from './api';
+import { SessionContext } from './session';
+import Login from './pages/Login';
+import Leads from './pages/Leads';
+import LeadDetail from './pages/LeadDetail';
+import Projects from './pages/Projects';
+import ProjectSettings from './pages/ProjectSettings';
+import Admin from './pages/Admin';
+import ClockStrip from './components/ClockStrip';
+
+export default function App() {
+  const [state, setState] = useState<{ user: User; projects: ProjectRef[] } | null | 'loading'>('loading');
+
+  const reload = useCallback(async () => {
+    try {
+      setState(await get('/api/me'));
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 401) setState(null);
+      else throw e;
+    }
+  }, []);
+  useEffect(() => { reload(); }, [reload]);
+  const [chosen, setChosen] = useState<string | null>(() => localStorage.getItem('crm_project'));
+  const setProjectId = (id: string) => { localStorage.setItem('crm_project', id); setChosen(id); };
+
+  if (state === 'loading') return null;
+  if (!state) return <Login onDone={reload} />;
+  const { user, projects } = state;
+  const projectId = projects.find((p) => p.id === chosen)?.id ?? projects[0]?.id ?? null;
+
+  const logout = async () => { await api('POST', '/api/auth/logout'); setState(null); };
+
+  return (
+    <SessionContext.Provider value={{ ...state, reload, projectId, setProjectId }}>
+      <div className="shell">
+        <aside className="side">
+          <div className="brand"><div className="logo">D</div>Dealership CRM</div>
+          {projects.length > 0 && (
+            <label className="f" style={{ padding: '0 6px', fontSize: 12 }}>Project
+              <select value={projectId ?? ''} onChange={(e) => setProjectId(e.target.value)}>
+                {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+              </select>
+            </label>
+          )}
+          <nav className="nav">
+            <NavLink to="/leads">Leads</NavLink>
+            {projectId && <NavLink to={`/projects/${projectId}`}>Project settings</NavLink>}
+            <NavLink to="/projects" end>All projects</NavLink>
+            {user.role === 'admin' && <NavLink to="/admin">Admin</NavLink>}
+          </nav>
+          <div className="me">
+            <div className="avatar">{user.name[0]?.toUpperCase()}</div>
+            <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0, flex: 1 }}>
+              <span style={{ fontSize: 14, fontWeight: 600 }}>{user.name}</span>
+              <span className="muted" style={{ fontSize: 12 }}>{user.role === 'admin' ? 'Admin' : 'User'}</span>
+            </div>
+            <button className="btn small" onClick={logout}>Log out</button>
+          </div>
+        </aside>
+        <main className="main">
+          <Routes>
+            <Route path="/" element={<Navigate to="/leads" replace />} />
+            <Route path="/leads" element={<Leads />} />
+            <Route path="/leads/:id" element={<LeadDetail />} />
+            <Route path="/projects" element={<Projects />} />
+            <Route path="/projects/:id" element={<ProjectSettings />} />
+            {user.role === 'admin' && <Route path="/admin" element={<Admin />} />}
+            <Route path="*" element={<div className="empty">Page not found</div>} />
+          </Routes>
+        </main>
+        <ClockStrip />
+      </div>
+    </SessionContext.Provider>
+  );
+}

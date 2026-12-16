@@ -1,0 +1,39 @@
+import { resolve } from 'node:path';
+import { loadConfig } from './config.js';
+import { createDb } from './db.js';
+import { migrate } from './migrate.js';
+import { buildApp } from './app.js';
+
+const config = loadConfig();
+const sql = createDb(config.databaseUrl);
+await migrate(sql);
+
+const { app, services } = await buildApp({
+  sql, config, logger: true, webDir: resolve(process.env.WEB_DIR ?? '../web/dist'),
+});
+
+// First start: create the admin account from the environment.
+if (config.bootstrapAdmin && (await services.core.countUsers()) === 0) {
+  await services.core.createUser({ ...config.bootstrapAdmin, name: 'Admin', role: 'admin' });
+  app.log.info(`Created admin ${config.bootstrapAdmin.email}`);
+}
+
+// Check every project mailbox for replies.
+let polling = false;
+const timer = setInterval(async () => {
+  if (polling) return;
+  polling = true;
+  try { await services.email.pollAll(); } catch (e) { app.log.error(e, 'mail poll failed'); } finally { polling = false; }
+}, config.imapPollSeconds * 1000);
+
+const shutdown = async () => {
+  clearInterval(timer);
+  await app.close();
+  await services.ai.idle();
+  await sql.end();
+  process.exit(0);
+};
+process.on('SIGTERM', shutdown);
+process.on('SIGINT', shutdown);
+
+await app.listen({ port: config.port, host: '0.0.0.0' });

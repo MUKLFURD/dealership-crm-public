@@ -1,0 +1,52 @@
+/** Small fetch wrapper. Every page talks to the server only through this. */
+export class ApiError extends Error {
+  constructor(public status: number, message: string) { super(message); }
+}
+
+export async function api<T = any>(method: string, url: string, body?: unknown): Promise<T> {
+  const res = await fetch(url, {
+    method,
+    credentials: 'same-origin',
+    headers: body !== undefined ? { 'content-type': 'application/json' } : {},
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+  const data = res.status === 204 ? null : await res.json().catch(() => null);
+  if (!res.ok) throw new ApiError(res.status, data?.error ?? `Request failed (${res.status})`);
+  return data as T;
+}
+
+export const get = <T = any>(url: string) => api<T>('GET', url);
+
+export type Role = 'admin' | 'user';
+export interface User { id: string; email: string; name: string; role: Role; active: boolean }
+export interface ProjectRef { id: string; name: string }
+export type LeadStatus = 'new' | 'working' | 'appointment' | 'sold' | 'lost';
+export interface Lead {
+  id: string; project_id: string; first_name: string; last_name: string; email: string | null; phone: string | null;
+  status: LeadStatus; assigned_to: string | null; source: string; vehicle_interest: string; is_spam: boolean;
+  created_at: string; last_activity_at: string;
+}
+export interface LeadEvent { id: number; kind: string; body: Record<string, any>; user_id: string | null; created_at: string }
+export interface Email {
+  id: string; direction: 'in' | 'out'; from_addr: string; to_addrs: string; subject: string; text_body: string;
+  sent_by: string | null; created_at: string;
+  attachments?: { filename: string; size: number; photoId?: string }[];
+}
+export interface Draft {
+  id: string; kind: 'first' | 'reply'; status: 'generating' | 'ready' | 'failed' | 'sent' | 'discarded';
+  subject: string; body: string; error: string | null; edited: boolean; model: string; created_at: string;
+  photo_ids: string[];
+}
+export interface Member { id: string; name: string; email: string; in_rotation: boolean }
+
+export function formatPhone(d: string | null | undefined) {
+  return d && d.length === 10 ? `(${d.slice(0, 3)}) ${d.slice(3, 6)}-${d.slice(6)}` : d ?? '';
+}
+export const fullName = (l: Pick<Lead, 'first_name' | 'last_name'>) => [l.first_name, l.last_name].filter(Boolean).join(' ') || 'No name';
+export function when(iso: string) {
+  const d = new Date(iso);
+  const now = new Date();
+  return d.toDateString() === now.toDateString()
+    ? d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+    : d.toLocaleDateString([], { month: 'short', day: 'numeric' }) + ', ' + d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+}

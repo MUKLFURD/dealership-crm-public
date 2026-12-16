@@ -1,0 +1,217 @@
+import type { Sql } from '../../db.js';
+import type { EventBus } from '../../shared/events.js';
+import type { CoreService, User } from '../core/service.js';
+import { normalizeEmail, normalizePhone } from '../../shared/phone.js';
+import { badRequest, notFound } from '../../shared/errors.js';
+
+export type LeadStatus = 'new' | 'working' | 'appointment' | 'sold' | 'lost';
+export const LEAD_STATUSES: LeadStatus[] = ['new', 'working', 'appointment', 'sold', 'lost'];
+const OPEN_STATUSES: LeadStatus[] = ['new', 'working', 'appointment'];
+
+export interface Lead {
+  id: string; project_id: string; first_name: string; last_name: string;
+  email: string | null; phone: string | null; status: LeadStatus; assigned_to: string | null;
+  source: string; vehicle_interest: string; is_spam: boolean;
+  created_at: Date; last_activity_at: Date;
+}
+
+export interface LeadEvent {
+  id: number; lead_id: string; kind: string; body: Record<string, unknown>;
+  user_id: string | null; created_at: Date;
+}
+
+export interface InquiryContact {
+  firstName?: string; lastName?: string; email?: string | null; phone?: string | null;
+  source?: string; vehicleInterest?: string; message?: string;
+}
+
+/** Leads: the lead record, its timeline, and round-robin assignment. */
+export class LeadsService {
+  constructor(private sql: Sql, private events: EventBus, private core: CoreService) {}
+
+  async get(id: string): Promise<Lead | null> {
+    const [l] = await this.sql<Lead[]>`select * from leads where id = ${id}`;
+    return l ?? null;
+  }
+
+  async getForUser(user: User, id: string): Promise<Lead> {
+    const lead = await this.get(id);
+    if (!lead || !(await this.core.canAccessProject(user, lead.project_id))) throw notFound('Lead not found');
+    return lead;
+  }
+
+  async list(user: User, f: { projectId?: string; status?: LeadStatus; assignedTo?: string; q?: string;
+    spam?: boolean; limit?: number; offset?: number }) {
+    const ids = await this.core.projectIdsFor(user);
+    if (ids !== 'all' && ids.length === 0) return { leads: [], total: 0 };
+    if (f.projectId && ids !== 'all' && !ids.includes(f.projectId)) return { leads: [], total: 0 };
+    const sql = this.sql;
+    const q = f.q?.trim();
+    const qDigits = q?.replace(/\D/g, '');
+    const where = sql`
+      where true
+      ${f.projectId ? sql`and project_id = ${f.projectId}` : ids === 'all' ? sql`` : sql`and project_id in ${sql(ids)}`}
+      ${f.status ? sql`and status = ${f.status}` : sql``}
+      ${f.assignedTo ? sql`and assigned_to = ${f.assignedTo}` : sql``}
+      and is_spam = ${f.spam ?? false}
+      ${q ? sql`and (
+          (first_name || ' ' || last_name) ilike ${'%' + q + '%'}
+          or email ilike ${'%' + q + '%'}
+          ${qDigits && qDigits.length >= 3 ? sql`or phone like ${'%' + qDigits + '%'}` : sql``}
+        )` : sql``}`;
+    const leads = await sql<Lead[]>`select * from leads ${where}
+      order by last_activity_at desc limit ${Math.min(f.limit ?? 50, 200)} offset ${f.offset ?? 0}`;
+    const [{ n }] = await sql<{ n: number }[]>`select count(*)::int as n from leads ${where}`;
+    return { leads, total: n };
+  }
+
+  async timeline(leadId: string): Promise<LeadEvent[]> {
+    return this.sql<LeadEvent[]>`select * from lead_events where lead_id = ${leadId} order by created_at, id`;
+  }
+
+  async addEvent(leadId: string, kind: string, body: Record<string, unknown> = {}, userId: string | null = null) {
+    const [e] = await this.sql<LeadEvent[]>`
+      insert into lead_events (lead_id, kind, body, user_id)
+      values (${leadId}, ${kind}, ${this.sql.json(body as any)}, ${userId}) returning *`;
+    await this.sql`update leads set last_activity_at = now() where id = ${leadId}`;
+    return e;
+  }
+
+  /** Finds an existing lead in the project with the same email or phone. */
+  async findMatch(projectId: string, email: string | null, phone: string | null): Promise<Lead | null> {
+    if (!email && !phone) return null;
+    const [l] = await this.sql<Lead[]>`
+      select * from leads where project_id = ${projectId}
+        and (${email}::text is not null and email = ${email} or ${phone}::text is not null and phone = ${phone})
+      order by created_at desc limit 1`;
+    return l ?? null;
+  }
+
+  async findByEmail(projectId: string, emailIn: string): Promise<Lead | null> {
+    const email = normalizeEmail(emailIn);
+    return email ? this.findMatch(projectId, email, null) : null;
+  }
+
+  /**
+   * Creates a lead from an inquiry, or updates the existing one.
+   * A lost lead with a new inquiry goes back to working; a sold lead stays sold.
+   */
+  async upsertFromInquiry(projectId: string, inquiryId: string, c: InquiryContact): Promise<{ lead: Lead; created: boolean }> {
+    const email = normalizeEmail(c.email);
+    const phone = normalizePhone(c.phone);
+    const existing = await this.findMatch(projectId, email, phone);
+    if (existing) {
+      const reopen = existing.status === 'lost';
+      const [lead] = await this.sql<Lead[]>`
+        update leads set
+          email = coalesce(email, ${email}), phone = coalesce(phone, ${phone}),
+          first_name = case when first_name = '' then ${c.firstName ?? ''} else first_name end,
+          last_name = case when last_name = '' then ${c.lastName ?? ''} else last_name end,
+          vehicle_interest = case when ${c.vehicleInterest ?? ''} <> '' then ${c.vehicleInterest ?? ''} else vehicle_interest end,
+          status = ${reopen ? 'working' : existing.status},
+          last_activity_at = now()
+        where id = ${existing.id} returning *`;
+      const note = reopen
+        ? 'New inquiry on a lost lead. Reopened as Working.'
+        : existing.status === 'sold'
+          ? 'New inquiry from a sold customer. Status stays Sold.'
+          : 'Repeat inquiry.';
+      await this.addEvent(lead.id, 'inquiry', { inquiryId, source: c.source ?? '', message: c.message ?? '',
+        vehicleInterest: c.vehicleInterest ?? '', note });
+      if (reopen) await this.events.emit('lead.status_changed', { leadId: lead.id, projectId, from: 'lost', to: 'working' });
+      await this.events.emit('lead.repeat', { leadId: lead.id, projectId, inquiryId });
+      return { lead, created: false };
+    }
+    const [lead] = await this.sql<Lead[]>`
+      insert into leads (project_id, first_name, last_name, email, phone, source, vehicle_interest)
+      values (${projectId}, ${c.firstName ?? ''}, ${c.lastName ?? ''}, ${email}, ${phone},
+              ${c.source ?? ''}, ${c.vehicleInterest ?? ''})
+      returning *`;
+    await this.addEvent(lead.id, 'inquiry', { inquiryId, source: c.source ?? '', message: c.message ?? '',
+      vehicleInterest: c.vehicleInterest ?? '', note: 'New lead.' });
+    const assigned = await this.assignNext(lead.id, projectId);
+    await this.events.emit('lead.created', { leadId: lead.id, projectId, inquiryId });
+    return { lead: assigned ?? lead, created: true };
+  }
+
+  /** Round robin over the project's rotation members. */
+  async assignNext(leadId: string, projectId: string, skipUserId?: string): Promise<Lead | null> {
+    const members = (await this.core.rotationMembers(projectId)).filter((id) => id !== skipUserId);
+    if (members.length === 0) return null;
+    return this.sql.begin(async (tx) => {
+      await tx`insert into assignment_state (project_id) values (${projectId}) on conflict do nothing`;
+      const [st] = await tx<{ last_user_id: string | null }[]>`
+        select last_user_id from assignment_state where project_id = ${projectId} for update`;
+      const idx = st.last_user_id ? members.indexOf(st.last_user_id) : -1;
+      const next = members[(idx + 1) % members.length];
+      await tx`update assignment_state set last_user_id = ${next} where project_id = ${projectId}`;
+      const [lead] = await tx<Lead[]>`update leads set assigned_to = ${next} where id = ${leadId} returning *`;
+      await tx`insert into lead_events (lead_id, kind, body) values (${leadId}, 'assigned',
+        ${tx.json({ userId: next, by: 'rotation' })})`;
+      return lead;
+    }).then(async (lead) => {
+      await this.events.emit('lead.assigned', { leadId, projectId, userId: lead.assigned_to! });
+      return lead;
+    });
+  }
+
+  async update(by: User, id: string, patch: Partial<Pick<Lead, 'first_name' | 'last_name' | 'email' | 'phone' |
+    'status' | 'assigned_to' | 'vehicle_interest' | 'is_spam'>>): Promise<Lead> {
+    const lead = await this.getForUser(by, id);
+    const email = patch.email === undefined ? undefined : patch.email === null || patch.email === '' ? null : normalizeEmail(patch.email);
+    if (patch.email && !email) throw badRequest('Invalid email');
+    const phone = patch.phone === undefined ? undefined : patch.phone === null || patch.phone === '' ? null : normalizePhone(patch.phone);
+    if (patch.phone && !phone) throw badRequest('Phone must be a 10 digit US number');
+    if (patch.status && !LEAD_STATUSES.includes(patch.status)) throw badRequest('Invalid status');
+    if (patch.assigned_to) {
+      const members = await this.core.members(lead.project_id);
+      if (!members.some((m) => m.id === patch.assigned_to)) throw badRequest('That user is not in this project');
+    }
+    const s = this.sql;
+    const [updated] = await s<Lead[]>`
+      update leads set
+        first_name = ${patch.first_name ?? lead.first_name},
+        last_name = ${patch.last_name ?? lead.last_name},
+        email = ${email === undefined ? lead.email : email},
+        phone = ${phone === undefined ? lead.phone : phone},
+        status = ${patch.status ?? lead.status},
+        assigned_to = ${patch.assigned_to === undefined ? lead.assigned_to : patch.assigned_to},
+        vehicle_interest = ${patch.vehicle_interest ?? lead.vehicle_interest},
+        is_spam = ${patch.is_spam ?? lead.is_spam},
+        last_activity_at = now()
+      where id = ${id} returning *`;
+    if (patch.status && patch.status !== lead.status) {
+      await this.addEvent(id, 'status', { from: lead.status, to: patch.status }, by.id);
+      await this.events.emit('lead.status_changed', { leadId: id, projectId: lead.project_id, from: lead.status, to: patch.status });
+    }
+    if (patch.assigned_to !== undefined && patch.assigned_to !== lead.assigned_to) {
+      await this.addEvent(id, 'assigned', { userId: patch.assigned_to, by: 'manual' }, by.id);
+      if (patch.assigned_to) await this.events.emit('lead.assigned', { leadId: id, projectId: lead.project_id, userId: patch.assigned_to });
+    }
+    if (patch.is_spam !== undefined && patch.is_spam !== lead.is_spam) {
+      await this.addEvent(id, 'spam', { isSpam: patch.is_spam }, by.id);
+      await this.events.emit('lead.spam_changed', { leadId: id, projectId: lead.project_id, isSpam: patch.is_spam });
+    }
+    return updated;
+  }
+
+  async addNote(by: User, id: string, text: string) {
+    await this.getForUser(by, id);
+    if (!text.trim()) throw badRequest('Note is empty');
+    return this.addEvent(id, 'note', { text: text.trim() }, by.id);
+  }
+
+  /** Before a user is deleted: give their open leads to the next people in each project's rotation. */
+  async reassignOpenLeadsOf(userId: string): Promise<number> {
+    const leads = await this.sql<Lead[]>`
+      select * from leads where assigned_to = ${userId} and status in ${this.sql(OPEN_STATUSES)}`;
+    for (const l of leads) {
+      const r = await this.assignNext(l.id, l.project_id, userId);
+      if (!r) {
+        await this.sql`update leads set assigned_to = null where id = ${l.id}`;
+        await this.addEvent(l.id, 'assigned', { userId: null, by: 'user_deleted' });
+      }
+    }
+    return leads.length;
+  }
+}

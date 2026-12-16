@@ -1,0 +1,31 @@
+export interface Config {
+  databaseUrl: string;
+  appSecret: string;
+  publicUrl: string;
+  port: number;
+  uploadDir: string;
+  bootstrapAdmin?: { email: string; password: string };
+  imapPollSeconds: number;
+}
+
+export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
+  const required = (name: string): string => {
+    const v = env[name];
+    if (!v) throw new Error(`Missing environment variable ${name}`);
+    return v;
+  };
+  const appSecret = required('APP_SECRET');
+  if (appSecret.length < 32) throw new Error('APP_SECRET must be at least 32 characters');
+  return {
+    databaseUrl: required('DATABASE_URL'),
+    appSecret,
+    publicUrl: (env.PUBLIC_URL ?? 'http://localhost:3000').replace(/\/$/, ''),
+    port: Number(env.PORT ?? 3000),
+    uploadDir: env.UPLOAD_DIR ?? 'uploads',
+    bootstrapAdmin:
+      env.BOOTSTRAP_ADMIN_EMAIL && env.BOOTSTRAP_ADMIN_PASSWORD
+        ? { email: env.BOOTSTRAP_ADMIN_EMAIL, password: env.BOOTSTRAP_ADMIN_PASSWORD }
+        : undefined,
+    imapPollSeconds: Number(env.IMAP_POLL_SECONDS ?? 60),
+  };
+}

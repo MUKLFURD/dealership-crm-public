@@ -1,0 +1,59 @@
+import { when, type Email, type LeadEvent, type Member } from '../api';
+import { statusLabel } from './StatusPill';
+
+function describe(e: LeadEvent, members: Member[]): string {
+  const name = (id: unknown) => members.find((m) => m.id === id)?.name ?? 'someone';
+  switch (e.kind) {
+    case 'inquiry': return `${e.body.note ?? 'Inquiry'}${e.body.source ? ` Source: ${e.body.source}.` : ''}`;
+    case 'assigned': return e.body.userId ? `Assigned to ${name(e.body.userId)}${e.body.by === 'rotation' ? ' (rotation)' : ''}` : 'Unassigned';
+    case 'status': return `Status: ${statusLabel(e.body.from)} → ${statusLabel(e.body.to)}${e.body.note ? `. ${e.body.note}` : ''}`;
+    case 'note': return e.body.text;
+    case 'email_in': return `Email received: ${e.body.subject ?? ''}`;
+    case 'email_out': return `Email sent: ${e.body.subject ?? ''}`;
+    case 'spam': return e.body.isSpam ? 'Marked as spam' : 'Not spam';
+    default: return e.kind;
+  }
+}
+
+export function EventList({ events, members }: { events: LeadEvent[]; members: Member[] }) {
+  const byUser = (id: string | null) => (id ? members.find((m) => m.id === id)?.name : null);
+  return (
+    <div className="timeline">
+      {[...events].reverse().map((e) => (
+        <div key={e.id} className={`ev ${e.kind}`}>
+          <div className="dot" />
+          <div style={{ flex: 1 }}>
+            <div style={{ whiteSpace: 'pre-wrap' }}>{describe(e, members)}</div>
+            {e.kind === 'inquiry' && e.body.message && <div className="mail in" style={{ marginTop: 6 }}>{e.body.message}</div>}
+            <div className="muted" style={{ fontSize: 12 }}>{when(e.created_at)}{byUser(e.user_id) ? ` · ${byUser(e.user_id)}` : ''}</div>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export function EmailThread({ emails }: { emails: Email[] }) {
+  if (!emails.length) return <div className="muted">No emails yet.</div>;
+  return (
+    <div className="timeline">
+      {[...emails].reverse().map((m) => (
+        <div key={m.id} className={`mail ${m.direction}`}>
+          <div className="row" style={{ justifyContent: 'space-between' }}>
+            <strong style={{ fontSize: 14 }}>{m.subject || '(no subject)'}</strong>
+            <span className="muted">{when(m.created_at)}</span>
+          </div>
+          <div className="muted">{m.direction === 'in' ? `From ${m.from_addr}` : `To ${m.to_addrs}`}</div>
+          <pre>{m.text_body}</pre>
+          {m.attachments && m.attachments.length > 0 && (
+            <div className="photos" style={{ marginTop: 8 }}>
+              {m.attachments.map((a, i) => a.photoId
+                ? <div key={i} className="photo" title={a.filename}><img src={`/api/car-photos/${a.photoId}?size=thumb`} alt={a.filename} onError={(e) => { (e.target as HTMLImageElement).style.display = 'none'; }} /></div>
+                : <span key={i} className="muted">{a.filename}</span>)}
+            </div>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}

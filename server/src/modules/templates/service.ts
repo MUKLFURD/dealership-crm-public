@@ -1,0 +1,80 @@
+import type { Sql } from '../../db.js';
+import type { EventBus } from '../../shared/events.js';
+import { notFound } from '../../shared/errors.js';
+
+export interface Template {
+  id: string; project_id: string | null; name: string; subject: string; body: string;
+  copied_from: string | null; customized: boolean; updated_at: Date;
+}
+
+/** Templates (basic and per project) and the one signature each project has. */
+export class TemplatesService {
+  constructor(private sql: Sql, events: EventBus) {
+    events.on('project.created', ({ projectId }) => this.copyBasicsInto(projectId));
+  }
+
+  async copyBasicsInto(projectId: string) {
+    await this.sql`insert into templates (project_id, name, subject, body, copied_from)
+      select ${projectId}, name, subject, body, id from templates where project_id is null`;
+  }
+
+  list(projectId: string | null): Promise<Template[]> {
+    return projectId
+      ? this.sql<Template[]>`select * from templates where project_id = ${projectId} order by name`
+      : this.sql<Template[]>`select * from templates where project_id is null order by name`;
+  }
+
+  async get(id: string): Promise<Template | null> {
+    const [t] = await this.sql<Template[]>`select * from templates where id = ${id}`;
+    return t ?? null;
+  }
+
+  async create(projectId: string | null, userId: string, t: { name: string; subject: string; body: string }) {
+    const [r] = await this.sql<Template[]>`insert into templates (project_id, name, subject, body, updated_by)
+      values (${projectId}, ${t.name}, ${t.subject}, ${t.body}, ${userId}) returning *`;
+    return r;
+  }
+
+  async update(id: string, userId: string, t: { name?: string; subject?: string; body?: string }) {
+    const [r] = await this.sql<Template[]>`update templates set
+        name = coalesce(${t.name ?? null}, name), subject = coalesce(${t.subject ?? null}, subject),
+        body = coalesce(${t.body ?? null}, body), updated_by = ${userId}, updated_at = now(),
+        customized = (project_id is not null)
+      where id = ${id} returning *`;
+    if (!r) throw notFound('Template not found');
+    // A default changed: project copies nobody edited follow it.
+    if (r.project_id === null) {
+      await this.sql`update templates set name = ${r.name}, subject = ${r.subject}, body = ${r.body}, updated_at = now()
+        where copied_from = ${r.id} and not customized`;
+    }
+    return r;
+  }
+
+  /** Puts a project's templates back to the current defaults: edited copies are reset, deleted ones come back, the project's own extra templates stay. */
+  async restoreDefaults(projectId: string) {
+    await this.sql.begin(async (tx) => {
+      await tx`delete from templates where project_id = ${projectId} and copied_from is not null`;
+      await tx`insert into templates (project_id, name, subject, body, copied_from)
+        select ${projectId}, name, subject, body, id from templates where project_id is null`;
+    });
+    return this.list(projectId);
+  }
+
+  /** Deleting a project's copy removes it from that project only. */
+  async remove(id: string) {
+    const t = await this.get(id);
+    await this.sql`delete from templates where id = ${id}`;
+    // A deleted default is no longer copied into new projects; untouched copies of it go too.
+    if (t && t.project_id === null) await this.sql`delete from templates where copied_from = ${id} and not customized`;
+  }
+
+  async signature(projectId: string): Promise<string> {
+    const [r] = await this.sql<{ body: string }[]>`select body from project_signatures where project_id = ${projectId}`;
+    return r?.body ?? '';
+  }
+
+  async setSignature(projectId: string, userId: string, body: string) {
+    await this.sql`insert into project_signatures (project_id, body, updated_by) values (${projectId}, ${body}, ${userId})
+      on conflict (project_id) do update set body = excluded.body, updated_by = excluded.updated_by, updated_at = now()`;
+  }
+}

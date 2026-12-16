@@ -1,0 +1,24 @@
+# Dealership CRM
+
+Phase 1: login with admin and user roles, projects, lead intake, project mailbox, and AI email drafts (first email and replies) that follow each project's AI email guide.
+
+## Layout
+- `server/` Node 22 + Fastify + PostgreSQL. Each part of the CRM is its own module in `server/src/modules/<name>/` with its own tables, `service.ts`, `routes.ts` and README. Modules talk through services and events, never each other's tables, so one part can change without touching the rest.
+- `web/` React + Vite. One file per page in `web/src/pages/`.
+
+## Run locally
+```
+docker compose up -d          # Postgres
+cp .env.example .env          # fill in APP_SECRET (32+ chars) and the admin login
+npm install
+npm run dev -w server         # API on :3000 (runs migrations on start)
+npm run dev -w web            # screens on :5173
+```
+Tests: `createdb crm_test` once, then `npm test -w server`.
+
+## Production (any Ubuntu 24.04 VPS)
+1. Point an A record for your CRM address (e.g. crm.yourdealership.com) at the VPS IP.
+2. Copy `deploy/setup.sh` to the VPS (for example `nano setup.sh`, paste, save) and run `bash setup.sh` as root.
+   It asks for the address and admin email, installs Docker, has you add a read-only deploy key on GitHub, starts the CRM with HTTPS (Caddy), and sets a nightly database backup (3 AM, 14 days, `/var/backups/crm`).
+3. Log in with the password it prints, add the AI key under Admin > AI settings, then set up each project's mailbox, AI email guide, signature and cars.
+4. To update later: `bash /opt/crm/deploy/update.sh` (backs up first).

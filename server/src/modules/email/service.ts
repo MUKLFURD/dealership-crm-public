@@ -1,0 +1,193 @@
+import type { Sql } from '../../db.js';
+import type { EventBus } from '../../shared/events.js';
+import type { SecretBox } from '../../shared/crypto.js';
+import type { LeadsService, Lead } from '../leads/service.js';
+import type { MailTransport, IncomingMail } from './transport.js';
+import { badRequest } from '../../shared/errors.js';
+import { normalizeEmail } from '../../shared/phone.js';
+
+export interface MailboxInput {
+  from_name: string; email: string;
+  smtp_host: string; smtp_port: number; smtp_secure: boolean; smtp_user: string; smtp_pass?: string;
+  imap_host: string; imap_port: number; imap_secure: boolean; imap_user: string; imap_pass?: string;
+  enabled: boolean;
+}
+
+interface MailboxRow {
+  project_id: string; from_name: string; email: string;
+  smtp_host: string; smtp_port: number; smtp_secure: boolean; smtp_user: string; smtp_pass_enc: string;
+  imap_host: string; imap_port: number; imap_secure: boolean; imap_user: string; imap_pass_enc: string;
+  enabled: boolean; imap_uid_validity: string | null; imap_last_uid: string;
+  last_checked_at: Date | null; last_error: string | null;
+}
+
+export interface Email {
+  id: string; project_id: string; lead_id: string | null; direction: 'in' | 'out';
+  message_id: string | null; in_reply_to: string | null; refs: string;
+  from_addr: string; to_addrs: string; subject: string; text_body: string; html_body: string | null;
+  sent_by: string | null; created_at: Date;
+  attachments: { filename: string; size: number; photoId?: string }[];
+}
+
+export interface Attachment { filename: string; content: Buffer; contentType: string; photoId?: string }
+export const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
+
+/** Email: one mailbox per project, sending through SMTP and reading replies through IMAP. */
+export class EmailService {
+  constructor(
+    private sql: Sql, private events: EventBus, private box: SecretBox,
+    private leads: LeadsService, private transport: MailTransport,
+  ) {}
+
+  /** Public view of the mailbox settings; passwords are never returned. */
+  async mailbox(projectId: string) {
+    const r = await this.row(projectId);
+    if (!r) return null;
+    const { smtp_pass_enc, imap_pass_enc, imap_uid_validity, imap_last_uid, ...pub } = r;
+    return { ...pub, has_smtp_pass: !!smtp_pass_enc, has_imap_pass: !!imap_pass_enc };
+  }
+
+  private async row(projectId: string): Promise<MailboxRow | null> {
+    const [r] = await this.sql<MailboxRow[]>`select * from project_mailboxes where project_id = ${projectId}`;
+    return r ?? null;
+  }
+
+  async isReady(projectId: string): Promise<boolean> {
+    const r = await this.row(projectId);
+    return !!r?.enabled;
+  }
+
+  async saveMailbox(projectId: string, m: MailboxInput) {
+    const email = normalizeEmail(m.email);
+    if (!email) throw badRequest('Invalid mailbox email');
+    const existing = await this.row(projectId);
+    const smtpEnc = m.smtp_pass ? this.box.encrypt(m.smtp_pass) : existing?.smtp_pass_enc;
+    const imapEnc = m.imap_pass ? this.box.encrypt(m.imap_pass) : existing?.imap_pass_enc;
+    if (!smtpEnc || !imapEnc) throw badRequest('SMTP and IMAP passwords are required');
+    const imapChanged = !existing || existing.imap_host !== m.imap_host || existing.imap_user !== m.imap_user;
+    await this.sql`insert into project_mailboxes (project_id, from_name, email, smtp_host, smtp_port, smtp_secure,
+        smtp_user, smtp_pass_enc, imap_host, imap_port, imap_secure, imap_user, imap_pass_enc, enabled)
+      values (${projectId}, ${m.from_name}, ${email}, ${m.smtp_host}, ${m.smtp_port}, ${m.smtp_secure}, ${m.smtp_user},
+        ${smtpEnc}, ${m.imap_host}, ${m.imap_port}, ${m.imap_secure}, ${m.imap_user}, ${imapEnc}, ${m.enabled})
+      on conflict (project_id) do update set from_name = excluded.from_name, email = excluded.email,
+        smtp_host = excluded.smtp_host, smtp_port = excluded.smtp_port, smtp_secure = excluded.smtp_secure,
+        smtp_user = excluded.smtp_user, smtp_pass_enc = excluded.smtp_pass_enc, imap_host = excluded.imap_host,
+        imap_port = excluded.imap_port, imap_secure = excluded.imap_secure, imap_user = excluded.imap_user,
+        imap_pass_enc = excluded.imap_pass_enc, enabled = excluded.enabled, last_error = null, updated_at = now()`;
+    if (imapChanged) {
+      await this.sql`update project_mailboxes set imap_uid_validity = null, imap_last_uid = 0 where project_id = ${projectId}`;
+    }
+    return this.mailbox(projectId);
+  }
+
+  private smtp(r: MailboxRow) {
+    return { host: r.smtp_host, port: r.smtp_port, secure: r.smtp_secure, user: r.smtp_user, pass: this.box.decrypt(r.smtp_pass_enc) };
+  }
+  private imap(r: MailboxRow) {
+    return { host: r.imap_host, port: r.imap_port, secure: r.imap_secure, user: r.imap_user, pass: this.box.decrypt(r.imap_pass_enc) };
+  }
+
+  /** Tries to log in to both servers. Returns a message per server. */
+  async testMailbox(projectId: string) {
+    const r = await this.row(projectId);
+    if (!r) throw badRequest('Save the mailbox first');
+    const result = { smtp: 'ok', imap: 'ok' };
+    try { await this.transport.verify(this.smtp(r)); } catch (e) { result.smtp = (e as Error).message; }
+    try { await this.transport.verifyImap(this.imap(r)); } catch (e) { result.imap = (e as Error).message; }
+    return result;
+  }
+
+  async forLead(leadId: string): Promise<Email[]> {
+    return this.sql<Email[]>`select * from emails where lead_id = ${leadId} order by created_at, id`;
+  }
+
+  async get(id: string): Promise<Email | null> {
+    const [e] = await this.sql<Email[]>`select * from emails where id = ${id}`;
+    return e ?? null;
+  }
+
+  /** Sends an email to a lead from the project's mailbox and records it on the timeline. */
+  async sendToLead(lead: Lead, userId: string, msg: { subject: string; text: string; replyToEmailId?: string | null; attachments?: Attachment[] }) {
+    if (!lead.email) throw badRequest('This lead has no email address');
+    const r = await this.row(lead.project_id);
+    if (!r || !r.enabled) throw badRequest('This project has no mailbox set up');
+    const files = msg.attachments ?? [];
+    const total = files.reduce((n, f) => n + f.content.length, 0);
+    if (total > MAX_ATTACHMENT_BYTES) throw badRequest(`Attachments are ${(total / 1048576).toFixed(1)} MB; the limit is 10 MB. Remove some photos.`);
+    let inReplyTo: string | undefined;
+    let references: string | undefined;
+    if (msg.replyToEmailId) {
+      const parent = await this.get(msg.replyToEmailId);
+      if (parent?.message_id && parent.lead_id === lead.id) {
+        inReplyTo = parent.message_id;
+        references = [parent.refs, parent.message_id].filter(Boolean).join(' ');
+      }
+    }
+    const from = r.from_name ? `"${r.from_name.replace(/"/g, '')}" <${r.email}>` : r.email;
+    const { messageId } = await this.transport.send(this.smtp(r), {
+      from, to: lead.email, subject: msg.subject, text: msg.text, inReplyTo, references,
+      attachments: files.map((f) => ({ filename: f.filename, content: f.content, contentType: f.contentType })),
+    });
+    const [email] = await this.sql<Email[]>`insert into emails (project_id, lead_id, direction, message_id, in_reply_to,
+        refs, from_addr, to_addrs, subject, text_body, sent_by, attachments)
+      values (${lead.project_id}, ${lead.id}, 'out', ${messageId}, ${inReplyTo ?? null}, ${references ?? ''},
+        ${r.email}, ${lead.email}, ${msg.subject}, ${msg.text}, ${userId},
+        ${this.sql.json(files.map((f) => ({ filename: f.filename, size: f.content.length, photoId: f.photoId })) as any)}) returning *`;
+    await this.leads.addEvent(lead.id, 'email_out', { emailId: email.id, subject: msg.subject, attachments: files.length }, userId);
+    if (lead.status === 'new') {
+      await this.sql`update leads set status = 'working' where id = ${lead.id} and status = 'new'`;
+      await this.leads.addEvent(lead.id, 'status', { from: 'new', to: 'working', note: 'First email sent.' }, userId);
+    }
+    await this.events.emit('email.sent', { emailId: email.id, leadId: lead.id, projectId: lead.project_id });
+    return email;
+  }
+
+  /** Stores one incoming message. Matches it to a lead by sender address, or by the thread it replies to. */
+  async ingest(projectId: string, m: IncomingMail): Promise<Email | null> {
+    if (m.messageId) {
+      const dup = await this.sql`select 1 from emails where project_id = ${projectId} and message_id = ${m.messageId}`;
+      if (dup.length) return null;
+    }
+    const sender = normalizeEmail(m.fromAddr.split(',')[0]);
+    let lead = sender ? await this.leads.findByEmail(projectId, sender) : null;
+    if (!lead && m.inReplyTo) {
+      const [parent] = await this.sql<{ lead_id: string }[]>`select lead_id from emails
+        where project_id = ${projectId} and message_id = ${m.inReplyTo} and lead_id is not null`;
+      if (parent) lead = await this.leads.get(parent.lead_id);
+    }
+    const [email] = await this.sql<Email[]>`insert into emails (project_id, lead_id, direction, message_id, in_reply_to,
+        refs, from_addr, to_addrs, subject, text_body, html_body, created_at)
+      values (${projectId}, ${lead?.id ?? null}, 'in', ${m.messageId}, ${m.inReplyTo}, ${m.references},
+        ${m.fromAddr}, ${m.toAddrs}, ${m.subject}, ${m.text}, ${m.html}, ${m.date})
+      on conflict do nothing returning *`;
+    if (!email) return null;
+    if (lead) {
+      await this.leads.addEvent(lead.id, 'email_in', { emailId: email.id, subject: m.subject });
+      await this.events.emit('email.received', { emailId: email.id, leadId: lead.id, projectId });
+    }
+    return email;
+  }
+
+  /** Checks one project's inbox for new mail. */
+  async poll(projectId: string): Promise<number> {
+    const r = await this.row(projectId);
+    if (!r || !r.enabled) return 0;
+    try {
+      const res = await this.transport.fetchNew(this.imap(r), r.imap_uid_validity, Number(r.imap_last_uid));
+      let n = 0;
+      for (const m of res.messages) if (await this.ingest(projectId, m)) n++;
+      await this.sql`update project_mailboxes set imap_uid_validity = ${res.uidValidity}, imap_last_uid = ${res.latestUid},
+        last_checked_at = now(), last_error = null where project_id = ${projectId}`;
+      return n;
+    } catch (e) {
+      await this.sql`update project_mailboxes set last_checked_at = now(), last_error = ${(e as Error).message}
+        where project_id = ${projectId}`;
+      return 0;
+    }
+  }
+
+  async pollAll(): Promise<void> {
+    const rows = await this.sql<{ project_id: string }[]>`select project_id from project_mailboxes where enabled`;
+    for (const r of rows) await this.poll(r.project_id);
+  }
+}
