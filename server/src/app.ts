@@ -41,6 +41,16 @@ export interface Services {
   inventory: InventoryService; email: EmailService; ai: AiService;
 }
 
+/** Local dev screens (Vite on localhost). Compares the host exactly, so localhost.example.com does not pass. */
+function isLocalDevOrigin(origin: string): boolean {
+  try {
+    const u = new URL(origin);
+    return u.protocol === 'http:' && (u.hostname === 'localhost' || u.hostname === '127.0.0.1');
+  } catch {
+    return false;
+  }
+}
+
 /** Wires the modules together. Each module only gets the services it needs. */
 export async function buildApp(deps: AppDeps): Promise<{ app: FastifyInstance; services: Services }> {
   const { sql, config } = deps;
@@ -70,7 +80,7 @@ export async function buildApp(deps: AppDeps): Promise<{ app: FastifyInstance; s
   app.addHook('onRequest', async (req, reply) => {
     if (req.method === 'GET' || req.method === 'HEAD' || req.url.startsWith('/api/intake/')) return;
     const origin = req.headers.origin;
-    if (origin && origin !== allowedOrigin && !origin.startsWith('http://localhost')) {
+    if (origin && origin !== allowedOrigin && !isLocalDevOrigin(origin)) {
       return reply.code(403).send({ error: 'Bad origin' });
     }
   });

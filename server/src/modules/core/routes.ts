@@ -3,6 +3,8 @@ import { z } from 'zod';
 import type { CoreService } from './service.js';
 import { idParam, parse, requireAdmin, requireUser, SESSION_COOKIE } from '../../shared/http.js';
 import { notFound } from '../../shared/errors.js';
+import { FailureLimiter } from '../../shared/ratelimit.js';
+import { normalizeEmail } from '../../shared/phone.js';
 
 const projectBody = z.object({
   name: z.string().min(1).max(120),
@@ -12,10 +14,26 @@ const projectBody = z.object({
 });
 
 export function coreRoutes(app: FastifyInstance, core: CoreService, opts: { secureCookies: boolean; publicUrl: string }) {
+  // Slow down password guessing: 5 wrong passwords for one account, or 20 from one address, in 15 minutes.
+  const perAccount = new FailureLimiter(5, 15 * 60_000);
+  const perIp = new FailureLimiter(20, 15 * 60_000);
+
   app.post('/api/auth/login', async (req, reply) => {
-    const body = parse(z.object({ email: z.string(), password: z.string() }), req.body);
+    const body = parse(z.object({ email: z.string().max(200), password: z.string().max(200) }), req.body);
+    const acctKey = normalizeEmail(body.email) ?? body.email.trim().toLowerCase();
+    const wait = Math.max(perAccount.blockedFor(acctKey), perIp.blockedFor(req.ip));
+    if (wait) {
+      reply.header('retry-after', String(wait));
+      return reply.code(429).send({ error: `Too many tries. Please wait ${Math.ceil(wait / 60)} minute(s) and try again.` });
+    }
     const r = await core.login(body.email, body.password);
-    if (!r) return reply.code(401).send({ error: 'Wrong email or password' });
+    if (!r) {
+      perAccount.fail(acctKey);
+      perIp.fail(req.ip);
+      await core.audit(null, 'login.failed', acctKey, { ip: req.ip });
+      return reply.code(401).send({ error: 'Wrong email or password' });
+    }
+    perAccount.reset(acctKey);
     reply.setCookie(SESSION_COOKIE, r.token, {
       path: '/', httpOnly: true, sameSite: 'lax', secure: opts.secureCookies, maxAge: 14 * 86400,
     });
