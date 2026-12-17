@@ -8,7 +8,7 @@ set -euo pipefail
 # Never stop to ask questions during installs (Ubuntu's "restart services?" screen).
 export DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a NEEDRESTART_SUSPEND=1
 
-REPO="git@github.com:MUKLFURD/dealership-crm.git"
+REPO="https://github.com/MUKLFURD/dealership-crm-public.git"
 DIR=/opt/crm
 
 [ "$(id -u)" = 0 ] || { echo "Please run as root."; exit 1; }
@@ -32,23 +32,8 @@ if [ "$MYIP" != "$DNSIP" ]; then
   echo "    Add an A record for $DOMAIN -> $MYIP at your domain provider. HTTPS starts working once it does."
 fi
 
-echo "==> Giving this server read access to the code"
-if [ ! -f /root/.ssh/crm_deploy ]; then
-  mkdir -p /root/.ssh && ssh-keygen -q -t ed25519 -N "" -f /root/.ssh/crm_deploy -C "crm-vps"
-  cat >> /root/.ssh/config <<CFG
-Host github.com
-  IdentityFile /root/.ssh/crm_deploy
-  StrictHostKeyChecking accept-new
-CFG
-fi
+echo "==> Getting the code"
 if [ ! -d "$DIR/.git" ]; then
-  echo
-  echo "    Open https://github.com/MUKLFURD/dealership-crm/settings/keys/new"
-  echo "    Title: crm-vps. Paste this key, leave 'Allow write access' off, click Add key:"
-  echo
-  cat /root/.ssh/crm_deploy.pub
-  echo
-  read -rp "    Press Enter after you've added it... "
   git clone -q "$REPO" "$DIR"
 fi
 

@@ -19,6 +19,6 @@ Tests: `createdb crm_test` once, then `npm test -w server`.
 ## Production (any Ubuntu 24.04 VPS)
 1. Point an A record for your CRM address (e.g. crm.yourdealership.com) at the VPS IP.
 2. Copy `deploy/setup.sh` to the VPS (for example `nano setup.sh`, paste, save) and run `bash setup.sh` as root.
-   It asks for the address and admin email, installs Docker, has you add a read-only deploy key on GitHub, starts the CRM with HTTPS (Caddy), and sets a nightly database backup (3 AM, 14 days, `/var/backups/crm`).
+   It asks for the address and admin email, installs Docker, gets the code from GitHub, starts the CRM with HTTPS (Caddy), and sets a nightly database backup (3 AM, 14 days, `/var/backups/crm`).
 3. Log in with the password it prints, add the AI key under Admin > AI settings, then set up each project's mailbox, AI email guide, signature and cars.
 4. To update later: `bash /opt/crm/deploy/update.sh` (backs up first).
