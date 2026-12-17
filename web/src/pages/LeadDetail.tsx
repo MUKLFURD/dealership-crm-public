@@ -71,6 +71,7 @@ export default function LeadDetail() {
 
   if (!lead) return error ? <div className="err">{error}</div> : null;
   const area = areaInfo(lead.phone);
+  const lastMessage = [...events].reverse().find((e) => e.kind === 'inquiry' && String(e.body.message ?? '').trim())?.body.message as string | undefined;
 
   return (
     <>
@@ -146,6 +147,7 @@ export default function LeadDetail() {
                 {area && <Row label="State" value={area.stateName} />}
                 {area && <><span className="k">Local time</span><span className="v"><span style={{ width: 22, flex: 'none' }} /><span className="t"><LocalTime tz={area.timeZone} /></span></span></>}
                 <Row label="Vehicle" value={lead.vehicle_interest} copy />
+                {lastMessage && <><span className="k">Message</span><span className="v"><span style={{ width: 22, flex: 'none' }} /><span className="t lead-msg">{lastMessage}</span></span></>}
                 <Row label="Source" value={lead.source} />
                 <Row label="Created" value={new Date(lead.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })} />
               </div>

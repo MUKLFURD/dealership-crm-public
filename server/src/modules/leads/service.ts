@@ -59,7 +59,11 @@ export class LeadsService {
           or email ilike ${'%' + q + '%'}
           ${qDigits && qDigits.length >= 3 ? sql`or phone like ${'%' + qDigits + '%'}` : sql``}
         )` : sql``}`;
-    const leads = await sql<Lead[]>`select * from leads ${where}
+    // message: what the customer wrote in their latest inquiry, for the list view
+    const leads = await sql<(Lead & { message: string | null })[]>`select leads.*,
+      (select e.body->>'message' from lead_events e where e.lead_id = leads.id and e.kind = 'inquiry'
+        order by e.created_at desc, e.id desc limit 1) as message
+      from leads ${where}
       order by last_activity_at desc limit ${Math.min(f.limit ?? 50, 200)} offset ${f.offset ?? 0}`;
     const [{ n }] = await sql<{ n: number }[]>`select count(*)::int as n from leads ${where}`;
     return { leads, total: n };

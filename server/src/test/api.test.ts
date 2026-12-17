@@ -66,6 +66,17 @@ describe('core', () => {
 });
 
 describe('intake and leads', () => {
+  it("the leads list shows the customer's latest message", async () => {
+    const p = await project();
+    await s.app.inject({ method: 'POST', url: `/api/intake/${p.intake_token}`, payload: { email: 'm@x.com', message: 'Is the red one still there?' } });
+    await s.app.inject({ method: 'POST', url: `/api/intake/${p.intake_token}`, payload: { email: 'm@x.com', message: 'Can I come Saturday?' } });
+    await s.app.inject({ method: 'POST', url: `/api/intake/${p.intake_token}`, payload: { email: 'n@x.com' } });
+    await settle(s);
+    const leads = (await s.call(s.adminAuth, 'GET', `/api/leads?projectId=${p.id}`)).body.leads;
+    expect(leads.find((l: any) => l.email === 'm@x.com').message).toBe('Can I come Saturday?');
+    expect(leads.find((l: any) => l.email === 'n@x.com').message ?? '').toBe('');
+  });
+
   it('creates a lead, rotates assignment, and dedupes by email or phone', async () => {
     const p = await project();
     const a = await user('a@test.com', p.id);

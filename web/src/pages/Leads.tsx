@@ -3,6 +3,8 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { formatPhone, fullName, get, when, type Lead } from '../api';
 import { useSession } from '../session';
 import StatusPill, { STATUSES, statusLabel } from '../components/StatusPill';
+import { useServerNow } from '../components/ClockStrip';
+import { areaInfo } from '../lib/areaCodes';
 
 export default function Leads() {
   const { projects, user, projectId } = useSession();
@@ -10,6 +12,7 @@ export default function Leads() {
   const [params, setParams] = useSearchParams();
   const [data, setData] = useState<{ leads: Lead[]; total: number } | null>(null);
   const [error, setError] = useState('');
+  const now = useServerNow();
   const [q, setQ] = useState(params.get('q') ?? '');
   const status = params.get('status') ?? '';
   const mine = params.get('mine') === '1';
@@ -55,17 +58,22 @@ export default function Leads() {
           <div className="empty">No leads yet. New inquiries from your website show up here.</div>
         ) : (
           <table>
-            <thead><tr><th>Name</th><th>Vehicle</th><th>Contact</th><th>Status</th><th>Last activity</th></tr></thead>
+            <thead><tr><th>Name</th><th>From</th><th>Vehicle</th><th>Message</th><th>Contact</th><th>Status</th><th>Last activity</th></tr></thead>
             <tbody>
-              {data?.leads.map((l) => (
+              {data?.leads.map((l) => {
+                const area = areaInfo(l.phone);
+                return (
                 <tr key={l.id} className="click" onClick={() => nav(`/leads/${l.id}`)}>
                   <td style={{ fontWeight: 600 }}>{fullName(l)}</td>
+                  <td>{area ? <><div>{area.state}</div><div className="muted nowrap">{now.toLocaleTimeString('en-US', { timeZone: area.timeZone, hour: 'numeric', minute: '2-digit' })}</div></> : <span className="muted">-</span>}</td>
                   <td>{l.vehicle_interest || <span className="muted">-</span>}</td>
+                  <td>{l.message?.trim() ? <div className="msg-clip" title={l.message}>{l.message}</div> : <span className="muted">-</span>}</td>
                   <td><div>{l.email}</div><div className="muted">{formatPhone(l.phone)}</div></td>
                   <td><StatusPill status={l.status} /></td>
                   <td className="muted">{when(l.last_activity_at)}</td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
         )}

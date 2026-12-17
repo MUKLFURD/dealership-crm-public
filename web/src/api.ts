@@ -25,6 +25,8 @@ export interface Lead {
   id: string; project_id: string; first_name: string; last_name: string; email: string | null; phone: string | null;
   status: LeadStatus; assigned_to: string | null; source: string; vehicle_interest: string; is_spam: boolean;
   created_at: string; last_activity_at: string;
+  /** Latest inquiry message; only in the leads list. */
+  message?: string | null;
 }
 export interface LeadEvent { id: number; kind: string; body: Record<string, any>; user_id: string | null; created_at: string }
 export interface Email {

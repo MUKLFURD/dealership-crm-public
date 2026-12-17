@@ -98,3 +98,6 @@ tr.click:hover td { background: #f9fafb; }
 .var-chip span { font: 11px system-ui, sans-serif; color: var(--muted); }
 .var-chip:hover { border-color: #9ca3af; }
 .prompt-view { white-space: pre-wrap; font: 12px/1.5 ui-monospace, monospace; background: #f9fafb; border: 1px solid var(--line); border-radius: 8px; padding: 10px; max-height: 420px; overflow: auto; margin: 0; }
+.msg-clip { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; max-width: 320px; color: #374151; }
+.nowrap { white-space: nowrap; }
+.lead-msg { white-space: pre-wrap; }
