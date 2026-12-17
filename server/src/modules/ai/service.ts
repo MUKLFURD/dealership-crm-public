@@ -8,7 +8,7 @@ import type { TemplatesService } from '../templates/service.js';
 import { InventoryService } from '../inventory/service.js';
 import { makeProvider, type LlmProvider, type ProviderName, DEFAULT_MODELS } from './providers.js';
 import { buildUserPrompt, SYSTEM_PROMPT } from './prompt.js';
-import { BUILT_IN_VARS, fillVariables, findVariables } from './variables.js';
+import { BUILT_IN_VARS, fillVariables } from './variables.js';
 import { badRequest, notFound } from '../../shared/errors.js';
 
 export interface AiSettings { provider: ProviderName; model: string; apiKeyEnc: string | null; baseUrl?: string }
@@ -17,7 +17,7 @@ export interface Draft {
   status: 'generating' | 'ready' | 'failed' | 'sent' | 'discarded'; subject: string; body: string;
   instructions: string; provider: string; model: string; error: string | null; edited: boolean;
   sent_email_id: string | null; created_by: string | null; created_at: Date; updated_at: Date;
-  photo_ids: string[];
+  photo_ids: string[]; prompt: string;
 }
 export interface Guide { guide: string; auto_first_draft: boolean; auto_reply_draft: boolean }
 
@@ -102,67 +102,30 @@ export class AiService {
     return text;
   }
 
-  // ---- project variables ----
-  /** Default values for every project, set by an admin. */
-  async defaultVariables(): Promise<Record<string, string>> {
-    return (await this.core.getSetting<Record<string, string>>('ai_default_variables')) ?? {};
+  // ---- variables ----
+  /** Every {{variable}} the CRM fills in by itself. Anything else is filled by the AI from the rules and guide. */
+  variableList() {
+    return { variables: Object.entries(BUILT_IN_VARS).map(([name, description]) => ({ name, description })) };
   }
 
-  async saveDefaultVariables(values: Record<string, string>) {
-    const clean: Record<string, string> = {};
-    for (const [raw, value] of Object.entries(values)) {
-      const name = raw.trim().toLowerCase();
-      if (!/^[a-z][a-z0-9_]*$/.test(name)) throw badRequest(`"${raw}" is not a valid variable name`);
-      if (name in BUILT_IN_VARS) throw badRequest(`{{${name}}} is filled in automatically`);
-      if (value.trim()) clean[name] = value;
-    }
-    await this.core.setSetting('ai_default_variables', clean);
-    return this.defaultVariablesView();
-  }
-
-  async defaultVariablesView() {
-    const [defaults, global, basics] = await Promise.all([this.defaultVariables(), this.globalInstructions(), this.templates.list(null)]);
-    const used = findVariables(global, ...basics.flatMap((t) => [t.subject, t.body]));
-    const names = [...new Set([...used, ...Object.keys(defaults)])].filter((n) => !(n in BUILT_IN_VARS)).sort();
-    return { variables: names.map((name) => ({ name, value: defaults[name] ?? '', used: used.includes(name) })) };
-  }
-
-  /** Values the AI gets for this project: the project's own value, else the default. */
-  async variableValues(projectId: string): Promise<Record<string, string>> {
-    const rows = await this.sql<{ name: string; value: string }[]>`select name, value from project_variables where project_id = ${projectId}`;
-    return { ...(await this.defaultVariables()), ...Object.fromEntries(rows.map((r) => [r.name, r.value])) };
-  }
-
-  private async projectOwnValues(projectId: string): Promise<Record<string, string>> {
-    const rows = await this.sql<{ name: string; value: string }[]>`select name, value from project_variables where project_id = ${projectId}`;
-    return Object.fromEntries(rows.map((r) => [r.name, r.value]));
-  }
-
-  /** Every {{variable}} used in the global instructions, this project's guide and its templates, with this project's value. */
-  async variables(projectId: string) {
-    const [global, guide, templates, values, defaults] = await Promise.all([
-      this.globalInstructions(), this.guide(projectId), this.templates.list(projectId), this.projectOwnValues(projectId), this.defaultVariables(),
+  /** Values for one lead: from the lead, the car they asked about, the salesperson, the project and its mailbox. */
+  private async variablesFor(lead: Lead, project: { name: string; dealership: string; address: string; website: string }, salesperson: User | null) {
+    const [car, mailbox] = await Promise.all([
+      this.inventory.matchCar(lead.project_id, lead.vehicle_interest), this.email.mailbox(lead.project_id),
     ]);
-    const used = findVariables(global, guide.guide, ...templates.flatMap((t) => [t.subject, t.body]));
-    const names = [...new Set([...used, ...Object.keys(values), ...Object.keys(defaults)])].filter((n) => !(n in BUILT_IN_VARS)).sort();
+    const s = (v: unknown) => (v == null ? '' : String(v));
     return {
-      // value = this project's own value ('' = uses the default)
-      variables: names.map((name) => ({ name, value: values[name] ?? '', default: defaults[name] ?? '', used: used.includes(name) })),
-      built_in: Object.entries(BUILT_IN_VARS).map(([name, description]) => ({ name, description })),
-    };
-  }
-
-  async saveVariables(projectId: string, values: Record<string, string>) {
-    await this.sql.begin(async (tx) => {
-      for (const [raw, value] of Object.entries(values)) {
-        const name = raw.trim().toLowerCase();
-        if (!/^[a-z][a-z0-9_]*$/.test(name)) throw badRequest(`"${raw}" is not a valid variable name`);
-        if (value.trim() === '') await tx`delete from project_variables where project_id = ${projectId} and name = ${name}`;
-        else await tx`insert into project_variables (project_id, name, value) values (${projectId}, ${name}, ${value})
-          on conflict (project_id, name) do update set value = excluded.value, updated_at = now()`;
-      }
-    });
-    return this.variables(projectId);
+      first_name: lead.first_name, last_name: lead.last_name, customer_email: s(lead.email), customer_phone: s(lead.phone),
+      vehicle: lead.vehicle_interest, lead_source: lead.source,
+      car_year: s(car?.year), car_make: s(car?.make), car_model: s(car?.model), car_trim: s(car?.trim),
+      car_price: car?.price ? `$${Number(car.price).toLocaleString('en-US')}` : '',
+      car_mileage: car?.mileage != null ? `${car.mileage.toLocaleString('en-US')} miles` : '',
+      car_color: s(car?.color), stock_number: s(car?.stock_number),
+      salesperson: salesperson?.name ?? '', salesperson_email: salesperson?.email ?? '',
+      dealership: project.dealership || project.name, project_name: project.name,
+      address: project.address, website: project.website,
+      sender_name: mailbox?.from_name || salesperson?.name || '', sender_email: mailbox?.email ?? '',
+    } satisfies Record<keyof typeof BUILT_IN_VARS, string>;
   }
 
   // ---- guide (per project) ----
@@ -255,6 +218,7 @@ export class AiService {
       const provider = await this.provider();
       const [row] = await this.sql<{ photo_ids: string[] }[]>`select photo_ids from ai_drafts where id = ${draftId}`;
       const user_prompt = await this.buildPrompt(lead, kind, replyToEmailId, instructions, user, row?.photo_ids ?? []);
+      await this.sql`update ai_drafts set prompt = ${user_prompt} where id = ${draftId}`;
       const out = await provider.draft({ system: SYSTEM_PROMPT, user: user_prompt });
       await this.sql`update ai_drafts set status = 'ready', subject = ${out.subject}, body = ${out.body},
         provider = ${provider.name}, model = ${provider.model}, error = null, updated_at = now() where id = ${draftId}`;
@@ -267,18 +231,13 @@ export class AiService {
   async buildPrompt(lead: Lead, kind: 'first' | 'reply', replyToEmailId: string | null, instructions: string, user: User | null, photoIds: string[] = []) {
     const project = await this.core.getProject(lead.project_id);
     if (!project) throw notFound('Project not found');
-    const [guide, templates, cars, timeline, emails, global, projectVars] = await Promise.all([
+    const [guide, templates, cars, timeline, emails, global] = await Promise.all([
       this.guide(lead.project_id), this.templates.list(lead.project_id),
       this.inventory.list(lead.project_id, true), this.leads.timeline(lead.id), this.email.forLead(lead.id),
-      this.globalInstructions(), this.variableValues(lead.project_id),
+      this.globalInstructions(),
     ]);
     const assigned = user ?? (lead.assigned_to ? await this.core.getUser(lead.assigned_to) : null);
-    const vars: Record<string, string> = {
-      ...projectVars,
-      first_name: lead.first_name, last_name: lead.last_name, vehicle: lead.vehicle_interest,
-      salesperson: assigned?.name ?? '', project_name: project.name, dealership: project.dealership || project.name,
-      address: project.address, website: project.website,
-    };
+    const vars: Record<string, string> = await this.variablesFor(lead, project, assigned);
     const fill = (t: string) => fillVariables(t, vars);
     const replyTo = replyToEmailId ? emails.find((e) => e.id === replyToEmailId) ?? null : null;
     return buildUserPrompt({

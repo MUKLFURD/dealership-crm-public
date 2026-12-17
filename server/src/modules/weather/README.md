@@ -1,7 +1,9 @@
 # weather
-Current weather for each project's location, shown in the sidebar widget.
+Current weather at each project's address, shown in the sidebar widget.
 
-- `GET/PUT /api/projects/:id/weather-location` — set the place as "City, ST" or a ZIP. It is looked up once (Open-Meteo geocoding) and stored.
-- `GET /api/projects/:id/weather` — °F, condition (sunny, rain, fog...) and the place. Cached 15 minutes per project.
+- `GET /api/projects/:id/weather` gives °F, the condition (sunny, rain, fog...) and "City, ST".
+  `problem` is `no_address` when the project has no address, or `not_found` when the address can't be placed.
+- The address ("123 Main St, Dallas, TX 75201") is turned into "Dallas, TX" (or the ZIP), looked up once with
+  Open-Meteo geocoding and stored in `project_weather_location` until the address changes. Weather is cached 15 minutes.
 
-Uses Open-Meteo (free, no key). Only this module talks to it; `fetch` is injectable for tests.
+Uses Open-Meteo (free, no key). The address comes from the core module through a function passed in; `fetch` is injectable for tests.

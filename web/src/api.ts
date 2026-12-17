@@ -35,7 +35,7 @@ export interface Email {
 export interface Draft {
   id: string; kind: 'first' | 'reply'; status: 'generating' | 'ready' | 'failed' | 'sent' | 'discarded';
   subject: string; body: string; error: string | null; edited: boolean; model: string; created_at: string;
-  photo_ids: string[];
+  photo_ids: string[]; prompt?: string;
 }
 export interface Member { id: string; name: string; email: string; in_rotation: boolean }
 

@@ -3,7 +3,7 @@ import { api, get, type User } from '../api';
 import { useSession } from '../session';
 import TemplateEditor from '../components/TemplateEditor';
 
-type Tab = 'users' | 'ai' | 'templates' | 'variables';
+type Tab = 'users' | 'ai' | 'templates';
 
 export default function Admin() {
   const [tab, setTab] = useState<Tab>('users');
@@ -11,13 +11,12 @@ export default function Admin() {
     <>
       <div className="head"><h1>Admin</h1></div>
       <div className="tabs">
-        {([['users', 'Members'], ['ai', 'AI settings'], ['templates', 'Default templates'], ['variables', 'Default variables']] as [Tab, string][]).map(([t, l]) => (
+        {([['users', 'Members'], ['ai', 'AI settings'], ['templates', 'Default templates']] as [Tab, string][]).map(([t, l]) => (
           <button key={t} className={tab === t ? 'on' : ''} onClick={() => setTab(t)}>{l}</button>
         ))}
       </div>
       {tab === 'users' && <UsersTab />}
       {tab === 'ai' && <AiTab />}
-      {tab === 'variables' && <DefaultVariables />}
       {tab === 'templates' && <TemplateEditor listUrl="/api/basic-templates" title="Default templates" help="Every project starts with these and can edit its own copy. A change here also updates projects that haven't edited that template, and any project can restore the defaults." />}
     </>
   );
@@ -132,37 +131,6 @@ function AiTab() {
         {err && <span className="err">{err}</span>}{msg && <span className="ok">{msg}</span>}
       </div>
       {test && <div className="ok" style={{ whiteSpace: 'pre-wrap' }}>{test}</div>}
-    </div>
-  );
-}
-
-function DefaultVariables() {
-  const [vars, setVars] = useState<{ name: string; value: string; used: boolean }[] | null>(null);
-  const [newName, setNewName] = useState('');
-  const [err, setErr] = useState(''); const [msg, setMsg] = useState('');
-  useEffect(() => { get('/api/admin/default-variables').then((r) => setVars(r.variables)); }, []);
-  if (!vars) return null;
-  const save = async () => {
-    setErr(''); setMsg('');
-    try { const r = await api('PUT', '/api/admin/default-variables', { values: Object.fromEntries(vars.map((v) => [v.name, v.value])) }); setVars(r.variables); setMsg('Saved'); }
-    catch (e) { setErr((e as Error).message); }
-  };
-  return (
-    <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 12, maxWidth: 760 }}>
-      <div><h2 style={{ margin: 0 }}>Default variables</h2>
-        <div className="muted">Every project uses these values unless it sets its own under Project settings, Variables.</div></div>
-      {vars.map((v, i) => (
-        <label key={v.name} className="f">{`{{${v.name}}}`}{!v.used && <span className="muted"> (not used in the instructions or default templates)</span>}
-          <textarea rows={2} value={v.value} onChange={(e) => setVars(vars.map((x, j) => (j === i ? { ...x, value: e.target.value } : x)))} />
-        </label>
-      ))}
-      {vars.length === 0 && <div className="muted">No variables yet. Add one below, or write {'{{something}}'} in the instructions or a template.</div>}
-      <div className="row">
-        <input placeholder="new_variable_name" value={newName} onChange={(e) => setNewName(e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, '_'))} />
-        <button className="btn" disabled={!/^[a-z][a-z0-9_]*$/.test(newName) || vars.some((v) => v.name === newName)}
-          onClick={() => { setVars([...vars, { name: newName, value: '', used: false }]); setNewName(''); }}>Add variable</button>
-      </div>
-      <div className="row"><button className="btn primary" onClick={save}>Save defaults</button>{err && <span className="err">{err}</span>}{msg && <span className="ok">{msg}</span>}</div>
     </div>
   );
 }

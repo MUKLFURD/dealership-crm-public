@@ -68,7 +68,7 @@ export async function buildApp(deps: AppDeps): Promise<{ app: FastifyInstance; s
   const inventory = new InventoryService(sql, config.uploadDir);
   const email = new EmailService(sql, events, box, leads, deps.transport ?? realTransport);
   const ai = new AiService(sql, events, box, core, leads, email, templates, inventory, deps.providerFactory);
-  const weather = new WeatherService(sql, deps.weatherFetch);
+  const weather = new WeatherService(sql, async (id) => (await core.getProject(id))?.address ?? '', deps.weatherFetch);
 
   await app.register(cookie);
   await app.register(formbody);

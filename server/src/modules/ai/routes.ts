@@ -37,27 +37,8 @@ export function aiRoutes(app: FastifyInstance, ai: AiService, core: CoreService,
     return { instructions: await ai.saveGlobalInstructions(instructions) };
   });
 
-  app.get('/api/admin/default-variables', async (req) => { requireAdmin(req); return ai.defaultVariablesView(); });
-  app.put('/api/admin/default-variables', async (req) => {
-    const admin = requireAdmin(req);
-    const { values } = parse(z.object({ values: z.record(z.string(), z.string().max(5000)) }), req.body);
-    await core.audit(admin.id, 'ai.default_variables', '');
-    return ai.saveDefaultVariables(values);
-  });
-
-  app.get('/api/projects/:id/variables', async (req) => {
-    const user = requireUser(req);
-    const { id } = parse(idParam, req.params);
-    await core.assertProjectAccess(user, id);
-    return ai.variables(id);
-  });
-  app.put('/api/projects/:id/variables', async (req) => {
-    const user = requireUser(req);
-    const { id } = parse(idParam, req.params);
-    await core.assertProjectAccess(user, id);
-    const { values } = parse(z.object({ values: z.record(z.string(), z.string().max(5000)) }), req.body);
-    return ai.saveVariables(id, values);
-  });
+  /** The {{variables}} the CRM fills in by itself, for the help lists next to templates and instructions. */
+  app.get('/api/ai/variables', async (req) => { requireUser(req); return ai.variableList(); });
 
   app.get('/api/projects/:id/ai-guide', async (req) => {
     const user = requireUser(req);
