@@ -30,6 +30,7 @@ import { weatherRoutes } from './modules/weather/routes.js';
 import type { LlmProvider, ProviderName } from './modules/ai/providers.js';
 import { AssistantService, type ChatModelFactory, type WebDeps } from './modules/assistant/service.js';
 import { assistantRoutes } from './modules/assistant/routes.js';
+import { CrmTools } from './modules/assistant/crm-tools.js';
 
 export interface AppDeps {
   sql: Sql;
@@ -72,7 +73,7 @@ export async function buildApp(deps: AppDeps): Promise<{ app: FastifyInstance; s
   const inventory = new InventoryService(sql, config.uploadDir);
   const email = new EmailService(sql, events, box, leads, deps.transport ?? realTransport, config.publicUrl);
   const ai = new AiService(sql, events, box, core, leads, email, templates, inventory, deps.providerFactory);
-  const assistant = new AssistantService(sql, box, core, deps.chatModelFactory, deps.assistantWeb);
+  const assistant = new AssistantService(sql, box, core, deps.chatModelFactory, deps.assistantWeb, new CrmTools(core, leads, email));
   const weather = new WeatherService(sql, async (id) => (await core.getProject(id))?.address ?? '', deps.weatherFetch);
 
   await app.register(cookie);

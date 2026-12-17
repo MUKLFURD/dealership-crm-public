@@ -2,9 +2,14 @@ import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { api, get, when } from '../api';
 import { useSession } from '../session';
 
-type Step = { type: 'search'; query: string } | { type: 'open'; url: string } | { type: 'note'; text: string };
+type Step = { type: 'search'; query: string } | { type: 'open'; url: string } | { type: 'note'; text: string } | { type: 'crm'; text: string };
 interface Msg { id: string; role: 'user' | 'assistant'; content: string; steps: Step[]; error: string | null; created_at: string; pending?: boolean }
 
+const ADMIN_SUGGESTIONS = [
+  'Which open deals have had no activity this week?',
+  'How did each project do in the last 30 days?',
+  'What are the open recalls for a 2019 Honda CR-V?',
+];
 const SUGGESTIONS = [
   'What are the open recalls for a 2019 Honda CR-V?',
   'Compare the 2025 Toyota RAV4 and Honda CR-V trims',
@@ -14,6 +19,7 @@ const SUGGESTIONS = [
 /** The AI helper: a private chat for the logged-in user. It can search the web but can't see anything in the CRM. */
 export default function Helper() {
   const { user } = useSession();
+  const isAdmin = user.role === 'admin';
   const [msgs, setMsgs] = useState<Msg[] | null>(null);
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
@@ -52,7 +58,7 @@ export default function Helper() {
     <div className="helper">
       <div className="head">
         <h1>AI helper</h1>
-        <span className="muted">Private to you. It can search the web, but it can't see anything in the CRM.</span>
+        <span className="muted">{isAdmin ? 'Private to you. It can search the web and read (not change) CRM data.' : 'Private to you. It can search the web, but it can\'t see anything in the CRM.'}</span>
         <span className="grow" />
         {!!msgs?.length && <button className="btn small" onClick={clear} disabled={busy}>Clear chat</button>}
       </div>
@@ -61,14 +67,14 @@ export default function Helper() {
           {msgs && !msgs.length && (
             <div className="chat-empty">
               <div style={{ fontWeight: 600, fontSize: 16 }}>Hi {user.name.split(' ')[0]}, what can I look up for you?</div>
-              <div className="muted">Ask about cars, prices, recalls, specs, or get help writing something. Paste in any details it needs.</div>
+              <div className="muted">{isAdmin ? 'Ask about your leads, deals and numbers, or about cars, prices, recalls and specs.' : 'Ask about cars, prices, recalls, specs, or get help writing something. Paste in any details it needs.'}</div>
               <div className="chat-suggest">
-                {SUGGESTIONS.map((s) => <button key={s} className="btn small" onClick={() => send(s)}>{s}</button>)}
+                {(isAdmin ? ADMIN_SUGGESTIONS : SUGGESTIONS).map((s) => <button key={s} className="btn small" onClick={() => send(s)}>{s}</button>)}
               </div>
             </div>
           )}
           {msgs?.map((m) => <Bubble key={m.id} m={m} />)}
-          {busy && <div className="bubble ai thinking"><span className="dots"><i /><i /><i /></span> Thinking and searching the web…</div>}
+          {busy && <div className="bubble ai thinking"><span className="dots"><i /><i /><i /></span> {isAdmin ? 'Thinking and looking things up…' : 'Thinking and searching the web…'}</div>}
           <div ref={endRef} />
         </div>
         <div className="chat-input">
@@ -94,6 +100,7 @@ function Bubble({ m }: { m: Msg }) {
             <span key={i} className="step">
               {s.type === 'search' ? <>🔎 Searched “{s.query}”</>
                 : s.type === 'open' ? <>📄 Read <a href={s.url} target="_blank" rel="noreferrer noopener">{host(s.url)}</a></>
+                : s.type === 'crm' ? <>🗂️ {s.text}</>
                 : <>⚠️ {s.text}</>}
             </span>
           ))}
