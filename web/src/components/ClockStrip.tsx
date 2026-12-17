@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { clockSkewMs, onClockSync, serverNow, syncClock } from '../api';
+import { onClockSync, serverNow, syncClock } from '../api';
 
 const ZONES: [string, string][] = [
   ['Eastern', 'America/New_York'], ['Central', 'America/Chicago'], ['Mountain', 'America/Denver'], ['Pacific', 'America/Los_Angeles'],
@@ -31,7 +31,6 @@ export default function ClockStrip() {
   const now = useServerNow();
   const [open, setOpen] = useState(() => localStorage.getItem('crm_clocks') !== 'closed');
   const toggle = () => { localStorage.setItem('crm_clocks', open ? 'closed' : 'open'); setOpen(!open); };
-  const off = Math.round(clockSkewMs() / 60_000);
   return (
     <div className="clocks">
       <button className="clocks-head" onClick={toggle} aria-expanded={open}>US time {open ? '▾' : '▸'}</button>
@@ -41,11 +40,6 @@ export default function ClockStrip() {
           <span>{now.toLocaleTimeString('en-US', { timeZone: tz, hour: 'numeric', minute: '2-digit' })}</span>
         </div>
       ))}
-      {open && Math.abs(off) >= 2 && (
-        <div className="muted" style={{ fontSize: 11, marginTop: 4, maxWidth: 170 }}>
-          Your computer's clock is off by {Math.abs(off) >= 60 ? `${Math.round(Math.abs(off) / 6) / 10} h` : `${Math.abs(off)} min`}. These times use the server's clock.
-        </div>
-      )}
     </div>
   );
 }
