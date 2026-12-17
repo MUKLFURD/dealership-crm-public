@@ -125,7 +125,7 @@ tr.click:hover td { background: #f9fafb; }
 .chat-input textarea { flex: 1; resize: none; max-height: 200px; }
 .chat-input .btn { height: 44px; }
 .bubble { max-width: min(720px, 85%); padding: 10px 14px; border-radius: 14px; font-size: 14px; line-height: 1.55; overflow-wrap: anywhere; }
-.bubble.me { align-self: flex-end; background: var(--blue); color: #fff; white-space: pre-wrap; border-bottom-right-radius: 4px; }
+.bubble.mine { align-self: flex-end; background: var(--blue); color: #fff; white-space: pre-wrap; border-bottom-right-radius: 4px; }
 .bubble.ai { align-self: flex-start; background: #f3f4f6; border-bottom-left-radius: 4px; }
 .bubble-time { font-size: 11px; opacity: .65; margin-top: 4px; }
 .bubble.thinking { color: var(--muted); display: flex; align-items: center; gap: 8px; }
@@ -137,3 +137,8 @@ tr.click:hover td { background: #f9fafb; }
 .dots { display: inline-flex; gap: 3px; } .dots i { width: 6px; height: 6px; border-radius: 3px; background: var(--muted2); animation: blink 1.2s infinite both; }
 .dots i:nth-child(2) { animation-delay: .2s; } .dots i:nth-child(3) { animation-delay: .4s; }
 @keyframes blink { 0%, 80%, 100% { opacity: .25; } 40% { opacity: 1; } }
+.chat.dragging { outline: 2px dashed var(--blue); outline-offset: -6px; }
+.chat-pics { display: flex; gap: 8px; flex-wrap: wrap; padding: 0 18px; }
+.chat-input .btn.attach { width: 44px; padding: 0; font-size: 18px; }
+.bubble-pics { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 6px; }
+.bubble-pics img { display: block; max-width: 220px; max-height: 180px; border-radius: 8px; background: #fff; }

@@ -3,7 +3,27 @@ import { api, get, when } from '../api';
 import { useSession } from '../session';
 
 type Step = { type: 'search'; query: string } | { type: 'open'; url: string } | { type: 'note'; text: string } | { type: 'crm'; text: string };
-interface Msg { id: string; role: 'user' | 'assistant'; content: string; steps: Step[]; error: string | null; created_at: string; pending?: boolean }
+interface Msg {
+  id: string; role: 'user' | 'assistant'; content: string; steps: Step[]; error: string | null; created_at: string;
+  images: string[]; pending?: boolean; localPics?: string[];
+}
+interface Pic { url: string; data: string }
+
+const MAX_PICS = 4;
+const MAX_SIDE = 1600;
+
+/** Shrinks a picture to at most 1600px on its long side and turns it into a JPEG, so uploads stay small. */
+async function toJpeg(file: File): Promise<string> {
+  const bmp = await createImageBitmap(file);
+  const scale = Math.min(1, MAX_SIDE / Math.max(bmp.width, bmp.height));
+  const c = document.createElement('canvas');
+  c.width = Math.round(bmp.width * scale); c.height = Math.round(bmp.height * scale);
+  const g = c.getContext('2d')!;
+  g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+  g.drawImage(bmp, 0, 0, c.width, c.height);
+  bmp.close();
+  return c.toDataURL('image/jpeg', 0.85);
+}
 
 const ADMIN_SUGGESTIONS = [
   'Which open deals have had no activity this week?',
@@ -22,6 +42,9 @@ export default function Helper() {
   const isAdmin = user.role === 'admin';
   const [msgs, setMsgs] = useState<Msg[] | null>(null);
   const [text, setText] = useState('');
+  const [pics, setPics] = useState<Pic[]>([]);
+  const [dragging, setDragging] = useState(false);
+  const fileRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const endRef = useRef<HTMLDivElement>(null);
@@ -30,18 +53,36 @@ export default function Helper() {
   useEffect(() => { get('/api/assistant/messages').then((r) => setMsgs(r.messages)).catch((e) => setErr(e.message)); }, []);
   useEffect(() => { endRef.current?.scrollIntoView({ block: 'end' }); }, [msgs, busy]);
 
+  const addFiles = async (files: Iterable<File>) => {
+    const images = [...files].filter((f) => f.type.startsWith('image/'));
+    if (!images.length) return;
+    setErr('');
+    const room = MAX_PICS - pics.length;
+    if (images.length > room) setErr(`Up to ${MAX_PICS} pictures per message.`);
+    const added: Pic[] = [];
+    for (const f of images.slice(0, Math.max(0, room))) {
+      try { const data = await toJpeg(f); added.push({ url: data, data }); }
+      catch { setErr(`Couldn't read ${f.name || 'that picture'}. Try a JPEG or PNG.`); }
+    }
+    setPics((p) => [...p, ...added].slice(0, MAX_PICS));
+    inputRef.current?.focus();
+  };
+
   const send = async (content = text) => {
     content = content.trim();
-    if (!content || busy) return;
-    setErr(''); setBusy(true); setText('');
-    const temp: Msg = { id: 'pending', role: 'user', content, steps: [], error: null, created_at: new Date().toISOString(), pending: true };
+    const sending = pics;
+    if ((!content && !sending.length) || busy) return;
+    setErr(''); setBusy(true); setText(''); setPics([]);
+    const temp: Msg = { id: 'pending', role: 'user', content, steps: [], error: null, created_at: new Date().toISOString(), pending: true,
+      images: [], localPics: sending.map((p) => p.url) };
     setMsgs((m) => [...(m ?? []), temp]);
     try {
-      const r = await api<{ question: Msg; answer: Msg }>('POST', '/api/assistant/messages', { content });
+      const r = await api<{ question: Msg; answer: Msg }>('POST', '/api/assistant/messages',
+        { content, images: sending.map((p) => p.data.replace(/^data:[^,]*,/, '')) });
       setMsgs((m) => [...(m ?? []).filter((x) => x.id !== 'pending'), r.question, r.answer]);
     } catch (e) {
       setMsgs((m) => (m ?? []).filter((x) => x.id !== 'pending'));
-      setText(content);
+      setText(content); setPics(sending);
       setErr((e as Error).message);
     } finally {
       setBusy(false);
@@ -62,7 +103,10 @@ export default function Helper() {
         <span className="grow" />
         {!!msgs?.length && <button className="btn small" onClick={clear} disabled={busy}>Clear chat</button>}
       </div>
-      <div className="chat card">
+      <div className={`chat card${dragging ? ' dragging' : ''}`}
+        onDragOver={(e) => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setDragging(true); } }}
+        onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragging(false); }}
+        onDrop={(e) => { e.preventDefault(); setDragging(false); addFiles(e.dataTransfer.files); }}>
         <div className="chat-log">
           {msgs && !msgs.length && (
             <div className="chat-empty">
@@ -77,13 +121,24 @@ export default function Helper() {
           {busy && <div className="bubble ai thinking"><span className="dots"><i /><i /><i /></span> {isAdmin ? 'Thinking and looking things up…' : 'Thinking and searching the web…'}</div>}
           <div ref={endRef} />
         </div>
+        {pics.length > 0 && (
+          <div className="chat-pics">
+            {pics.map((p, i) => (
+              <div key={i} className="photo"><img src={p.url} alt="" />
+                <button className="photo-x" title="Remove" onClick={() => setPics((x) => x.filter((_, j) => j !== i))}>×</button></div>
+            ))}
+          </div>
+        )}
         <div className="chat-input">
-          <textarea ref={inputRef} rows={2} value={text} placeholder="Message the AI helper"
+          <input ref={fileRef} type="file" accept="image/*" multiple hidden onChange={(e) => { if (e.target.files) addFiles(e.target.files); e.target.value = ''; }} />
+          <button className="btn attach" title="Add pictures" onClick={() => fileRef.current?.click()} disabled={busy || pics.length >= MAX_PICS}>📎</button>
+          <textarea ref={inputRef} rows={2} value={text} placeholder="Message the AI helper, or paste a picture"
             onChange={(e) => setText(e.target.value)}
+            onPaste={(e) => { const files = [...e.clipboardData.files]; if (files.some((f) => f.type.startsWith('image/'))) { e.preventDefault(); addFiles(files); } }}
             onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(); } }} />
-          <button className="btn primary" onClick={() => send()} disabled={busy || !text.trim()}>Send</button>
+          <button className="btn primary" onClick={() => send()} disabled={busy || (!text.trim() && !pics.length)}>Send</button>
         </div>
-        <div className="muted" style={{ fontSize: 12 }}>Enter to send, Shift+Enter for a new line. The AI can be wrong, so check anything important.</div>
+        <div className="muted" style={{ fontSize: 12 }}>Enter to send, Shift+Enter for a new line. Paste, drop or 📎 to add pictures. The AI can be wrong, so check anything important.</div>
         {err && <div className="err">{err}</div>}
       </div>
     </div>
@@ -91,7 +146,16 @@ export default function Helper() {
 }
 
 function Bubble({ m }: { m: Msg }) {
-  if (m.role === 'user') return <div className="bubble me">{m.content}<div className="bubble-time">{m.pending ? 'Sending…' : when(m.created_at)}</div></div>;
+  if (m.role === 'user') {
+    const srcs = m.localPics ?? m.images.map((id) => `/api/assistant/images/${id}`);
+    return (
+      <div className="bubble mine">
+        {srcs.length > 0 && <div className="bubble-pics">{srcs.map((src) => <a key={src} href={src} target="_blank" rel="noreferrer"><img src={src} alt="Pasted picture" /></a>)}</div>}
+        {m.content}
+        <div className="bubble-time">{m.pending ? 'Sending…' : when(m.created_at)}</div>
+      </div>
+    );
+  }
   return (
     <div className="bubble ai">
       {m.steps.length > 0 && (

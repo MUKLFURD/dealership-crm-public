@@ -1,8 +1,8 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import type { AssistantService } from './service.js';
+import { MAX_IMAGE_BYTES, MAX_IMAGES, type AssistantService } from './service.js';
 import type { CoreService } from '../core/service.js';
-import { parse, requireAdmin, requireUser } from '../../shared/http.js';
+import { idParam, parse, requireAdmin, requireUser } from '../../shared/http.js';
 
 export function assistantRoutes(app: FastifyInstance, assistant: AssistantService, core: CoreService) {
   // Each user only ever sees and changes their own chat.
@@ -10,10 +10,22 @@ export function assistantRoutes(app: FastifyInstance, assistant: AssistantServic
     const user = requireUser(req);
     return { messages: await assistant.history(user.id) };
   });
-  app.post('/api/assistant/messages', async (req) => {
+  // Pictures come as base64 in the JSON body, so this route takes bigger bodies than the rest.
+  app.post('/api/assistant/messages', { bodyLimit: 30 * 1024 * 1024 }, async (req) => {
     const user = requireUser(req);
-    const { content } = parse(z.object({ content: z.string().min(1).max(20000) }), req.body);
-    return assistant.send(user, content);
+    const { content, images } = parse(z.object({
+      content: z.string().max(20000),
+      images: z.array(z.string().max(Math.ceil(MAX_IMAGE_BYTES * 4 / 3) + 100)).max(MAX_IMAGES).optional(),
+    }), req.body);
+    const uploads = (images ?? []).map((b64) => ({ mime: '', data: Buffer.from(b64.replace(/^data:[^,]*,/, ''), 'base64') }));
+    return assistant.send(user, content, uploads);
+  });
+  app.get('/api/assistant/images/:id', async (req, reply) => {
+    const user = requireUser(req);
+    const { id } = parse(idParam, req.params);
+    const img = await assistant.image(user.id, id);
+    return reply.header('content-type', img.mime).header('cache-control', 'private, max-age=31536000, immutable')
+      .header('x-content-type-options', 'nosniff').send(Buffer.from(img.data));
   });
   app.delete('/api/assistant/messages', async (req) => {
     const user = requireUser(req);
