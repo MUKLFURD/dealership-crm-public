@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useNavigate, useParams } from 'react-router-dom';
 import { api, get, when } from '../api';
 import { useSession } from '../session';
 
@@ -8,6 +9,7 @@ interface Msg {
   images: string[]; pending?: boolean; localPics?: string[];
 }
 interface Pic { url: string; data: string }
+interface Chat { id: string; title: string; instructions: string; updated_at: string }
 
 const MAX_PICS = 4;
 const MAX_SIDE = 1600;
@@ -36,21 +38,56 @@ const SUGGESTIONS = [
   'Write a friendly text to a customer who missed their test drive',
 ];
 
-/** The AI helper: a private chat for the logged-in user. It can search the web but can't see anything in the CRM. */
+/**
+ * The AI helper: private chats for the logged-in user. Each chat keeps its own history and can have notes on what it's for.
+ * It can search the web; only admins' helpers can read CRM data.
+ */
 export default function Helper() {
   const { user } = useSession();
   const isAdmin = user.role === 'admin';
+  const { chatId } = useParams<{ chatId?: string }>();
+  const navigate = useNavigate();
+  const [chats, setChats] = useState<Chat[] | null>(null);
+  const chat = chats?.find((c) => c.id === chatId) ?? null;
+  const current = useRef(chatId);
+  current.current = chatId;
+  const [notesOpen, setNotesOpen] = useState(false);
+  const [notes, setNotes] = useState('');
   const [msgs, setMsgs] = useState<Msg[] | null>(null);
   const [text, setText] = useState('');
   const [pics, setPics] = useState<Pic[]>([]);
   const [dragging, setDragging] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
-  const [busy, setBusy] = useState(false);
+  /** The chat waiting for an answer, if any. */
+  const [busyChat, setBusyChat] = useState<string | null>(null);
+  const busy = busyChat !== null && busyChat === (chatId ?? 'new');
   const [err, setErr] = useState('');
   const endRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
-  useEffect(() => { get('/api/assistant/messages').then((r) => setMsgs(r.messages)).catch((e) => setErr(e.message)); }, []);
+  const loadChats = () => get('/api/assistant/chats').then((r) => setChats(r.chats)).catch((e) => setErr(e.message));
+  useEffect(() => { loadChats(); }, []);
+  useEffect(() => {
+    setErr(''); setNotesOpen(false);
+    if (!chatId) { setMsgs([]); return; }
+    if (busyChat === chatId) return;
+    setMsgs(null);
+    get(`/api/assistant/chats/${chatId}/messages`).then((r) => { if (current.current === chatId) setMsgs(r.messages); })
+      .catch((e) => setErr(e.message));
+    inputRef.current?.focus();
+  }, [chatId]);
+  useEffect(() => { setNotes(chat?.instructions ?? ''); }, [chat?.id, chat?.instructions]);
+
+  /** The chat to write to: the open one, or a new one made now. */
+  const ensureChat = async (instructions?: string): Promise<string> => {
+    if (chatId) return chatId;
+    const r = await api<{ chat: Chat }>('POST', '/api/assistant/chats', { instructions });
+    setChats((c) => [r.chat, ...(c ?? [])]);
+    current.current = r.chat.id;
+    setBusyChat((b) => (b === 'new' ? r.chat.id : b));
+    navigate(`/helper/${r.chat.id}`, { replace: true });
+    return r.chat.id;
+  };
   useEffect(() => { endRef.current?.scrollIntoView({ block: 'end' }); }, [msgs, busy]);
 
   const addFiles = async (files: Iterable<File>) => {
@@ -71,28 +108,54 @@ export default function Helper() {
   const send = async (content = text) => {
     content = content.trim();
     const sending = pics;
-    if ((!content && !sending.length) || busy) return;
-    setErr(''); setBusy(true); setText(''); setPics([]);
+    if ((!content && !sending.length) || busyChat) return;
+    setErr(''); setBusyChat(chatId ?? 'new'); setText(''); setPics([]);
     const temp: Msg = { id: 'pending', role: 'user', content, steps: [], error: null, created_at: new Date().toISOString(), pending: true,
       images: [], localPics: sending.map((p) => p.url) };
     setMsgs((m) => [...(m ?? []), temp]);
+    let id = chatId;
     try {
-      const r = await api<{ question: Msg; answer: Msg }>('POST', '/api/assistant/messages',
+      id = await ensureChat();
+      setBusyChat(id);
+      const r = await api<{ question: Msg; answer: Msg; chat: Chat }>('POST', `/api/assistant/chats/${id}/messages`,
         { content, images: sending.map((p) => p.data.replace(/^data:[^,]*,/, '')) });
-      setMsgs((m) => [...(m ?? []).filter((x) => x.id !== 'pending'), r.question, r.answer]);
+      setChats((c) => [r.chat, ...(c ?? []).filter((x) => x.id !== r.chat.id)]);
+      // If they moved to another chat meanwhile, the answer is saved and shows when they come back.
+      if (current.current === id) setMsgs((m) => [...(m ?? []).filter((x) => x.id !== 'pending'), r.question, r.answer]);
     } catch (e) {
-      setMsgs((m) => (m ?? []).filter((x) => x.id !== 'pending'));
-      setText(content); setPics(sending);
-      setErr((e as Error).message);
+      if (current.current === id) {
+        setMsgs((m) => (m ?? []).filter((x) => x.id !== 'pending'));
+        setText(content); setPics(sending);
+        setErr((e as Error).message);
+      }
     } finally {
-      setBusy(false);
+      setBusyChat(null);
       inputRef.current?.focus();
     }
   };
 
-  const clear = async () => {
-    if (!confirm('Clear this chat? The AI forgets the conversation and it can\'t be brought back.')) return;
-    try { await api('DELETE', '/api/assistant/messages'); setMsgs([]); } catch (e) { setErr((e as Error).message); }
+  const rename = async () => {
+    if (!chat) return;
+    const title = prompt('Name this chat', chat.title);
+    if (title == null || !title.trim()) return;
+    try { const r = await api<{ chat: Chat }>('PATCH', `/api/assistant/chats/${chat.id}`, { title }); setChats((c) => (c ?? []).map((x) => x.id === chat.id ? r.chat : x)); }
+    catch (e) { setErr((e as Error).message); }
+  };
+  const remove = async () => {
+    if (!chat || !confirm(`Delete "${chat.title || 'this chat'}"? Its messages and pictures can't be brought back.`)) return;
+    try { await api('DELETE', `/api/assistant/chats/${chat.id}`); setChats((c) => (c ?? []).filter((x) => x.id !== chat.id)); navigate('/helper'); }
+    catch (e) { setErr((e as Error).message); }
+  };
+  const saveNotes = async () => {
+    try {
+      if (chat) {
+        const r = await api<{ chat: Chat }>('PATCH', `/api/assistant/chats/${chat.id}`, { instructions: notes });
+        setChats((c) => (c ?? []).map((x) => x.id === chat.id ? r.chat : x));
+      } else {
+        await ensureChat(notes);
+      }
+      setNotesOpen(false);
+    } catch (e) { setErr((e as Error).message); }
   };
 
   return (
@@ -100,13 +163,40 @@ export default function Helper() {
       <div className="head">
         <h1>AI helper</h1>
         <span className="muted">{isAdmin ? 'Private to you. It can search the web and read (not change) CRM data.' : 'Private to you. It can search the web, but it can\'t see anything in the CRM.'}</span>
-        <span className="grow" />
-        {!!msgs?.length && <button className="btn small" onClick={clear} disabled={busy}>Clear chat</button>}
       </div>
+      <div className="helper-body">
+      <aside className="chat-list card">
+        <button className="btn primary" onClick={() => navigate('/helper')}>+ New chat</button>
+        {chats?.map((c) => (
+          <button key={c.id} className={`chat-item${c.id === chatId ? ' on' : ''}`} onClick={() => navigate(`/helper/${c.id}`)}>
+            <span className="t">{c.title || 'New chat'}{busyChat === c.id && ' …'}</span>
+            <span className="muted">{c.instructions ? '📝 ' : ''}{when(c.updated_at)}</span>
+          </button>
+        ))}
+        {chats && !chats.length && <div className="muted" style={{ padding: 6 }}>Your chats show up here. Keep one per task, like trade-ins or a tricky customer.</div>}
+      </aside>
       <div className={`chat card${dragging ? ' dragging' : ''}`}
         onDragOver={(e) => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setDragging(true); } }}
         onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragging(false); }}
         onDrop={(e) => { e.preventDefault(); setDragging(false); addFiles(e.dataTransfer.files); }}>
+        <div className="chat-head">
+          <div className="t">{chat ? chat.title || 'New chat' : 'New chat'}</div>
+          <button className={`btn small${chat?.instructions ? ' on' : ''}`} onClick={() => setNotesOpen((o) => !o)}
+            title="Tell the AI what this chat is for. It reads these notes before every answer.">📝 Notes</button>
+          {chat && <button className="btn small" onClick={rename}>Rename</button>}
+          {chat && <button className="btn small danger" onClick={remove} disabled={busy}>Delete</button>}
+        </div>
+        {notesOpen && (
+          <div className="chat-notes">
+            <textarea rows={3} value={notes} onChange={(e) => setNotes(e.target.value)} autoFocus
+              placeholder="What is this chat for? For example: Help me price trade-ins. Ask for year, miles and condition, and answer in a short list." />
+            <div className="row">
+              <button className="btn small primary" onClick={saveNotes}>Save notes</button>
+              <button className="btn small" onClick={() => { setNotes(chat?.instructions ?? ''); setNotesOpen(false); }}>Cancel</button>
+              <span className="muted">The AI reads these before every answer in this chat.</span>
+            </div>
+          </div>
+        )}
         <div className="chat-log">
           {msgs && !msgs.length && (
             <div className="chat-empty">
@@ -140,6 +230,7 @@ export default function Helper() {
         </div>
         <div className="muted" style={{ fontSize: 12 }}>Enter to send, Shift+Enter for a new line. Paste, drop or 📎 to add pictures. The AI can be wrong, so check anything important.</div>
         {err && <div className="err">{err}</div>}
+      </div>
       </div>
     </div>
   );

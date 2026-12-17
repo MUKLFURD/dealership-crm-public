@@ -94,6 +94,7 @@ export default function App() {
             <Route path="/projects" element={<Projects />} />
             <Route path="/projects/:id" element={<ProjectSettings />} />
             <Route path="/helper" element={<Helper />} />
+            <Route path="/helper/:chatId" element={<Helper />} />
             {user.role === 'admin' && <Route path="/admin" element={<Admin />} />}
             {user.role === 'admin' && <Route path="/attention" element={<Attention />} />}
             <Route path="*" element={<div className="empty">Page not found</div>} />
