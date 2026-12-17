@@ -50,3 +50,23 @@ export function when(iso: string) {
     ? d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
     : d.toLocaleDateString([], { month: 'short', day: 'numeric' }) + ', ' + d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 }
+
+/**
+ * Difference between the server's clock and this computer's clock, in ms.
+ * A computer with the wrong time or time zone setting would otherwise show wrong clocks.
+ */
+let clockSkew = 0;
+export const serverNow = () => new Date(Date.now() + clockSkew);
+export const clockSkewMs = () => clockSkew;
+const skewListeners = new Set<() => void>();
+export const onClockSync = (fn: () => void) => { skewListeners.add(fn); return () => { skewListeners.delete(fn); }; };
+
+export async function syncClock() {
+  try {
+    const t0 = Date.now();
+    const { now } = await get<{ now: string }>('/api/time');
+    const t1 = Date.now();
+    clockSkew = new Date(now).getTime() + (t1 - t0) / 2 - t1;
+    skewListeners.forEach((fn) => fn());
+  } catch { /* keep the last value */ }
+}

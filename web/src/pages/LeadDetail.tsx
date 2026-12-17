@@ -6,6 +6,7 @@ import { STATUSES, statusLabel } from '../components/StatusPill';
 import DraftPanel from '../components/DraftPanel';
 import { EmailThread, EventList } from '../components/Timeline';
 import { areaInfo, timeIn } from '../lib/areaCodes';
+import { useServerNow } from '../components/ClockStrip';
 
 function CopyButton({ text }: { text: string }) {
   const [done, setDone] = useState(false);
@@ -30,8 +31,7 @@ function Row({ label, value, copy }: { label: string; value: string; copy?: bool
 }
 
 function LocalTime({ tz }: { tz: string }) {
-  const [now, setNow] = useState(new Date());
-  useEffect(() => { const t = setInterval(() => setNow(new Date()), 30_000); return () => clearInterval(t); }, []);
+  const now = useServerNow();
   return <>{timeIn(tz, now)}</>;
 }
 

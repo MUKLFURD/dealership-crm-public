@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { NavLink, Navigate, Route, Routes } from 'react-router-dom';
-import { api, ApiError, get, type ProjectRef, type User } from './api';
+import { api, ApiError, get, syncClock, type ProjectRef, type User } from './api';
 import { SessionContext } from './session';
 import Login from './pages/Login';
 import Leads from './pages/Leads';
@@ -22,6 +22,7 @@ export default function App() {
     }
   }, []);
   useEffect(() => { reload(); }, [reload]);
+  useEffect(() => { syncClock(); const t = setInterval(syncClock, 10 * 60_000); return () => clearInterval(t); }, []);
   const [chosen, setChosen] = useState<string | null>(() => localStorage.getItem('crm_project'));
   const setProjectId = (id: string) => { localStorage.setItem('crm_project', id); setChosen(id); };
 

@@ -83,6 +83,9 @@ export async function buildApp(deps: AppDeps): Promise<{ app: FastifyInstance; s
     return reply.code(500).send({ error: 'Something went wrong' });
   });
 
+  // The browser's own clock can be wrong; the web app uses this to show correct times.
+  app.get('/api/time', async () => ({ now: new Date().toISOString() }));
+
   app.get('/api/health', async () => {
     await sql`select 1`;
     return { ok: true };
