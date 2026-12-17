@@ -10,6 +10,7 @@ import ProjectSettings from './pages/ProjectSettings';
 import Admin from './pages/Admin';
 import ClockStrip from './components/ClockStrip';
 import WeatherWidget from './components/WeatherWidget';
+import Attention, { attentionCount } from './pages/Attention';
 
 export default function App() {
   const [state, setState] = useState<{ user: User; projects: ProjectRef[] } | null | 'loading'>('loading');
@@ -28,6 +29,15 @@ export default function App() {
   const setProjectId = (id: string) => { localStorage.setItem('crm_project', id); setChosen(id); };
   const navigate = useNavigate();
   const location = useLocation();
+  const [attention, setAttention] = useState(0);
+  const isAdmin = state !== 'loading' && state?.user.role === 'admin';
+  useEffect(() => {
+    if (!isAdmin) return;
+    const load = () => get('/api/admin/attention').then((d) => setAttention(attentionCount(d))).catch(() => {});
+    load();
+    const t = setInterval(load, 5 * 60_000);
+    return () => clearInterval(t);
+  }, [isAdmin, location.pathname]);
   /** Picking a project in the sidebar shows that project's version of the page you're on. */
   const switchProject = (id: string) => {
     setProjectId(id);
@@ -58,6 +68,7 @@ export default function App() {
             <NavLink to="/leads">Leads</NavLink>
             {projectId && <NavLink to={`/projects/${projectId}`}>Project settings</NavLink>}
             <NavLink to="/projects" end>All projects</NavLink>
+            {user.role === 'admin' && <NavLink to="/attention">Needs attention{attention > 0 && <span className="nav-badge">{attention}</span>}</NavLink>}
             {user.role === 'admin' && <NavLink to="/admin">Admin</NavLink>}
           </nav>
           <div className="widgets">
@@ -81,6 +92,7 @@ export default function App() {
             <Route path="/projects" element={<Projects />} />
             <Route path="/projects/:id" element={<ProjectSettings />} />
             {user.role === 'admin' && <Route path="/admin" element={<Admin />} />}
+            {user.role === 'admin' && <Route path="/attention" element={<Attention />} />}
             <Route path="*" element={<div className="empty">Page not found</div>} />
           </Routes>
         </main>

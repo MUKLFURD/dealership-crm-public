@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import type { Sql } from '../../db.js';
 import type { EventBus } from '../../shared/events.js';
 import type { SecretBox } from '../../shared/crypto.js';
@@ -37,6 +38,8 @@ export class EmailService {
   constructor(
     private sql: Sql, private events: EventBus, private box: SecretBox,
     private leads: LeadsService, private transport: MailTransport,
+    /** Public address of the CRM, for the open-tracking image. Empty turns tracking off. */
+    private publicUrl = '',
   ) {}
 
   /** Public view of the mailbox settings; passwords are never returned. */
@@ -124,14 +127,19 @@ export class EmailService {
       }
     }
     const from = r.from_name ? `"${r.from_name.replace(/"/g, '')}" <${r.email}>` : r.email;
+    // Only the first email to a lead is tracked.
+    const isFirst = (await this.sql`select 1 from emails where lead_id = ${lead.id} and direction = 'out' limit 1`).length === 0;
+    const openToken = isFirst && this.publicUrl ? randomBytes(18).toString('base64url') : null;
+    const html = openToken ? textToHtml(msg.text) +
+      `<img src="${this.publicUrl.replace(/\/$/, '')}/api/o/${openToken}.gif" width="1" height="1" alt="" style="display:block;border:0;width:1px;height:1px">` : undefined;
     const { messageId } = await this.transport.send(this.smtp(r), {
-      from, to: lead.email, subject: msg.subject, text: msg.text, inReplyTo, references,
+      from, to: lead.email, subject: msg.subject, text: msg.text, html, inReplyTo, references,
       attachments: files.map((f) => ({ filename: f.filename, content: f.content, contentType: f.contentType })),
     });
     const [email] = await this.sql<Email[]>`insert into emails (project_id, lead_id, direction, message_id, in_reply_to,
-        refs, from_addr, to_addrs, subject, text_body, sent_by, attachments)
+        refs, from_addr, to_addrs, subject, text_body, sent_by, open_token, attachments)
       values (${lead.project_id}, ${lead.id}, 'out', ${messageId}, ${inReplyTo ?? null}, ${references ?? ''},
-        ${r.email}, ${lead.email}, ${msg.subject}, ${msg.text}, ${userId},
+        ${r.email}, ${lead.email}, ${msg.subject}, ${msg.text}, ${userId}, ${openToken},
         ${this.sql.json(files.map((f) => ({ filename: f.filename, size: f.content.length, photoId: f.photoId })) as any)}) returning *`;
     await this.leads.addEvent(lead.id, 'email_out', { emailId: email.id, subject: msg.subject, attachments: files.length }, userId);
     if (lead.status === 'new') {
@@ -140,6 +148,16 @@ export class EmailService {
     }
     await this.events.emit('email.sent', { emailId: email.id, leadId: lead.id, projectId: lead.project_id });
     return email;
+  }
+
+  /** The tracking image was loaded. Returns true the first time. */
+  async recordOpen(token: string): Promise<boolean> {
+    const [e] = await this.sql<{ id: string; lead_id: string; first: boolean }[]>`
+      update emails set open_count = open_count + 1, opened_at = coalesce(opened_at, now())
+      where open_token = ${token} returning id, lead_id, open_count = 1 as first`;
+    if (!e) return false;
+    if (e.first && e.lead_id) await this.leads.markOpened(e.lead_id, e.id);
+    return e.first;
   }
 
   /** Stores one incoming message. Matches it to a lead by sender address, or by the thread it replies to. */
@@ -190,4 +208,10 @@ export class EmailService {
     const rows = await this.sql<{ project_id: string }[]>`select project_id from project_mailboxes where enabled`;
     for (const r of rows) await this.poll(r.project_id);
   }
+}
+
+/** Plain text to simple HTML: escaped, with line breaks kept. */
+export function textToHtml(text: string): string {
+  const esc = text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  return `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.5">${esc.replace(/\r?\n/g, '<br>')}</div>`;
 }

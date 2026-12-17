@@ -11,6 +11,10 @@ function describe(e: LeadEvent, members: Member[]): string {
     case 'email_in': return `Email received: ${e.body.subject ?? ''}`;
     case 'email_out': return `Email sent: ${e.body.subject ?? ''}`;
     case 'spam': return e.body.isSpam ? 'Marked as spam' : 'Not spam';
+    case 'email_opened': return 'Opened our email';
+    case 'phone_answered': return e.body.answered ? 'Answered the phone' : 'Answered the phone: unmarked';
+    case 'pickup_date': return e.body.date ? `Pick-up date set: ${e.body.date}` : 'Pick-up date cleared';
+    case 'delivery_date': return e.body.date ? `Delivery date set: ${e.body.date}` : 'Delivery date cleared';
     default: return e.kind;
   }
 }

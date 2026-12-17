@@ -20,11 +20,14 @@ export const get = <T = any>(url: string) => api<T>('GET', url);
 export type Role = 'admin' | 'user';
 export interface User { id: string; email: string; name: string; role: Role; active: boolean }
 export interface ProjectRef { id: string; name: string }
-export type LeadStatus = 'new' | 'working' | 'appointment' | 'sold' | 'lost';
+export type LeadStatus = 'new' | 'working' | 'deal' | 'sold' | 'lost';
 export interface Lead {
   id: string; project_id: string; first_name: string; last_name: string; email: string | null; phone: string | null;
   status: LeadStatus; assigned_to: string | null; source: string; vehicle_interest: string; is_spam: boolean;
   created_at: string; last_activity_at: string;
+  answered_phone_at: string | null; email_opened_at: string | null;
+  /** 'YYYY-MM-DD' */
+  pickup_date: string | null; delivery_date: string | null;
   /** Latest inquiry message; only in the leads list. */
   message?: string | null;
 }

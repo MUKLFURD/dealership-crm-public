@@ -4,15 +4,20 @@ import type { CoreService, User } from '../core/service.js';
 import { normalizeEmail, normalizePhone } from '../../shared/phone.js';
 import { badRequest, notFound } from '../../shared/errors.js';
 
-export type LeadStatus = 'new' | 'working' | 'appointment' | 'sold' | 'lost';
-export const LEAD_STATUSES: LeadStatus[] = ['new', 'working', 'appointment', 'sold', 'lost'];
-const OPEN_STATUSES: LeadStatus[] = ['new', 'working', 'appointment'];
+export type LeadStatus = 'new' | 'working' | 'deal' | 'sold' | 'lost';
+export const LEAD_STATUSES: LeadStatus[] = ['new', 'working', 'deal', 'sold', 'lost'];
+const OPEN_STATUSES: LeadStatus[] = ['new', 'working', 'deal'];
+/** "Today" and "tomorrow" for pick-ups and deliveries are US Eastern dates. */
+const BUSINESS_TZ = 'America/New_York';
 
 export interface Lead {
   id: string; project_id: string; first_name: string; last_name: string;
   email: string | null; phone: string | null; status: LeadStatus; assigned_to: string | null;
   source: string; vehicle_interest: string; is_spam: boolean;
   created_at: Date; last_activity_at: Date;
+  answered_phone_at: Date | null; email_opened_at: Date | null;
+  /** 'YYYY-MM-DD', for sold leads */
+  pickup_date: string | null; delivery_date: string | null;
 }
 
 export interface LeadEvent {
@@ -160,7 +165,7 @@ export class LeadsService {
   }
 
   async update(by: User, id: string, patch: Partial<Pick<Lead, 'first_name' | 'last_name' | 'email' | 'phone' |
-    'status' | 'assigned_to' | 'vehicle_interest' | 'is_spam'>>): Promise<Lead> {
+    'status' | 'assigned_to' | 'vehicle_interest' | 'is_spam' | 'pickup_date' | 'delivery_date'>> & { answered_phone?: boolean }): Promise<Lead> {
     const lead = await this.getForUser(by, id);
     const email = patch.email === undefined ? undefined : patch.email === null || patch.email === '' ? null : normalizeEmail(patch.email);
     if (patch.email && !email) throw badRequest('Invalid email');
@@ -182,6 +187,9 @@ export class LeadsService {
         assigned_to = ${patch.assigned_to === undefined ? lead.assigned_to : patch.assigned_to},
         vehicle_interest = ${patch.vehicle_interest ?? lead.vehicle_interest},
         is_spam = ${patch.is_spam ?? lead.is_spam},
+        pickup_date = ${patch.pickup_date === undefined ? lead.pickup_date : patch.pickup_date || null},
+        delivery_date = ${patch.delivery_date === undefined ? lead.delivery_date : patch.delivery_date || null},
+        answered_phone_at = ${patch.answered_phone === undefined ? lead.answered_phone_at : patch.answered_phone ? (lead.answered_phone_at ?? new Date()) : null},
         last_activity_at = now()
       where id = ${id} returning *`;
     if (patch.status && patch.status !== lead.status) {
@@ -192,11 +200,59 @@ export class LeadsService {
       await this.addEvent(id, 'assigned', { userId: patch.assigned_to, by: 'manual' }, by.id);
       if (patch.assigned_to) await this.events.emit('lead.assigned', { leadId: id, projectId: lead.project_id, userId: patch.assigned_to });
     }
+    if (patch.answered_phone !== undefined && patch.answered_phone !== !!lead.answered_phone_at) {
+      await this.addEvent(id, 'phone_answered', { answered: patch.answered_phone }, by.id);
+    }
+    for (const k of ['pickup_date', 'delivery_date'] as const) {
+      const next = patch[k] === undefined ? undefined : patch[k] || null;
+      if (next !== undefined && next !== lead[k]) await this.addEvent(id, k, { date: next }, by.id);
+    }
     if (patch.is_spam !== undefined && patch.is_spam !== lead.is_spam) {
       await this.addEvent(id, 'spam', { isSpam: patch.is_spam }, by.id);
       await this.events.emit('lead.spam_changed', { leadId: id, projectId: lead.project_id, isSpam: patch.is_spam });
     }
     return updated;
+  }
+
+  /** The customer opened one of our emails (open tracking). Only the first open is kept on the lead. */
+  async markOpened(leadId: string, emailId: string) {
+    const [l] = await this.sql<{ first: boolean }[]>`update leads set email_opened_at = coalesce(email_opened_at, now())
+      where id = ${leadId} returning (email_opened_at = now()) as first`;
+    if (l) await this.addEvent(leadId, 'email_opened', { emailId });
+  }
+
+  /** Admin numbers per project, for leads received in the last `days` days (all time when null). */
+  async metrics(days: number | null) {
+    const since = days ? new Date(Date.now() - days * 86_400_000) : new Date(0);
+    return this.sql<{ project_id: string; received: number; reached: number; answered_phone: number; deal: number; sold: number; lost: number }[]>`
+      select project_id,
+        count(*)::int as received,
+        count(email_opened_at)::int as reached,
+        count(answered_phone_at)::int as answered_phone,
+        count(*) filter (where status = 'deal')::int as deal,
+        count(*) filter (where status = 'sold')::int as sold,
+        count(*) filter (where status = 'lost')::int as lost
+      from leads where not is_spam and created_at >= ${since}
+      group by project_id`;
+  }
+
+  /** Admin "Needs attention", across every project. */
+  async attention() {
+    const sql = this.sql;
+    const [{ today, tomorrow }] = await sql<{ today: string; tomorrow: string }[]>`
+      select to_char((now() at time zone ${BUSINESS_TZ})::date, 'YYYY-MM-DD') as today,
+             to_char((now() at time zone ${BUSINESS_TZ})::date + 1, 'YYYY-MM-DD') as tomorrow`;
+    const cols = sql`id, project_id, first_name, last_name, phone, email, vehicle_interest, status, assigned_to,
+      to_char(pickup_date, 'YYYY-MM-DD') as pickup_date, to_char(delivery_date, 'YYYY-MM-DD') as delivery_date, last_activity_at`;
+    const pickups = await sql`select ${cols} from leads where not is_spam and pickup_date between ${today}::date and ${tomorrow}::date order by pickup_date, last_name`;
+    const deliveries = await sql`select ${cols} from leads where not is_spam and delivery_date between ${today}::date and ${tomorrow}::date order by delivery_date, last_name`;
+    const upcoming = await sql`select ${cols} from leads where not is_spam and status = 'sold' and pickup_date > ${tomorrow}::date order by pickup_date limit 100`;
+    const soldNoDate = await sql`select ${cols} from leads where not is_spam and status = 'sold' and pickup_date is null order by last_activity_at desc limit 100`;
+    const deals = await sql`select ${cols},
+        (select json_build_object('kind', e.kind, 'body', e.body, 'at', e.created_at) from lead_events e
+          where e.lead_id = leads.id order by e.created_at desc, e.id desc limit 1) as last_event
+      from leads where not is_spam and status = 'deal' order by last_activity_at desc limit 200`;
+    return { today, tomorrow, pickups, deliveries, upcoming, soldNoDate, deals };
   }
 
   async addNote(by: User, id: string, text: string) {

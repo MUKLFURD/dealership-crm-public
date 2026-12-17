@@ -2,8 +2,9 @@ import { useEffect, useState } from 'react';
 import { api, get, type User } from '../api';
 import { useSession } from '../session';
 import TemplateEditor from '../components/TemplateEditor';
+import Metrics from '../components/Metrics';
 
-type Tab = 'users' | 'ai' | 'templates';
+type Tab = 'users' | 'metrics' | 'ai' | 'templates';
 
 export default function Admin() {
   const [tab, setTab] = useState<Tab>('users');
@@ -11,11 +12,12 @@ export default function Admin() {
     <>
       <div className="head"><h1>Admin</h1></div>
       <div className="tabs">
-        {([['users', 'Members'], ['ai', 'AI settings'], ['templates', 'Default templates']] as [Tab, string][]).map(([t, l]) => (
+        {([['users', 'Members'], ['metrics', 'Metrics'], ['ai', 'AI settings'], ['templates', 'Default templates']] as [Tab, string][]).map(([t, l]) => (
           <button key={t} className={tab === t ? 'on' : ''} onClick={() => setTab(t)}>{l}</button>
         ))}
       </div>
       {tab === 'users' && <UsersTab />}
+      {tab === 'metrics' && <Metrics />}
       {tab === 'ai' && <AiTab />}
       {tab === 'templates' && <TemplateEditor listUrl="/api/basic-templates" title="Default templates" help="Every project starts with these and can edit its own copy. A change here also updates projects that haven't edited that template, and any project can restore the defaults." />}
     </>
