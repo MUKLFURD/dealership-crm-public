@@ -5,20 +5,43 @@ import type { CoreService } from '../core/service.js';
 import { idParam, parse, requireAdmin, requireUser } from '../../shared/http.js';
 
 export function assistantRoutes(app: FastifyInstance, assistant: AssistantService, core: CoreService) {
-  // Each user only ever sees and changes their own chat.
-  app.get('/api/assistant/messages', async (req) => {
+  // Each user only ever sees and changes their own chats.
+  const chatBody = z.object({ title: z.string().max(200).optional(), instructions: z.string().max(10000).optional() });
+  app.get('/api/assistant/chats', async (req) => {
     const user = requireUser(req);
-    return { messages: await assistant.history(user.id) };
+    return { chats: await assistant.chats(user.id) };
+  });
+  app.post('/api/assistant/chats', async (req) => {
+    const user = requireUser(req);
+    return { chat: await assistant.createChat(user.id, parse(chatBody, req.body ?? {})) };
+  });
+  app.patch('/api/assistant/chats/:id', async (req) => {
+    const user = requireUser(req);
+    const { id } = parse(idParam, req.params);
+    return { chat: await assistant.updateChat(user.id, id, parse(chatBody, req.body ?? {})) };
+  });
+  app.delete('/api/assistant/chats/:id', async (req) => {
+    const user = requireUser(req);
+    const { id } = parse(idParam, req.params);
+    await assistant.deleteChat(user.id, id);
+    return { ok: true };
+  });
+  app.get('/api/assistant/chats/:id/messages', async (req) => {
+    const user = requireUser(req);
+    const { id } = parse(idParam, req.params);
+    await assistant.chat(user.id, id);
+    return { messages: await assistant.history(user.id, id) };
   });
   // Pictures come as base64 in the JSON body, so this route takes bigger bodies than the rest.
-  app.post('/api/assistant/messages', { bodyLimit: 30 * 1024 * 1024 }, async (req) => {
+  app.post('/api/assistant/chats/:id/messages', { bodyLimit: 30 * 1024 * 1024 }, async (req) => {
     const user = requireUser(req);
+    const { id } = parse(idParam, req.params);
     const { content, images } = parse(z.object({
       content: z.string().max(20000),
       images: z.array(z.string().max(Math.ceil(MAX_IMAGE_BYTES * 4 / 3) + 100)).max(MAX_IMAGES).optional(),
     }), req.body);
     const uploads = (images ?? []).map((b64) => ({ mime: '', data: Buffer.from(b64.replace(/^data:[^,]*,/, ''), 'base64') }));
-    return assistant.send(user, content, uploads);
+    return assistant.send(user, id, content, uploads);
   });
   app.get('/api/assistant/images/:id', async (req, reply) => {
     const user = requireUser(req);
@@ -26,11 +49,6 @@ export function assistantRoutes(app: FastifyInstance, assistant: AssistantServic
     const img = await assistant.image(user.id, id);
     return reply.header('content-type', img.mime).header('cache-control', 'private, max-age=31536000, immutable')
       .header('x-content-type-options', 'nosniff').send(Buffer.from(img.data));
-  });
-  app.delete('/api/assistant/messages', async (req) => {
-    const user = requireUser(req);
-    await assistant.clear(user.id);
-    return { ok: true };
   });
 
   app.get('/api/admin/assistant', async (req) => { requireAdmin(req); return { settings: await assistant.publicWebSettings() }; });

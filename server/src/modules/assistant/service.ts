@@ -13,6 +13,7 @@ export interface HelperMessage {
   /** Ids of pictures the user pasted, served at /api/assistant/images/:id */
   images: string[];
 }
+export interface HelperChat { id: string; title: string; instructions: string; created_at: Date; updated_at: Date }
 export interface ImageUpload { mime: string; data: Buffer }
 
 export const MAX_IMAGES = 4;
@@ -109,12 +110,48 @@ export class AssistantService {
   }
 
   // ---- chat ----
-  async history(userId: string): Promise<HelperMessage[]> {
+  // ---- chats ----
+  async chats(userId: string): Promise<HelperChat[]> {
+    return this.sql<HelperChat[]>`select id, title, instructions, created_at, updated_at from assistant_chats
+      where user_id = ${userId} order by updated_at desc`;
+  }
+
+  /** One of the user's own chats; anyone else's is "not found". */
+  async chat(userId: string, chatId: string): Promise<HelperChat> {
+    const [c] = await this.sql<HelperChat[]>`select id, title, instructions, created_at, updated_at from assistant_chats
+      where id = ${chatId} and user_id = ${userId}`;
+    if (!c) throw notFound('Chat not found');
+    return c;
+  }
+
+  async createChat(userId: string, input: { title?: string; instructions?: string } = {}): Promise<HelperChat> {
+    const [c] = await this.sql<HelperChat[]>`insert into assistant_chats (user_id, title, instructions)
+      values (${userId}, ${input.title?.trim() ?? ''}, ${input.instructions?.trim() ?? ''})
+      returning id, title, instructions, created_at, updated_at`;
+    return c;
+  }
+
+  async updateChat(userId: string, chatId: string, patch: { title?: string; instructions?: string }): Promise<HelperChat> {
+    await this.chat(userId, chatId);
+    const [c] = await this.sql<HelperChat[]>`update assistant_chats set
+        title = coalesce(${patch.title?.trim() ?? null}, title),
+        instructions = coalesce(${patch.instructions?.trim() ?? null}, instructions)
+      where id = ${chatId} returning id, title, instructions, created_at, updated_at`;
+    return c;
+  }
+
+  async deleteChat(userId: string, chatId: string) {
+    await this.chat(userId, chatId);
+    if (this.busy.has(chatId)) throw new HttpError(409, 'Wait for the current answer to finish');
+    await this.sql`delete from assistant_chats where id = ${chatId}`;
+  }
+
+  async history(userId: string, chatId: string): Promise<HelperMessage[]> {
     return this.sql<HelperMessage[]>`
       select m.id, m.role, m.content, m.steps, m.error, m.model, m.created_at,
         coalesce((select array_agg(i.id order by i.created_at, i.id) from assistant_images i where i.message_id = m.id), '{}') as images
       from assistant_messages m
-      where m.user_id = ${userId} order by m.created_at, m.role desc`;
+      where m.user_id = ${userId} and m.chat_id = ${chatId} order by m.created_at, m.role desc`;
   }
 
   /** One pasted picture, only for the user who pasted it. */
@@ -125,10 +162,6 @@ export class AssistantService {
     return img;
   }
 
-  async clear(userId: string) {
-    if (this.busy.has(userId)) throw new HttpError(409, 'Wait for the current answer to finish');
-    await this.sql`delete from assistant_messages where user_id = ${userId}`;
-  }
 
   private async model(): Promise<ChatModel> {
     const s = (await this.core.getSetting<AiSettings>('ai')) ?? { provider: 'claude', model: DEFAULT_MODELS.claude, apiKeyEnc: null };
@@ -137,7 +170,8 @@ export class AssistantService {
   }
 
   /** Saves the user's message, gets the AI's answer (searching the web as needed) and saves that too. */
-  async send(user: User, text: string, images: ImageUpload[] = []): Promise<{ question: HelperMessage; answer: HelperMessage }> {
+  async send(user: User, chatId: string, text: string, images: ImageUpload[] = []): Promise<{ question: HelperMessage; answer: HelperMessage; chat: HelperChat }> {
+    const chat = await this.chat(user.id, chatId);
     const content = text.trim();
     if (!content && !images.length) throw badRequest('Type a message');
     if (images.length > MAX_IMAGES) throw badRequest(`Up to ${MAX_IMAGES} pictures per message`);
@@ -147,8 +181,8 @@ export class AssistantService {
       if (!mime) throw badRequest('Only JPEG, PNG, GIF or WebP pictures can be added');
       img.mime = mime;
     }
-    if (this.busy.has(user.id)) throw new HttpError(409, 'Wait for the current answer to finish');
-    this.busy.add(user.id);
+    if (this.busy.has(chatId)) throw new HttpError(409, 'Wait for the current answer to finish');
+    this.busy.add(chatId);
     try {
       const model = await this.model();
       const web = await this.webSettings();
@@ -157,10 +191,10 @@ export class AssistantService {
       // Only admins' helpers can read the CRM.
       const crmOn = user.role === 'admin' && !!this.crm;
 
-      const prior = await this.history(user.id);
+      const prior = await this.history(user.id, chatId);
       const question = await this.sql.begin(async (tx) => {
         const [q] = await tx<HelperMessage[]>`
-          insert into assistant_messages (user_id, role, content) values (${user.id}, 'user', ${content})
+          insert into assistant_messages (user_id, chat_id, role, content) values (${user.id}, ${chatId}, 'user', ${content})
           returning id, role, content, steps, error, model, created_at`;
         q.images = [];
         for (const img of images) {
@@ -168,6 +202,9 @@ export class AssistantService {
             values (${q.id}, ${user.id}, ${img.mime}, ${img.data}) returning id`;
           q.images.push(row.id);
         }
+        // A new chat is named after its first message; the user can rename it.
+        const title = chat.title || shortTitle(content) || 'Pictures';
+        await tx`update assistant_chats set title = ${title}, updated_at = now() where id = ${chatId}`;
         return q;
       });
 
@@ -212,7 +249,8 @@ export class AssistantService {
       let error: string | null = null;
       try {
         const res = await model.reply({
-          system: systemPrompt(user, new Date(), webOn, crmOn),
+          system: systemPrompt(user, new Date(), webOn, crmOn) + (chat.instructions
+            ? `\n\n# What this chat is for\nThe person wrote these notes for this chat. Follow them:\n${chat.instructions}` : ''),
           history: await this.withImages(user.id, trimHistory([...prior.filter((m) => !m.error), question])),
           tools: [...(webOn ? TOOLS : []), ...(crmOn ? CRM_TOOLS : [])],
           runTool,
@@ -224,13 +262,14 @@ export class AssistantService {
         error = (e as Error).message || 'The AI could not answer';
       }
       const [answer] = await this.sql<HelperMessage[]>`
-        insert into assistant_messages (user_id, role, content, steps, error, model)
-        values (${user.id}, 'assistant', ${answerText}, ${this.sql.json(steps as any)}, ${error}, ${model.model})
+        insert into assistant_messages (user_id, chat_id, role, content, steps, error, model)
+        values (${user.id}, ${chatId}, 'assistant', ${answerText}, ${this.sql.json(steps as any)}, ${error}, ${model.model})
         returning id, role, content, steps, error, model, created_at`;
       answer.images = [];
-      return { question, answer };
+      await this.sql`update assistant_chats set updated_at = now() where id = ${chatId}`;
+      return { question, answer, chat: await this.chat(user.id, chatId) };
     } finally {
-      this.busy.delete(user.id);
+      this.busy.delete(chatId);
     }
   }
 
@@ -255,6 +294,14 @@ export class AssistantService {
     }
     return out;
   }
+}
+
+/** The first words of a message, up to 60 characters, for a new chat's name. */
+export function shortTitle(text: string): string {
+  const t = text.replace(/\s+/g, ' ').trim();
+  if (t.length <= 60) return t;
+  const cut = t.slice(0, 60);
+  return (cut.lastIndexOf(' ') > 30 ? cut.slice(0, cut.lastIndexOf(' ')) : cut).replace(/[\s,.;:!?-]+$/, '') + '…';
 }
 
 export function normalizeLink(url: string): string {

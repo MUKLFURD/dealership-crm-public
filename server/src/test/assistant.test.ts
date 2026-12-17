@@ -75,9 +75,18 @@ async function start() {
     const r = await app.inject({ method: 'POST', url: '/api/auth/login', payload: { email, password } });
     return `crm_session=${r.cookies.find((c) => c.name === 'crm_session')!.value}`;
   };
-  const call = async (cookie: string, method: string, url: string, payload?: unknown) => {
+  const raw = async (cookie: string, method: string, url: string, payload?: unknown) => {
     const r = await app.inject({ method: method as any, url, payload: payload as any, headers: { cookie } });
     return { status: r.statusCode, body: r.body ? JSON.parse(r.body) : null };
+  };
+  // "/api/assistant/messages" in these tests means "the user's default chat", made on first use.
+  const chatIds = new Map<string, string>();
+  const call = async (cookie: string, method: string, url: string, payload?: unknown) => {
+    if (url !== '/api/assistant/messages') return raw(cookie, method, url, payload);
+    if (!chatIds.has(cookie)) chatIds.set(cookie, (await raw(cookie, 'POST', '/api/assistant/chats', {})).body.chat.id);
+    const id = chatIds.get(cookie)!;
+    if (method === 'DELETE') { chatIds.delete(cookie); return raw(cookie, 'DELETE', `/api/assistant/chats/${id}`); }
+    return raw(cookie, method, `/api/assistant/chats/${id}/messages`, payload);
   };
   const admin = await login('admin@test.com', 'admin-password-1');
   const uma = await login('u@test.com', 'user-password-1');
@@ -242,6 +251,61 @@ describe('admin CRM access', () => {
     expect(s.chat.toolOutputs[0]).toMatch(/^Error: you can only open links/);
     expect(s.chat.toolOutputs[2]).toContain('page text');
     expect(s.pages).toEqual(['https://www.nhtsa.gov/recalls', 'https://typed.test/page']);
+  });
+});
+
+describe('saved chats', () => {
+  beforeEach(async () => {
+    s = await start();
+    await s.call(s.admin, 'PUT', '/api/admin/ai', { provider: 'custom', baseUrl: 'https://llm.test/v1', model: 'm1', apiKey: 'k' });
+    await s.call(s.admin, 'PUT', '/api/admin/assistant', { backend: 'off' });
+  });
+  afterEach(async () => { await s.close(); });
+
+  it('keeps each chat\'s history apart, names it, and uses its notes', async () => {
+    const a = (await s.call(s.uma, 'POST', '/api/assistant/chats', {})).body.chat;
+    const b = (await s.call(s.uma, 'POST', '/api/assistant/chats', { title: 'Trade-ins', instructions: 'Answer in Spanish.' })).body.chat;
+    const first = await s.call(s.uma, 'POST', `/api/assistant/chats/${a.id}/messages`, { content: 'Price of a   2020 Civic   in good shape, roughly, for a private sale in Ohio please?' });
+    expect(first.body.chat.title).toBe('Price of a 2020 Civic in good shape, roughly, for a private…');
+    await s.call(s.uma, 'POST', `/api/assistant/chats/${b.id}/messages`, { content: 'hola' });
+    expect(s.chat.calls[1].history).toEqual([{ role: 'user', content: 'hola' }]);
+    expect(s.chat.calls[1].system).toContain('Answer in Spanish.');
+    expect(s.chat.calls[0].system).not.toContain('What this chat is for');
+
+    const list = (await s.call(s.uma, 'GET', '/api/assistant/chats')).body.chats;
+    expect(list.map((c: any) => c.title)).toEqual(['Trade-ins', first.body.chat.title]);
+    expect((await s.call(s.uma, 'GET', `/api/assistant/chats/${a.id}/messages`)).body.messages).toHaveLength(2);
+
+    const renamed = await s.call(s.uma, 'PATCH', `/api/assistant/chats/${a.id}`, { title: 'Civic pricing' });
+    expect(renamed.body.chat.title).toBe('Civic pricing');
+    await s.call(s.uma, 'DELETE', `/api/assistant/chats/${b.id}`);
+    expect((await s.call(s.uma, 'GET', '/api/assistant/chats')).body.chats.map((c: any) => c.title)).toEqual(['Civic pricing']);
+  });
+
+  it('hides other people\'s chats', async () => {
+    const a = (await s.call(s.uma, 'POST', '/api/assistant/chats', {})).body.chat;
+    await s.call(s.uma, 'POST', `/api/assistant/chats/${a.id}/messages`, { content: 'mine' });
+    expect((await s.call(s.val, 'GET', '/api/assistant/chats')).body.chats).toEqual([]);
+    expect((await s.call(s.val, 'GET', `/api/assistant/chats/${a.id}/messages`)).status).toBe(404);
+    expect((await s.call(s.val, 'POST', `/api/assistant/chats/${a.id}/messages`, { content: 'x' })).status).toBe(404);
+    expect((await s.call(s.val, 'PATCH', `/api/assistant/chats/${a.id}`, { title: 'x' })).status).toBe(404);
+    expect((await s.call(s.val, 'DELETE', `/api/assistant/chats/${a.id}`)).status).toBe(404);
+  });
+
+  it('moves an existing conversation into a first chat', async () => {
+    const { migrate } = await import('../migrate.js');
+    await s.sql`delete from schema_migrations where id = 'assistant/003_chats.sql'`;
+    await s.sql`drop table assistant_chats cascade`;
+    await s.sql`drop index assistant_messages_chat`;
+    await s.sql`alter table assistant_messages drop column chat_id`;
+    await s.sql`create index assistant_messages_user on assistant_messages(user_id, created_at)`;
+    const [u] = await s.sql<{ id: string }[]>`select id from users where email = 'u@test.com'`;
+    await s.sql`insert into assistant_messages (user_id, role, content) values (${u.id}, 'user', 'old question'), (${u.id}, 'assistant', 'old answer')`;
+    await migrate(s.sql, () => {});
+    const chats = (await s.call(s.uma, 'GET', '/api/assistant/chats')).body.chats;
+    expect(chats.map((c: any) => c.title)).toEqual(['My first chat']);
+    expect((await s.call(s.uma, 'GET', `/api/assistant/chats/${chats[0].id}/messages`)).body.messages.map((m: any) => m.content)).toEqual(['old question', 'old answer']);
+    expect((await s.call(s.val, 'GET', '/api/assistant/chats')).body.chats).toEqual([]);
   });
 });
 
