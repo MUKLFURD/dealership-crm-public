@@ -17,9 +17,10 @@ export default function ProjectSettings() {
   const [tab, setTab] = useState<Tab>('guide');
   const load = () => get(`/api/projects/${id}`).then((r) => { setProject(r.project); setMembers(r.members); });
   useEffect(() => { load(); }, [id]);
-  if (!project) return null;
+  if (!project || project.id !== id) return null;
   return (
-    <>
+    // key: every tab starts fresh when you switch to another project
+    <div key={id} style={{ display: 'contents' }}>
       <div className="head"><h1>{project.name}</h1><span className="muted">{project.dealership}</span></div>
       <div className="tabs">{TABS.map(([t, l]) => <button key={t} className={tab === t ? 'on' : ''} onClick={() => setTab(t)}>{l}</button>)}</div>
       {tab === 'guide' && <GuideTab id={id} />}
@@ -30,7 +31,7 @@ export default function ProjectSettings() {
       {tab === 'cars' && <CarsTab id={id} />}
       {tab === 'mailbox' && <MailboxTab id={id} />}
       {tab === 'general' && <GeneralTab project={project} members={members} reload={load} />}
-    </>
+    </div>
   );
 }
 
