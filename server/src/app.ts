@@ -25,6 +25,8 @@ import { emailRoutes } from './modules/email/routes.js';
 import { realTransport, type MailTransport } from './modules/email/transport.js';
 import { AiService } from './modules/ai/service.js';
 import { aiRoutes } from './modules/ai/routes.js';
+import { WeatherService, type Fetch } from './modules/weather/service.js';
+import { weatherRoutes } from './modules/weather/routes.js';
 import type { LlmProvider, ProviderName } from './modules/ai/providers.js';
 
 export interface AppDeps {
@@ -34,11 +36,12 @@ export interface AppDeps {
   providerFactory?: (s: { provider: ProviderName; model: string; apiKey: string }) => LlmProvider;
   logger?: boolean;
   webDir?: string;
+  weatherFetch?: Fetch;
 }
 
 export interface Services {
   events: EventBus; core: CoreService; leads: LeadsService; intake: IntakeService; templates: TemplatesService;
-  inventory: InventoryService; email: EmailService; ai: AiService;
+  inventory: InventoryService; email: EmailService; ai: AiService; weather: WeatherService;
 }
 
 /** Local dev screens (Vite on localhost). Compares the host exactly, so localhost.example.com does not pass. */
@@ -65,6 +68,7 @@ export async function buildApp(deps: AppDeps): Promise<{ app: FastifyInstance; s
   const inventory = new InventoryService(sql, config.uploadDir);
   const email = new EmailService(sql, events, box, leads, deps.transport ?? realTransport);
   const ai = new AiService(sql, events, box, core, leads, email, templates, inventory, deps.providerFactory);
+  const weather = new WeatherService(sql, deps.weatherFetch);
 
   await app.register(cookie);
   await app.register(formbody);
@@ -108,6 +112,7 @@ export async function buildApp(deps: AppDeps): Promise<{ app: FastifyInstance; s
   inventoryRoutes(app, inventory, core);
   emailRoutes(app, email, core, leads, (projectId, ids) => inventory.attachments(projectId, ids));
   aiRoutes(app, ai, core, templates, leads);
+  weatherRoutes(app, weather, core);
 
   // Serve the built web app, with client-side routing.
   if (deps.webDir && existsSync(deps.webDir)) {
@@ -118,5 +123,5 @@ export async function buildApp(deps: AppDeps): Promise<{ app: FastifyInstance; s
     });
   }
 
-  return { app, services: { events, core, leads, intake, templates, inventory, email, ai } };
+  return { app, services: { events, core, leads, intake, templates, inventory, email, ai, weather } };
 }
