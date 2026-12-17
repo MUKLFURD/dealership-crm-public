@@ -1,0 +1,7 @@
+# assistant
+The AI helper: a chat box where each user talks to the AI. One private conversation per user (`assistant_messages`).
+- It has **no access to CRM data**. The prompt only has the user's first name and today's date; the AI sees only what the user types.
+- It uses the same AI provider, model and key as the drafts (Admin → AI settings).
+- `chat.ts`: tool-calling loop for OpenAI-format services (OpenAI and `custom`) and Claude. If a third-party service rejects tools, the answer is written without the web and says so.
+- `web.ts`: the AI's two tools. `web_search` goes to DuckDuckGo (no key), Brave or Tavily (key), set in Admin → AI helper. `open_page` reads a page as text; it refuses private and local addresses (checked at connect time and on every redirect), so the AI can't reach the database or anything else on the server's network.
+- One answer at a time per user; up to 8 searches or page reads per answer. The steps are saved with the answer and shown as "Searched …" / "Read …".

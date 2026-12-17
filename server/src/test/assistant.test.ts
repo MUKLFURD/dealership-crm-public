@@ -1,0 +1,218 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { createServer } from 'node:http';
+import { buildApp } from '../app.js';
+import { config, freshDb, FakeProvider, FakeTransport } from './helpers.js';
+import type { ChatModel, ChatRequest } from '../modules/assistant/chat.js';
+import { htmlToText, isPrivateAddress, parseDuckDuckGo, readPage } from '../modules/assistant/web.js';
+import { trimHistory } from '../modules/assistant/service.js';
+
+/** Searches once, opens the first result, then answers with what it read. */
+class FakeChat implements ChatModel {
+  model = 'fake-chat';
+  calls: ChatRequest[] = [];
+  toolOutputs: string[] = [];
+  async reply(req: ChatRequest) {
+    this.calls.push(req);
+    const q = req.history[req.history.length - 1].content;
+    if (q.startsWith('fail')) throw new Error('provider down');
+    if (!req.tools.length) return { text: `no web: ${q}` };
+    const found = await req.runTool('web_search', { query: q });
+    this.toolOutputs.push(found);
+    const url = found.split('\n')[1];
+    const page = await req.runTool('open_page', { url });
+    this.toolOutputs.push(page);
+    return { text: `answer to ${q}: ${page.split('\n').pop()}` };
+  }
+}
+
+const DDG_HTML = `
+<div class="result results_links results_links_deep web-result ">
+  <a rel="nofollow" class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fwww.nhtsa.gov%2Frecalls&amp;rut=abc">NHTSA <b>Recalls</b></a>
+  <a class="result__snippet" href="x">Check your <b>VIN</b> for open recalls &amp; more.</a>
+</div>
+<div class="result results_links web-result result--ad">
+  <a rel="nofollow" class="result__a" href="https://duckduckgo.com/y.js?ad_domain=ads.test">Ad</a>
+</div>
+<div class="result results_links results_links_deep web-result ">
+  <a rel="nofollow" class="result__a" href="https://example.com/b">Second</a>
+  <a class="result__snippet" href="x">Two</a>
+</div>`;
+
+let s: Awaited<ReturnType<typeof start>>;
+
+async function start() {
+  const sql = await freshDb();
+  const chat = new FakeChat();
+  const searches: { url: string; init?: any }[] = [];
+  const pages: string[] = [];
+  const { app, services } = await buildApp({
+    sql, config, transport: new FakeTransport(), providerFactory: () => new FakeProvider(),
+    chatModelFactory: () => chat,
+    assistantWeb: {
+      searchFetch: async (url, init) => {
+        searches.push({ url, init });
+        return { ok: true, status: 200, text: async () => DDG_HTML, json: async () => ({ web: { results: [{ title: 'Brave hit', url: 'https://brave.test/a', description: 'b' }] } }) };
+      },
+      readPage: async (url) => { pages.push(url); return { url, title: 'Page', text: 'page text' }; },
+    },
+  });
+  await app.ready();
+  await services.core.createUser({ email: 'admin@test.com', name: 'Ada Admin', password: 'admin-password-1', role: 'admin' });
+  await services.core.createUser({ email: 'u@test.com', name: 'Uma User', password: 'user-password-1', role: 'user' });
+  await services.core.createUser({ email: 'v@test.com', name: 'Val User', password: 'user-password-1', role: 'user' });
+  const login = async (email: string, password: string) => {
+    const r = await app.inject({ method: 'POST', url: '/api/auth/login', payload: { email, password } });
+    return `crm_session=${r.cookies.find((c) => c.name === 'crm_session')!.value}`;
+  };
+  const call = async (cookie: string, method: string, url: string, payload?: unknown) => {
+    const r = await app.inject({ method: method as any, url, payload: payload as any, headers: { cookie } });
+    return { status: r.statusCode, body: r.body ? JSON.parse(r.body) : null };
+  };
+  const admin = await login('admin@test.com', 'admin-password-1');
+  const uma = await login('u@test.com', 'user-password-1');
+  const val = await login('v@test.com', 'user-password-1');
+  return { sql, app, chat, searches, pages, call, admin, uma, val, close: async () => { await app.close(); await sql.end(); } };
+}
+
+describe('AI helper chat', () => {
+  beforeEach(async () => { s = await start(); });
+  afterEach(async () => { await s.close(); });
+
+  it('needs an AI key first', async () => {
+    const r = await s.call(s.uma, 'POST', '/api/assistant/messages', { content: 'hi' });
+    expect(r.status).toBe(400);
+    expect(r.body.error).toMatch(/API key/);
+  });
+
+  it('answers with web search, keeps each user\'s chat private, and shares no CRM data', async () => {
+    await s.call(s.admin, 'PUT', '/api/admin/ai', { provider: 'custom', baseUrl: 'https://llm.test/v1', model: 'm1', apiKey: 'k' });
+    const r = await s.call(s.uma, 'POST', '/api/assistant/messages', { content: 'recalls for 2019 Civic' });
+    expect(r.status).toBe(200);
+    expect(r.body.answer.content).toBe('answer to recalls for 2019 Civic: page text');
+    expect(r.body.answer.steps).toEqual([{ type: 'search', query: 'recalls for 2019 Civic' }, { type: 'open', url: 'https://www.nhtsa.gov/recalls' }]);
+    expect(s.searches[0].url).toBe('https://html.duckduckgo.com/html/');
+    expect(s.chat.toolOutputs[0]).toContain('NHTSA Recalls\nhttps://www.nhtsa.gov/recalls\nCheck your VIN for open recalls & more.');
+
+    const sys = s.chat.calls[0].system;
+    expect(sys).toContain('Uma');
+    expect(sys).toContain('no access to the CRM');
+    expect(sys).not.toContain('u@test.com');
+
+    // Follow-up sees the earlier turns.
+    await s.call(s.uma, 'POST', '/api/assistant/messages', { content: 'and 2020?' });
+    expect(s.chat.calls[1].history.map((t) => t.role)).toEqual(['user', 'assistant', 'user']);
+
+    expect((await s.call(s.uma, 'GET', '/api/assistant/messages')).body.messages).toHaveLength(4);
+    expect((await s.call(s.val, 'GET', '/api/assistant/messages')).body.messages).toHaveLength(0);
+
+    await s.call(s.val, 'DELETE', '/api/assistant/messages');
+    expect((await s.call(s.uma, 'GET', '/api/assistant/messages')).body.messages).toHaveLength(4);
+    await s.call(s.uma, 'DELETE', '/api/assistant/messages');
+    expect((await s.call(s.uma, 'GET', '/api/assistant/messages')).body.messages).toHaveLength(0);
+  });
+
+  it('saves a failed answer with its error and leaves it out of the next prompt', async () => {
+    await s.call(s.admin, 'PUT', '/api/admin/ai', { provider: 'custom', baseUrl: 'https://llm.test/v1', model: 'm1', apiKey: 'k' });
+    const r = await s.call(s.uma, 'POST', '/api/assistant/messages', { content: 'fail please' });
+    expect(r.body.answer.error).toBe('provider down');
+    await s.call(s.uma, 'POST', '/api/assistant/messages', { content: 'hello' });
+    expect(s.chat.calls[1].history).toEqual([{ role: 'user', content: 'fail please\n\nhello' }]);
+  });
+
+  it('lets admins pick the search service; only admins', async () => {
+    await s.call(s.admin, 'PUT', '/api/admin/ai', { provider: 'custom', baseUrl: 'https://llm.test/v1', model: 'm1', apiKey: 'k' });
+    expect((await s.call(s.uma, 'PUT', '/api/admin/assistant', { backend: 'off' })).status).toBe(403);
+    expect((await s.call(s.admin, 'PUT', '/api/admin/assistant', { backend: 'brave' })).status).toBe(400);
+    const saved = await s.call(s.admin, 'PUT', '/api/admin/assistant', { backend: 'brave', apiKey: 'brave-key' });
+    expect(saved.body.settings).toEqual({ backend: 'brave', has_api_key: true });
+    const t = await s.call(s.admin, 'POST', '/api/admin/assistant/test', {});
+    expect(t.body.ok).toBe(true);
+    expect(s.searches.at(-1)!.init.headers['x-subscription-token']).toBe('brave-key');
+
+    await s.call(s.admin, 'PUT', '/api/admin/assistant', { backend: 'off' });
+    const r = await s.call(s.uma, 'POST', '/api/assistant/messages', { content: 'hi' });
+    expect(r.body.answer.content).toBe('no web: hi');
+    expect(s.chat.calls[0].system).toContain('cannot browse the web');
+  });
+});
+
+describe('web tools', () => {
+  it('parses DuckDuckGo results and skips ads', () => {
+    expect(parseDuckDuckGo(DDG_HTML)).toEqual([
+      { title: 'NHTSA Recalls', url: 'https://www.nhtsa.gov/recalls', snippet: 'Check your VIN for open recalls & more.' },
+      { title: 'Second', url: 'https://example.com/b', snippet: 'Two' },
+    ]);
+  });
+
+  it('turns HTML into readable text', () => {
+    const r = htmlToText('<html><head><title>T &amp; C</title><style>x{}</style></head><body><script>bad()</script><h1>Hi</h1><p>One&nbsp;two<br>three</p></body></html>');
+    expect(r).toEqual({ title: 'T & C', text: 'Hi\nOne two\nthree' });
+  });
+
+  it('refuses private and local addresses', async () => {
+    for (const ip of ['127.0.0.1', '10.1.2.3', '172.17.0.2', '192.168.1.1', '169.254.169.254', '::1', 'fd00::1', '::ffff:127.0.0.1', '0.0.0.0']) {
+      expect(isPrivateAddress(ip), ip).toBe(true);
+    }
+    expect(isPrivateAddress('93.184.216.34')).toBe(false);
+    expect(isPrivateAddress('2606:4700::1111')).toBe(false);
+
+    const server = createServer((_q, res) => res.end('secret'));
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    const port = (server.address() as { port: number }).port;
+    try {
+      await expect(readPage(`http://127.0.0.1:${port}/`)).rejects.toThrow(/not allowed/);
+      await expect(readPage('http://localhost/')).rejects.toThrow(/not allowed/);
+      await expect(readPage('http://[::1]/')).rejects.toThrow(/not allowed/);
+      await expect(readPage('file:///etc/passwd')).rejects.toThrow(/http/);
+    } finally {
+      server.close();
+    }
+  });
+
+  it('keeps the newest history that fits, starting with the user', () => {
+    expect(trimHistory([{ role: 'assistant', content: 'a' }, { role: 'user', content: 'b' }, { role: 'assistant', content: 'c' }]))
+      .toEqual([{ role: 'user', content: 'b' }, { role: 'assistant', content: 'c' }]);
+  });
+});
+
+describe('OpenAI-format chat adapter', () => {
+  it('runs tool calls in a loop, and answers without tools if the service rejects them', async () => {
+    const { OpenAiChat } = await import('../modules/assistant/chat.js');
+    const bodies: any[] = [];
+    let rejectTools = false;
+    const server = createServer((req, res) => {
+      let raw = '';
+      req.on('data', (c) => (raw += c));
+      req.on('end', () => {
+        const body = JSON.parse(raw);
+        bodies.push(body);
+        res.setHeader('content-type', 'application/json');
+        if (rejectTools && body.tools) { res.statusCode = 400; return res.end(JSON.stringify({ error: { message: 'tools not supported' } })); }
+        const hasToolResult = body.messages.some((m: any) => m.role === 'tool');
+        const message = body.tools && !hasToolResult
+          ? { role: 'assistant', content: null, tool_calls: [{ id: 'c1', type: 'function', function: { name: 'web_search', arguments: '{"query":"msrp"}' } }] }
+          : { role: 'assistant', content: hasToolResult ? 'From the web: 42' : 'From memory' };
+        res.end(JSON.stringify({ id: 'x', object: 'chat.completion', created: 0, model: 'm', choices: [{ index: 0, finish_reason: 'stop', message }] }));
+      });
+    });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    const base = `http://127.0.0.1:${(server.address() as { port: number }).port}/v1`;
+    try {
+      const chat = new OpenAiChat('k', 'm', base);
+      const ran: string[] = [];
+      const req = {
+        system: 'sys', history: [{ role: 'user' as const, content: 'q' }],
+        tools: [{ name: 'web_search', description: 'd', parameters: { type: 'object', properties: {} } }],
+        runTool: async (name: string, args: Record<string, unknown>) => { ran.push(`${name}:${args.query}`); return 'result 42'; },
+      };
+      expect(await chat.reply(req)).toEqual({ text: 'From the web: 42', toolsRejected: false });
+      expect(ran).toEqual(['web_search:msrp']);
+      expect(bodies[1].messages.at(-1)).toEqual({ role: 'tool', tool_call_id: 'c1', content: 'result 42' });
+
+      rejectTools = true;
+      expect(await chat.reply(req)).toEqual({ text: 'From memory', toolsRejected: true });
+    } finally {
+      server.close();
+    }
+  });
+});

@@ -28,6 +28,8 @@ import { aiRoutes } from './modules/ai/routes.js';
 import { WeatherService, type Fetch } from './modules/weather/service.js';
 import { weatherRoutes } from './modules/weather/routes.js';
 import type { LlmProvider, ProviderName } from './modules/ai/providers.js';
+import { AssistantService, type ChatModelFactory, type WebDeps } from './modules/assistant/service.js';
+import { assistantRoutes } from './modules/assistant/routes.js';
 
 export interface AppDeps {
   sql: Sql;
@@ -37,11 +39,13 @@ export interface AppDeps {
   logger?: boolean;
   webDir?: string;
   weatherFetch?: Fetch;
+  chatModelFactory?: ChatModelFactory;
+  assistantWeb?: WebDeps;
 }
 
 export interface Services {
   events: EventBus; core: CoreService; leads: LeadsService; intake: IntakeService; templates: TemplatesService;
-  inventory: InventoryService; email: EmailService; ai: AiService; weather: WeatherService;
+  inventory: InventoryService; email: EmailService; ai: AiService; weather: WeatherService; assistant: AssistantService;
 }
 
 /** Local dev screens (Vite on localhost). Compares the host exactly, so localhost.example.com does not pass. */
@@ -68,6 +72,7 @@ export async function buildApp(deps: AppDeps): Promise<{ app: FastifyInstance; s
   const inventory = new InventoryService(sql, config.uploadDir);
   const email = new EmailService(sql, events, box, leads, deps.transport ?? realTransport, config.publicUrl);
   const ai = new AiService(sql, events, box, core, leads, email, templates, inventory, deps.providerFactory);
+  const assistant = new AssistantService(sql, box, core, deps.chatModelFactory, deps.assistantWeb);
   const weather = new WeatherService(sql, async (id) => (await core.getProject(id))?.address ?? '', deps.weatherFetch);
 
   await app.register(cookie);
@@ -113,6 +118,7 @@ export async function buildApp(deps: AppDeps): Promise<{ app: FastifyInstance; s
   emailRoutes(app, email, core, leads, (projectId, ids) => inventory.attachments(projectId, ids));
   aiRoutes(app, ai, core, templates, leads);
   weatherRoutes(app, weather, core);
+  assistantRoutes(app, assistant, core);
 
   // Serve the built web app, with client-side routing.
   if (deps.webDir && existsSync(deps.webDir)) {
@@ -123,5 +129,5 @@ export async function buildApp(deps: AppDeps): Promise<{ app: FastifyInstance; s
     });
   }
 
-  return { app, services: { events, core, leads, intake, templates, inventory, email, ai, weather } };
+  return { app, services: { events, core, leads, intake, templates, inventory, email, ai, weather, assistant } };
 }

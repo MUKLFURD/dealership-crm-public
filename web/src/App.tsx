@@ -11,6 +11,7 @@ import Admin from './pages/Admin';
 import ClockStrip from './components/ClockStrip';
 import WeatherWidget from './components/WeatherWidget';
 import Attention, { attentionCount } from './pages/Attention';
+import Helper from './pages/Helper';
 
 export default function App() {
   const [state, setState] = useState<{ user: User; projects: ProjectRef[] } | null | 'loading'>('loading');
@@ -68,6 +69,7 @@ export default function App() {
             <NavLink to="/leads">Leads</NavLink>
             {projectId && <NavLink to={`/projects/${projectId}`}>Project settings</NavLink>}
             <NavLink to="/projects" end>All projects</NavLink>
+            <NavLink to="/helper">AI helper</NavLink>
             {user.role === 'admin' && <NavLink to="/attention">Needs attention{attention > 0 && <span className="nav-badge">{attention}</span>}</NavLink>}
             {user.role === 'admin' && <NavLink to="/admin">Admin</NavLink>}
           </nav>
@@ -91,6 +93,7 @@ export default function App() {
             <Route path="/leads/:id" element={<LeadDetail />} />
             <Route path="/projects" element={<Projects />} />
             <Route path="/projects/:id" element={<ProjectSettings />} />
+            <Route path="/helper" element={<Helper />} />
             {user.role === 'admin' && <Route path="/admin" element={<Admin />} />}
             {user.role === 'admin' && <Route path="/attention" element={<Attention />} />}
             <Route path="*" element={<div className="empty">Page not found</div>} />

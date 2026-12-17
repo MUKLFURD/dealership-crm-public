@@ -6,7 +6,7 @@ import type { Sql } from './db.js';
 const here = dirname(fileURLToPath(import.meta.url));
 
 /** Module order matters: later modules may reference earlier ones' ids by foreign key. */
-export const MODULE_ORDER = ['core', 'leads', 'intake', 'templates', 'inventory', 'email', 'ai', 'weather'];
+export const MODULE_ORDER = ['core', 'leads', 'intake', 'templates', 'inventory', 'email', 'ai', 'weather', 'assistant'];
 
 /**
  * Applies every module's migrations/*.sql in order, once each.
