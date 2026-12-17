@@ -34,7 +34,7 @@ export default function HelperSettings() {
     <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 12, maxWidth: 680 }}>
       <div>
         <h2 style={{ margin: 0 }}>AI helper</h2>
-        <div className="muted">Every member has a private AI chat under "AI helper". It uses the provider, model and key from AI settings, has no access to CRM data, and can search the web with the service below.</div>
+        <div className="muted">Every member has a private AI chat under "AI helper". It uses the provider, model and key from AI settings, and can search the web with the service below. Members' helpers can't see any CRM data. Admins' helpers can read (never change) leads, emails, notes, metrics and Needs attention; like the email drafts, what it reads goes to your AI provider.</div>
       </div>
       <label className="f">Web search<select value={s.backend} onChange={(e) => setS({ ...s, backend: e.target.value as Backend })}>
         {(Object.keys(NAMES) as Backend[]).map((b) => <option key={b} value={b}>{NAMES[b]}</option>)}
