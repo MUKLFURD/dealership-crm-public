@@ -116,7 +116,8 @@ export async function buildApp(deps: AppDeps): Promise<{ app: FastifyInstance; s
   intakeRoutes(app, intake, core);
   templatesRoutes(app, templates, core);
   inventoryRoutes(app, inventory, core);
-  emailRoutes(app, email, core, leads, (projectId, ids) => inventory.attachments(projectId, ids));
+  emailRoutes(app, email, core, leads, (projectId, ids) => inventory.attachments(projectId, ids),
+    (projectId, sender, lead) => ai.signatureFor(projectId, sender, lead));
   aiRoutes(app, ai, core, templates, leads);
   weatherRoutes(app, weather, core);
   assistantRoutes(app, assistant, core);

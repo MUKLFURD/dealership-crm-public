@@ -147,7 +147,7 @@ describe('AI email drafts (gate 1)', () => {
     expect((await s.call(s.adminAuth, 'PUT', `/api/projects/${p.id}/mailbox`, mailbox)).status).toBe(200);
     expect((await s.call(s.adminAuth, 'PUT', '/api/admin/ai', { provider: 'claude', apiKey: 'sk-test' })).status).toBe(200);
     await s.call(s.adminAuth, 'PUT', `/api/projects/${p.id}/ai-guide`, { guide: 'Always offer a test drive on Saturday.' });
-    await s.call(s.adminAuth, 'PUT', `/api/projects/${p.id}/signature`, { body: 'Ada\nMain St Motors\n(555) 000-0000' });
+    await s.call(s.adminAuth, 'PUT', `/api/projects/${p.id}/signature`, { style: 'custom', body: 'Ada\nMain St Motors\n(555) 000-0000' });
     await s.call(s.adminAuth, 'POST', `/api/projects/${p.id}/cars`, { year: 2022, make: 'Honda', model: 'Civic', price: 21000 });
     // first IMAP check sets the starting point
     await s.services.email.poll(p.id);
@@ -253,41 +253,71 @@ describe('global settings', () => {
     expect((await s.call(s.adminAuth, 'GET', `/api/projects/${other.id}/templates`)).body.templates).toHaveLength(3);
   });
 
-  it('variables fill themselves from the lead, car, salesperson, project and mailbox; rules go last', async () => {
+  it('[bracket] variables fill from the lead, car, salesperson, project and policies; rules go last', async () => {
     const p1 = await project('One');
     const p2 = await project('Two');
     const u = await user('u@test.com', p1.id);
+    await s.call(s.adminAuth, 'PATCH', `/api/users/${s.admin.id}`, { title: 'Sales Manager' }); // the lead goes to Ada by rotation
     for (const p of [p1, p2]) {
       await s.call(s.adminAuth, 'PUT', `/api/projects/${p.id}/mailbox`, mailbox);
       await s.services.email.poll(p.id);
     }
-    await s.call(s.adminAuth, 'POST', `/api/projects/${p1.id}/cars`, { year: 2022, make: 'Honda', model: 'Civic', price: 21500, color: 'Blue', stock_number: 'H22' });
+    const pr = await s.call(u.auth, 'PATCH', `/api/projects/${p1.id}`, { phone: '(214) 555-0100', street: '2500 Main St', city: 'Dallas', region: 'TX', postal_code: '75201' });
+    expect(pr.body.project.address).toBe('2500 Main St, Dallas, TX 75201'); // the one-line address follows the parts
+    await s.call(s.adminAuth, 'POST', `/api/projects/${p1.id}/cars`, { year: 2022, make: 'Honda', model: 'Civic', trim: 'EX', price: 21500, color: 'Blue', stock_number: 'H22', engine: '2.0L I4', warranty: '90 days powertrain' });
+    await s.call(u.auth, 'PUT', `/api/projects/${p1.id}/policies`, { trade_in: 'We take trade-ins of any make', apr: 'from 4.9%' });
     await s.call(s.adminAuth, 'PUT', '/api/admin/ai', { provider: 'claude', apiKey: 'sk-test' });
-    await s.call(u.auth, 'PUT', `/api/projects/${p1.id}/ai-guide`, { guide: 'Our phone is 555-0100. Open 9-7.' });
     expect((await s.call(u.auth, 'PUT', '/api/ai/global-instructions', {
-      instructions: 'Say hi to {{first_name}} from {{dealership}} at {{address}}. Mention the {{car_year}} {{car_make}} {{car_model}} at {{car_price}}, stock {{stock_number}}. Call us at {{phone}}.',
+      instructions: 'Hi [customer first name] ([Customer Location], ZIP [customer destination postal code]). [year] [car] [trim], [price], engine [engine]. Warranty: [confirmed warranty information]. Trade-in: [confirmed trade-in policy]. APR [financing APR]. Call [dealership phone], [dealership street address], [dealership city]. From [salesperson name], [salesperson title]. Shipping: [confirmed shipping policy]. Keep [1] as is. Old {{first_name}}.',
     })).status).toBe(200);
-    const list = (await s.call(u.auth, 'GET', '/api/ai/variables')).body.variables.map((v: any) => v.name);
-    expect(list).toEqual(expect.arrayContaining(['first_name', 'car_price', 'salesperson', 'sender_email', 'address']));
-    expect((await s.call(u.auth, 'GET', `/api/projects/${p1.id}/variables`)).status).toBe(404); // the Variables tab is gone
+    const names = (await s.call(u.auth, 'GET', '/api/ai/variables')).body.variables.map((v: any) => v.name);
+    expect(names).toEqual(expect.arrayContaining(['salesperson title', 'customer destination postal code', 'listing URL', 'financing APR', 'confirmed business policies']));
+    expect(names).toHaveLength(49);
 
-    await s.app.inject({ method: 'POST', url: `/api/intake/${p1.intake_token}`, payload: { email: 'a@x.com', first_name: 'Ann', vehicle: '2022 Honda Civic' } });
+    await s.app.inject({ method: 'POST', url: `/api/intake/${p1.intake_token}`, payload: { email: 'a@x.com', first_name: 'Ann', phone: '(305) 555-0144', zip: '33101', vehicle: '2022 Honda Civic' } });
     await settle(s);
     const first = s.provider.calls[0].user;
-    expect(first).toContain('Say hi to Ann from One at 1 Main St. Mention the 2022 Honda Civic at $21,500, stock H22. Call us at {{phone}}.');
-    // company-wide rules come after the task, so the AI reads them last
+    expect(first).toContain('Hi Ann (Florida, ZIP 33101). 2022 Honda Civic EX, $21,500, engine 2.0L I4. Warranty: 90 days powertrain. Trade-in: We take trade-ins of any make. APR from 4.9%. Call (214) 555-0100, 2500 Main St, Dallas. From Ada Admin, Sales Manager.');
+    // empty ones stay as [brackets] for the AI to write around; other brackets are untouched; old names still work
+    expect(first).toContain('Shipping: [confirmed shipping policy]. Keep [1] as is. Old Ann.');
+    expect(first).toContain('# Confirmed business policies\nTrade-in: We take trade-ins of any make\nAPR: from 4.9%');
+    expect(first).toContain('# The car the customer asked about (confirmed details)\nCar: 2022 Honda Civic EX');
     expect(first.indexOf('# Rules you must follow')).toBeGreaterThan(first.indexOf('# Task'));
-    expect(first.indexOf('# Rules you must follow')).toBeGreaterThan(first.indexOf('# AI email guide'));
-    // the draft keeps what the AI saw
     const lead = (await s.call(u.auth, 'GET', `/api/leads?projectId=${p1.id}`)).body.leads[0];
+    expect(lead.postal_code).toBe('33101');
     const draft = (await s.call(u.auth, 'GET', `/api/leads/${lead.id}/drafts`)).body.drafts[0];
     expect(draft.prompt).toBe(first);
 
     // another project: its own details, no car match
     await s.app.inject({ method: 'POST', url: `/api/intake/${p2.intake_token}`, payload: { email: 'b@x.com', first_name: 'Bo' } });
     await settle(s);
-    expect(s.provider.calls[1].user).toContain('Say hi to Bo from Two at 1 Main St.');
+    expect(s.provider.calls[1].user).toContain('Hi Bo ([Customer Location], ZIP [customer destination postal code]). [year] [car] [trim]');
     expect(s.provider.calls[1].user).not.toContain('Civic');
+  });
+
+  it('signatures: 4 styles from the project and the sender, or custom; added as HTML and text', async () => {
+    const p = await project('One');
+    await s.call(s.adminAuth, 'PATCH', `/api/users/${s.admin.id}`, { title: 'GM' });
+    await s.call(s.adminAuth, 'PATCH', `/api/projects/${p.id}`, { dealership: 'One Motors <&>', phone: '(214) 555-0100', website: 'onemotors.test', disclaimer: 'Prices exclude tax.' });
+    const opts = (await s.call(s.adminAuth, 'GET', `/api/projects/${p.id}/signature`)).body;
+    expect(opts.style).toBe('simple'); // a new project starts with a ready-made one
+    expect(opts.options.map((o: any) => o.style)).toEqual(['simple', 'accent', 'compact', 'formal']);
+    for (const o of opts.options) {
+      expect(o.html).toContain('Ada Admin');
+      expect(o.html).toContain('One Motors &lt;&amp;&gt;');
+      expect(o.html).toContain('href="https://onemotors.test"');
+      expect(o.html).toContain('Prices exclude tax.');
+    }
+    expect((await s.call(s.adminAuth, 'PUT', `/api/projects/${p.id}/signature`, { style: 'fancy' })).status).toBe(400);
+    await s.call(s.adminAuth, 'PUT', `/api/projects/${p.id}/signature`, { style: 'compact' });
+    await s.call(s.adminAuth, 'PUT', `/api/projects/${p.id}/mailbox`, mailbox);
+    await s.app.inject({ method: 'POST', url: `/api/intake/${p.intake_token}`, payload: { email: 'z@x.com' } });
+    await settle(s);
+    const lead = (await s.call(s.adminAuth, 'GET', `/api/leads?projectId=${p.id}`)).body.leads[0];
+    await s.call(s.adminAuth, 'POST', `/api/leads/${lead.id}/emails`, { subject: 'Hi', text: 'Hello' });
+    const mail = s.transport.sent.at(-1)!;
+    expect(mail.text).toBe('Hello\n\nAda Admin · GM · One Motors <&>\n(214) 555-0100 · admin@test.com · onemotors.test\n\nPrices exclude tax.');
+    expect(mail.html).toContain('<b>Ada Admin</b> · GM · One Motors &lt;&amp;&gt;');
   });
 
   it('AI link: custom provider needs a https link, key and model, and strips /chat/completions', async () => {

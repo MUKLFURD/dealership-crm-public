@@ -18,6 +18,7 @@ export interface Lead {
   answered_phone_at: Date | null; email_opened_at: Date | null;
   /** 'YYYY-MM-DD', for sold leads */
   pickup_date: string | null; delivery_date: string | null;
+  postal_code: string;
 }
 
 export interface LeadEvent {
@@ -27,7 +28,7 @@ export interface LeadEvent {
 
 export interface InquiryContact {
   firstName?: string; lastName?: string; email?: string | null; phone?: string | null;
-  source?: string; vehicleInterest?: string; message?: string;
+  source?: string; vehicleInterest?: string; message?: string; postalCode?: string;
 }
 
 /** Leads: the lead record, its timeline, and round-robin assignment. */
@@ -117,6 +118,7 @@ export class LeadsService {
           first_name = case when first_name = '' then ${c.firstName ?? ''} else first_name end,
           last_name = case when last_name = '' then ${c.lastName ?? ''} else last_name end,
           vehicle_interest = case when ${c.vehicleInterest ?? ''} <> '' then ${c.vehicleInterest ?? ''} else vehicle_interest end,
+          postal_code = case when ${c.postalCode ?? ''} <> '' then ${(c.postalCode ?? '').slice(0, 20)} else postal_code end,
           status = ${reopen ? 'working' : existing.status},
           last_activity_at = now()
         where id = ${existing.id} returning *`;
@@ -132,9 +134,9 @@ export class LeadsService {
       return { lead, created: false };
     }
     const [lead] = await this.sql<Lead[]>`
-      insert into leads (project_id, first_name, last_name, email, phone, source, vehicle_interest)
+      insert into leads (project_id, first_name, last_name, email, phone, source, vehicle_interest, postal_code)
       values (${projectId}, ${c.firstName ?? ''}, ${c.lastName ?? ''}, ${email}, ${phone},
-              ${c.source ?? ''}, ${c.vehicleInterest ?? ''})
+              ${c.source ?? ''}, ${c.vehicleInterest ?? ''}, ${(c.postalCode ?? '').slice(0, 20)})
       returning *`;
     await this.addEvent(lead.id, 'inquiry', { inquiryId, source: c.source ?? '', message: c.message ?? '',
       vehicleInterest: c.vehicleInterest ?? '', note: 'New lead.' });
@@ -165,7 +167,7 @@ export class LeadsService {
   }
 
   async update(by: User, id: string, patch: Partial<Pick<Lead, 'first_name' | 'last_name' | 'email' | 'phone' |
-    'status' | 'assigned_to' | 'vehicle_interest' | 'is_spam' | 'pickup_date' | 'delivery_date'>> & { answered_phone?: boolean }): Promise<Lead> {
+    'status' | 'assigned_to' | 'vehicle_interest' | 'is_spam' | 'pickup_date' | 'delivery_date' | 'postal_code'>> & { answered_phone?: boolean }): Promise<Lead> {
     const lead = await this.getForUser(by, id);
     const email = patch.email === undefined ? undefined : patch.email === null || patch.email === '' ? null : normalizeEmail(patch.email);
     if (patch.email && !email) throw badRequest('Invalid email');
@@ -187,6 +189,7 @@ export class LeadsService {
         assigned_to = ${patch.assigned_to === undefined ? lead.assigned_to : patch.assigned_to},
         vehicle_interest = ${patch.vehicle_interest ?? lead.vehicle_interest},
         is_spam = ${patch.is_spam ?? lead.is_spam},
+        postal_code = ${patch.postal_code ?? lead.postal_code},
         pickup_date = ${patch.pickup_date === undefined ? lead.pickup_date : patch.pickup_date || null},
         delivery_date = ${patch.delivery_date === undefined ? lead.delivery_date : patch.delivery_date || null},
         answered_phone_at = ${patch.answered_phone === undefined ? lead.answered_phone_at : patch.answered_phone ? (lead.answered_phone_at ?? new Date()) : null},

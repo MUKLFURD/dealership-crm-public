@@ -136,9 +136,10 @@ export default function LeadDetail() {
                 <label className="f">Email<input value={edit.email ?? ''} onChange={(e) => setEdit({ ...edit, email: e.target.value })} /></label>
                 <label className="f">Phone<input placeholder="(123) 456-7890" value={edit.phone ?? ''} onChange={(e) => setEdit({ ...edit, phone: e.target.value })} /></label>
                 <label className="f">Vehicle<input value={edit.vehicle_interest ?? ''} onChange={(e) => setEdit({ ...edit, vehicle_interest: e.target.value })} /></label>
+                <label className="f">Destination ZIP<input value={edit.postal_code ?? ''} onChange={(e) => setEdit({ ...edit, postal_code: e.target.value })} /></label>
                 <div className="row">
                   <button className="btn primary" onClick={async () => {
-                    const ok = await patch({ first_name: edit.first_name, last_name: edit.last_name, email: edit.email || null, phone: edit.phone || null, vehicle_interest: edit.vehicle_interest });
+                    const ok = await patch({ first_name: edit.first_name, last_name: edit.last_name, email: edit.email || null, phone: edit.phone || null, vehicle_interest: edit.vehicle_interest, postal_code: edit.postal_code ?? '' });
                     if (ok) setEdit(null);
                   }}>Save</button>
                   <button className="btn" onClick={() => setEdit(null)}>Cancel</button>
@@ -152,6 +153,7 @@ export default function LeadDetail() {
                 {area && <><span className="k">Local time</span><span className="v"><span style={{ width: 22, flex: 'none' }} /><span className="t"><LocalTime tz={area.timeZone} /></span></span></>}
                 <Row label="Vehicle" value={lead.vehicle_interest} copy />
                 {lastMessage && <><span className="k">Message</span><span className="v"><span style={{ width: 22, flex: 'none' }} /><span className="t lead-msg">{lastMessage}</span></span></>}
+                {lead.postal_code && <Row label="Destination ZIP" value={lead.postal_code} copy />}
                 <Row label="Email opened" value={lead.email_opened_at ? when(lead.email_opened_at) : 'Not yet'} />
                 <Row label="Source" value={lead.source} />
                 <Row label="Created" value={new Date(lead.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })} />

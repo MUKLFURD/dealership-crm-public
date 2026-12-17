@@ -18,7 +18,7 @@ export async function api<T = any>(method: string, url: string, body?: unknown):
 export const get = <T = any>(url: string) => api<T>('GET', url);
 
 export type Role = 'admin' | 'user';
-export interface User { id: string; email: string; name: string; role: Role; active: boolean }
+export interface User { id: string; email: string; name: string; title: string; role: Role; active: boolean }
 export interface ProjectRef { id: string; name: string }
 export type LeadStatus = 'new' | 'working' | 'deal' | 'sold' | 'lost';
 export interface Lead {
@@ -28,6 +28,7 @@ export interface Lead {
   answered_phone_at: string | null; email_opened_at: string | null;
   /** 'YYYY-MM-DD' */
   pickup_date: string | null; delivery_date: string | null;
+  postal_code: string;
   /** Latest inquiry message; only in the leads list. */
   message?: string | null;
 }

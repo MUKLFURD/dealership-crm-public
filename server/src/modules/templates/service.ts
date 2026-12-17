@@ -68,13 +68,14 @@ export class TemplatesService {
     if (t && t.project_id === null) await this.sql`delete from templates where copied_from = ${id} and not customized`;
   }
 
-  async signature(projectId: string): Promise<string> {
-    const [r] = await this.sql<{ body: string }[]>`select body from project_signatures where project_id = ${projectId}`;
-    return r?.body ?? '';
+  /** style: one of the ready-made signatures, or 'custom' (body). A project with none uses 'simple'. */
+  async signature(projectId: string): Promise<{ style: string; body: string }> {
+    const [r] = await this.sql<{ style: string; body: string }[]>`select style, body from project_signatures where project_id = ${projectId}`;
+    return r ?? { style: 'simple', body: '' };
   }
 
-  async setSignature(projectId: string, userId: string, body: string) {
-    await this.sql`insert into project_signatures (project_id, body, updated_by) values (${projectId}, ${body}, ${userId})
-      on conflict (project_id) do update set body = excluded.body, updated_by = excluded.updated_by, updated_at = now()`;
+  async setSignature(projectId: string, userId: string, sig: { style: string; body: string }) {
+    await this.sql`insert into project_signatures (project_id, style, body, updated_by) values (${projectId}, ${sig.style}, ${sig.body}, ${userId})
+      on conflict (project_id) do update set style = excluded.style, body = excluded.body, updated_by = excluded.updated_by, updated_at = now()`;
   }
 }

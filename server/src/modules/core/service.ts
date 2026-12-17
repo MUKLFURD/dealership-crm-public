@@ -7,9 +7,10 @@ import { badRequest, forbidden, notFound } from '../../shared/errors.js';
 import { normalizeEmail } from '../../shared/phone.js';
 
 export type Role = 'admin' | 'user';
-export interface User { id: string; email: string; name: string; role: Role; active: boolean }
+export interface User { id: string; email: string; name: string; title: string; role: Role; active: boolean }
 export interface Project {
   id: string; name: string; dealership: string; website: string; address: string;
+  phone: string; street: string; city: string; region: string; postal_code: string; country: string; disclaimer: string;
   intake_token: string; created_at: Date;
 }
 
@@ -31,28 +32,29 @@ export class CoreService {
     const [u] = await this.sql<User[]>`
       insert into users (email, name, password_hash, role)
       values (${email}, ${input.name.trim()}, ${hash}, ${input.role})
-      returning id, email, name, role, active`;
+      returning id, email, name, title, role, active`;
     return u;
   }
 
   async listUsers(): Promise<User[]> {
-    return this.sql<User[]>`select id, email, name, role, active from users order by name`;
+    return this.sql<User[]>`select id, email, name, title, role, active from users order by name`;
   }
 
   async getUser(id: string): Promise<User | null> {
-    const [u] = await this.sql<User[]>`select id, email, name, role, active from users where id = ${id}`;
+    const [u] = await this.sql<User[]>`select id, email, name, title, role, active from users where id = ${id}`;
     return u ?? null;
   }
 
-  async updateUser(id: string, patch: { name?: string; role?: Role; active?: boolean; password?: string }) {
+  async updateUser(id: string, patch: { name?: string; title?: string; role?: Role; active?: boolean; password?: string }) {
     const hash = patch.password ? await argon2.hash(patch.password) : null;
     const [u] = await this.sql<User[]>`
       update users set
         name = coalesce(${patch.name ?? null}, name),
+        title = coalesce(${patch.title ?? null}, title),
         role = coalesce(${patch.role ?? null}, role),
         active = coalesce(${patch.active ?? null}, active),
         password_hash = coalesce(${hash}, password_hash)
-      where id = ${id} returning id, email, name, role, active`;
+      where id = ${id} returning id, email, name, title, role, active`;
     if (!u) throw notFound('User not found');
     if (patch.active === false || hash) await this.sql`delete from sessions where user_id = ${id}`;
     return u;
@@ -73,7 +75,7 @@ export class CoreService {
     const email = normalizeEmail(emailIn);
     if (!email) return null;
     const [row] = await this.sql<(User & { password_hash: string })[]>`
-      select id, email, name, role, active, password_hash from users where email = ${email}`;
+      select id, email, name, title, role, active, password_hash from users where email = ${email}`;
     if (!row || !row.active || !(await argon2.verify(row.password_hash, password))) return null;
     const token = randomToken();
     await this.sql`insert into sessions (token_hash, user_id, expires_at)
@@ -85,7 +87,7 @@ export class CoreService {
   async userForToken(token: string | undefined): Promise<User | null> {
     if (!token) return null;
     const [u] = await this.sql<User[]>`
-      select u.id, u.email, u.name, u.role, u.active from sessions s join users u on u.id = s.user_id
+      select u.id, u.email, u.name, u.title, u.role, u.active from sessions s join users u on u.id = s.user_id
       where s.token_hash = ${hashToken(token)} and s.expires_at > now() and u.active`;
     return u ?? null;
   }
@@ -95,27 +97,24 @@ export class CoreService {
   }
 
   // ---- projects ----
-  async createProject(by: User, input: { name: string; dealership?: string; website?: string; address?: string }) {
+  async createProject(by: User, input: ProjectInput & { name: string }) {
     if (!input.name.trim()) throw badRequest('Project name is required');
+    const parts = withAddress(input);
     const [p] = await this.sql<Project[]>`
-      insert into projects (name, dealership, website, address, intake_token, created_by)
-      values (${input.name.trim()}, ${input.dealership ?? ''}, ${input.website ?? ''}, ${input.address ?? ''},
-              ${randomToken(18)}, ${by.id})
+      insert into projects (name, intake_token, created_by) values (${input.name.trim()}, ${randomToken(18)}, ${by.id})
       returning *`;
+    const [full] = await this.sql<Project[]>`update projects set ${this.sql(parts as Record<string, string>)} where id = ${p.id} returning *`;
     await this.sql`insert into project_members (project_id, user_id) values (${p.id}, ${by.id})`;
     await this.events.emit('project.created', { projectId: p.id, ownerId: by.id });
-    return p;
+    return full;
   }
 
-  async updateProject(id: string, patch: { name?: string; dealership?: string; website?: string; address?: string }) {
-    const [p] = await this.sql<Project[]>`
-      update projects set
-        name = coalesce(${patch.name ?? null}, name),
-        dealership = coalesce(${patch.dealership ?? null}, dealership),
-        website = coalesce(${patch.website ?? null}, website),
-        address = coalesce(${patch.address ?? null}, address)
-      where id = ${id} returning *`;
-    if (!p) throw notFound('Project not found');
+  async updateProject(id: string, patch: ProjectInput) {
+    const cur = await this.getProject(id);
+    if (!cur) throw notFound('Project not found');
+    const parts = withAddress(patch, cur);
+    if (!Object.keys(parts).length) return cur;
+    const [p] = await this.sql<Project[]>`update projects set ${this.sql(parts as Record<string, string>)} where id = ${id} returning *`;
     return p;
   }
 
@@ -203,4 +202,21 @@ export class CoreService {
     await this.sql`insert into audit_log (user_id, action, target, detail)
       values (${userId}, ${action}, ${target}, ${this.sql.json(detail as any)})`;
   }
+}
+
+export const PROJECT_FIELDS = ['name', 'dealership', 'website', 'phone', 'street', 'city', 'region', 'postal_code', 'country', 'disclaimer', 'address'] as const;
+export type ProjectInput = Partial<Record<(typeof PROJECT_FIELDS)[number], string>>;
+
+/** Only the given fields; when an address part changes, the one-line address follows it. */
+function withAddress(input: ProjectInput, cur?: Project): ProjectInput {
+  const out: ProjectInput = {};
+  for (const f of PROJECT_FIELDS) if (input[f] !== undefined) out[f] = f === 'name' ? input[f]!.trim() : input[f];
+  if (out.name === '') delete out.name;
+  const parts = ['street', 'city', 'region', 'postal_code'] as const;
+  if (parts.some((k) => out[k] !== undefined)) {
+    const v = (k: (typeof parts)[number]) => (out[k] ?? cur?.[k] ?? '').trim();
+    const cityLine = [v('city'), [v('region'), v('postal_code')].filter(Boolean).join(' ')].filter(Boolean).join(', ');
+    out.address = [v('street'), cityLine].filter(Boolean).join(', ');
+  }
+  return out;
 }

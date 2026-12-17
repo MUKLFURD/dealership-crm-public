@@ -8,7 +8,11 @@ import type { TemplatesService } from '../templates/service.js';
 import { InventoryService } from '../inventory/service.js';
 import { makeProvider, type LlmProvider, type ProviderName, DEFAULT_MODELS } from './providers.js';
 import { buildUserPrompt, SYSTEM_PROMPT } from './prompt.js';
-import { BUILT_IN_VARS, fillVariables } from './variables.js';
+import { VARIABLES, fillVariables, varKey } from './variables.js';
+import { renderSignature, SIGNATURE_STYLES, isStyle, type SignatureStyle } from './signatures.js';
+import { areaInfo } from '../../shared/areaCodes.js';
+import { stripQuoted } from './prompt.js';
+import type { Project } from '../core/service.js';
 import { badRequest, notFound } from '../../shared/errors.js';
 
 export interface AiSettings { provider: ProviderName; model: string; apiKeyEnc: string | null; baseUrl?: string }
@@ -103,29 +107,102 @@ export class AiService {
   }
 
   // ---- variables ----
-  /** Every {{variable}} the CRM fills in by itself. Anything else is filled by the AI from the rules and guide. */
+  /** Every [variable] the CRM fills in by itself, in groups. */
   variableList() {
-    return { variables: Object.entries(BUILT_IN_VARS).map(([name, description]) => ({ name, description })) };
+    return { variables: VARIABLES };
   }
 
-  /** Values for one lead: from the lead, the car they asked about, the salesperson, the project and its mailbox. */
-  private async variablesFor(lead: Lead, project: { name: string; dealership: string; address: string; website: string }, salesperson: User | null) {
-    const [car, mailbox] = await Promise.all([
-      this.inventory.matchCar(lead.project_id, lead.vehicle_interest), this.email.mailbox(lead.project_id),
+  // ---- policies (per project) ----
+  async policies(projectId: string): Promise<Policies> {
+    const [r] = await this.sql<Policies[]>`select ${this.sql(POLICY_FIELDS as unknown as string[])} from project_policies where project_id = ${projectId}`;
+    return r ?? (Object.fromEntries(POLICY_FIELDS.map((f) => [f, ''])) as unknown as Policies);
+  }
+
+  async savePolicies(projectId: string, p: Partial<Policies>) {
+    const row = { ...(await this.policies(projectId)), ...Object.fromEntries(Object.entries(p).filter(([, v]) => v !== undefined)) };
+    await this.sql`insert into project_policies ${this.sql({ project_id: projectId, ...row })}
+      on conflict (project_id) do update set ${this.sql({ ...row, updated_at: new Date() })}`;
+    return this.policies(projectId);
+  }
+
+  /**
+   * Values for every [variable], keyed by lower-case name. lead is optional (signature previews have none).
+   * Also fills the old {{snake_case}} names that have no bracket version.
+   */
+  async valuesFor(project: Project, salesperson: User | null, lead: Lead | null = null): Promise<Record<string, string>> {
+    const [car, mailbox, pol, timeline, emails] = await Promise.all([
+      lead ? this.inventory.matchCar(project.id, lead.vehicle_interest) : null,
+      this.email.mailbox(project.id), this.policies(project.id),
+      lead ? this.leads.timeline(lead.id) : [], lead ? this.email.forLead(lead.id) : [],
     ]);
-    const s = (v: unknown) => (v == null ? '' : String(v));
+    const s = (v: unknown) => (v == null ? '' : String(v).trim());
+    const message = [...timeline].reverse().find((e) => e.kind === 'inquiry' && s(e.body.message))?.body.message;
+    const history = emails.slice(-10).map((e) =>
+      `${e.direction === 'in' ? 'Customer' : 'Dealership'} (${e.created_at.toISOString().slice(0, 10)}), ${e.subject}:\n${stripQuoted(e.text_body).slice(0, 2000)}`).join('\n\n');
+    const policyText = POLICY_FIELDS.filter((f) => s(pol[f])).map((f) => `${POLICY_LABELS[f]}: ${s(pol[f])}`).join('\n');
+    const values: Record<string, string> = {
+      'salesperson name': s(salesperson?.name), 'salesperson title': s(salesperson?.title), 'salesperson email': s(salesperson?.email),
+      'dealership name': s(project.dealership || project.name), 'dealership phone': s(project.phone), 'dealership website': s(project.website),
+      'dealership street address': s(project.street), 'dealership city': s(project.city), 'dealership state or region': s(project.region),
+      'dealership postal code': s(project.postal_code), 'dealership country': s(project.country), 'email disclaimer': s(project.disclaimer),
+
+      'customer first name': s(lead?.first_name), 'customer full name': [lead?.first_name, lead?.last_name].filter(Boolean).join(' '),
+      'customer email': s(lead?.email), 'customer location': areaInfo(lead?.phone)?.stateName ?? '',
+      'customer destination postal code': s(lead?.postal_code), 'customer message': s(message), 'conversation history': history,
+
+      'year': s(car?.year), 'car': car ? [car.make, car.model].filter(Boolean).join(' ') : s(lead?.vehicle_interest), 'trim': s(car?.trim),
+      'price': car?.price ? `$${Number(car.price).toLocaleString('en-US')}` : '', 'listing url': s(car?.listing_url),
+      'stock number': s(car?.stock_number), 'vin': s(car?.vin),
+      'mileage': car?.mileage != null ? `${car.mileage.toLocaleString('en-US')} miles` : '',
+      'exterior color': s(car?.color), 'interior color': s(car?.interior_color), 'engine': s(car?.engine),
+      'transmission': s(car?.transmission), 'drivetrain': s(car?.drivetrain), 'vehicle location': s(car?.location),
+      'confirmed availability': car ? (car.available ? 'It is available.' : 'It is no longer available.') : '',
+      'verified condition': s(car?.condition), 'verified vehicle history': s(car?.history),
+      'verified vehicle details': s(car?.details), 'confirmed warranty information': s(car?.warranty),
+
+      'confirmed shipping policy': s(pol.shipping), 'confirmed trade-in policy': s(pol.trade_in),
+      'confirmed financing options': s(pol.financing_options), 'confirmed outside financing policy': s(pol.outside_financing),
+      'confirmed in-house financing policy': s(pol.in_house_financing), 'minimum down payment': s(pol.min_down_payment),
+      'financing term options': s(pol.term_options), 'financing apr': s(pol.apr),
+      'confirmed financing conditions': s(pol.financing_conditions), 'additional confirmed business policies': s(pol.additional),
+      'confirmed business policies': policyText,
+
+      // old names with no bracket version
+      last_name: s(lead?.last_name), customer_phone: s(lead?.phone), lead_source: s(lead?.source),
+      car_make: s(car?.make), car_model: s(car?.model), project_name: project.name, address: s(project.address),
+      sender_name: s(mailbox?.from_name || salesperson?.name),
+    };
+    for (const v of VARIABLES) if (!(varKey(v.name) in values)) throw new Error(`No value source for [${v.name}]`);
+    return values;
+  }
+
+  // ---- signatures ----
+  /** The project's signature, filled for the person sending (and the lead, for a custom one). */
+  async signatureFor(projectId: string, sender: User | null, lead: Lead | null = null) {
+    const project = await this.core.getProject(projectId);
+    if (!project) throw notFound('Project not found');
+    const sig = await this.templates.signature(projectId);
+    const values = await this.valuesFor(project, sender, lead);
+    return renderSignature(isStyle(sig.style) ? sig.style : 'simple', values, sig.body);
+  }
+
+  /** The 4 ready-made signatures (shown with the viewer's own details) and the current choice. */
+  async signatureOptions(projectId: string, viewer: User) {
+    const project = await this.core.getProject(projectId);
+    if (!project) throw notFound('Project not found');
+    const sig = await this.templates.signature(projectId);
+    const values = await this.valuesFor(project, viewer);
     return {
-      first_name: lead.first_name, last_name: lead.last_name, customer_email: s(lead.email), customer_phone: s(lead.phone),
-      vehicle: lead.vehicle_interest, lead_source: lead.source,
-      car_year: s(car?.year), car_make: s(car?.make), car_model: s(car?.model), car_trim: s(car?.trim),
-      car_price: car?.price ? `$${Number(car.price).toLocaleString('en-US')}` : '',
-      car_mileage: car?.mileage != null ? `${car.mileage.toLocaleString('en-US')} miles` : '',
-      car_color: s(car?.color), stock_number: s(car?.stock_number),
-      salesperson: salesperson?.name ?? '', salesperson_email: salesperson?.email ?? '',
-      dealership: project.dealership || project.name, project_name: project.name,
-      address: project.address, website: project.website,
-      sender_name: mailbox?.from_name || salesperson?.name || '', sender_email: mailbox?.email ?? '',
-    } satisfies Record<keyof typeof BUILT_IN_VARS, string>;
+      style: sig.style, body: sig.body,
+      options: SIGNATURE_STYLES.map((o) => ({ ...o, html: renderSignature(o.style, values).html })),
+      custom_html: renderSignature('custom', values, sig.body).html,
+    };
+  }
+
+  async saveSignature(projectId: string, user: User, style: string, body: string) {
+    if (!isStyle(style)) throw badRequest('Unknown signature style');
+    await this.templates.setSignature(projectId, user.id, { style: style as SignatureStyle, body });
+    return this.signatureOptions(projectId, user);
   }
 
   // ---- guide (per project) ----
@@ -237,12 +314,15 @@ export class AiService {
       this.globalInstructions(),
     ]);
     const assigned = user ?? (lead.assigned_to ? await this.core.getUser(lead.assigned_to) : null);
-    const vars: Record<string, string> = await this.variablesFor(lead, project, assigned);
+    const vars = await this.valuesFor(project, assigned, lead);
+    const car = await this.inventory.matchCar(lead.project_id, lead.vehicle_interest);
     const fill = (t: string) => fillVariables(t, vars);
     const replyTo = replyToEmailId ? emails.find((e) => e.id === replyToEmailId) ?? null : null;
     return buildUserPrompt({
       kind,
-      dealership: { name: project.name, dealership: project.dealership, website: project.website, address: project.address },
+      dealership: { name: project.name, dealership: project.dealership, website: project.website, address: project.address, phone: project.phone },
+      policies: vars['confirmed business policies'],
+      matchedCar: car ? InventoryService.fullDetails(car) : null,
       globalInstructions: fill(global),
       guide: fill(guide.guide),
       templates: templates.map((t) => ({ name: t.name, subject: fill(t.subject), body: fill(t.body) })),
@@ -302,10 +382,9 @@ export class AiService {
       where id = ${id} and status = 'ready' returning id`;
     if (!claimed.length) throw badRequest('This draft is already being sent');
     try {
-      const signature = await this.templates.signature(lead.project_id);
-      const text = signature.trim() ? `${body}\n\n${signature.trim()}` : body;
+      const signature = await this.signatureFor(lead.project_id, user, lead);
       const attachments = await this.inventory.attachments(lead.project_id, draft.photo_ids);
-      const email = await this.email.sendToLead(lead, user.id, { subject, text, replyToEmailId: draft.reply_to_email_id, attachments });
+      const email = await this.email.sendToLead(lead, user.id, { subject, text: body, signature, replyToEmailId: draft.reply_to_email_id, attachments });
       const edited = draft.edited || subject !== draft.subject || body !== draft.body;
       await this.sql`update ai_drafts set status = 'sent', subject = ${subject}, body = ${body}, edited = ${edited},
         sent_email_id = ${email.id}, updated_at = now() where id = ${id}`;
@@ -316,3 +395,12 @@ export class AiService {
     }
   }
 }
+
+export const POLICY_FIELDS = ['shipping', 'trade_in', 'financing_options', 'outside_financing', 'in_house_financing',
+  'min_down_payment', 'term_options', 'apr', 'financing_conditions', 'additional'] as const;
+export type Policies = Record<(typeof POLICY_FIELDS)[number], string>;
+export const POLICY_LABELS: Policies = {
+  shipping: 'Shipping', trade_in: 'Trade-in', financing_options: 'Financing options', outside_financing: 'Outside financing',
+  in_house_financing: 'In-house financing', min_down_payment: 'Minimum down payment', term_options: 'Financing terms',
+  apr: 'APR', financing_conditions: 'Financing conditions', additional: 'Other policies',
+};
