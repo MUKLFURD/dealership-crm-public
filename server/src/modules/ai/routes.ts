@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import type { AiService } from './service.js';
+import { POLICY_FIELDS, type AiService } from './service.js';
 import type { CoreService } from '../core/service.js';
 import type { TemplatesService } from '../templates/service.js';
 import type { LeadsService } from '../leads/service.js';
@@ -40,6 +40,36 @@ export function aiRoutes(app: FastifyInstance, ai: AiService, core: CoreService,
   /** The {{variables}} the CRM fills in by itself, for the help lists next to templates and instructions. */
   app.get('/api/ai/variables', async (req) => { requireUser(req); return ai.variableList(); });
 
+  // Policies used by [bracket] variables and given to the AI.
+  app.get('/api/projects/:id/policies', async (req) => {
+    const user = requireUser(req);
+    const { id } = parse(idParam, req.params);
+    await core.assertProjectAccess(user, id);
+    return { policies: await ai.policies(id) };
+  });
+  app.put('/api/projects/:id/policies', async (req) => {
+    const user = requireUser(req);
+    const { id } = parse(idParam, req.params);
+    await core.assertProjectAccess(user, id);
+    const body = parse(z.object(Object.fromEntries(POLICY_FIELDS.map((f) => [f, z.string().max(5000).optional()]))), req.body);
+    return { policies: await ai.savePolicies(id, body) };
+  });
+
+  // Signature: one of 4 ready-made styles, or custom text.
+  app.get('/api/projects/:id/signature', async (req) => {
+    const user = requireUser(req);
+    const { id } = parse(idParam, req.params);
+    await core.assertProjectAccess(user, id);
+    return ai.signatureOptions(id, user);
+  });
+  app.put('/api/projects/:id/signature', async (req) => {
+    const user = requireUser(req);
+    const { id } = parse(idParam, req.params);
+    await core.assertProjectAccess(user, id);
+    const { style, body } = parse(z.object({ style: z.string().max(20), body: z.string().max(5000).default('') }), req.body);
+    return ai.saveSignature(id, user, style, body);
+  });
+
   app.get('/api/projects/:id/ai-guide', async (req) => {
     const user = requireUser(req);
     const { id } = parse(idParam, req.params);
@@ -60,7 +90,8 @@ export function aiRoutes(app: FastifyInstance, ai: AiService, core: CoreService,
     const user = requireUser(req);
     const { id } = parse(idParam, req.params);
     const lead = await leads.getForUser(user, id);
-    return { drafts: await ai.listForLead(id), signature: await templates.signature(lead.project_id) };
+    const sig = await ai.signatureFor(lead.project_id, user, lead);
+    return { drafts: await ai.listForLead(id), signature: sig.text, signature_html: sig.html };
   });
   app.post('/api/leads/:id/drafts', async (req) => {
     const user = requireUser(req);

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { loadVariables } from './VariableHelp';
 import { api, get, type Draft, type Lead } from '../api';
 import { thumbUrl, photoUrl, type Photo } from './CarPhotos';
 
@@ -60,6 +61,8 @@ function PhotoPicker({ projectId, selected, onChange }: { projectId: string; sel
 export default function DraftPanel({ lead, onSent }: { lead: Lead; onSent: () => void }) {
   const [drafts, setDrafts] = useState<Draft[]>([]);
   const [signature, setSignature] = useState('');
+  const [known, setKnown] = useState<string[]>([]);
+  useEffect(() => { loadVariables().then((v) => setKnown(v.map((x) => x.name.toLowerCase()))); }, []);
   const [subject, setSubject] = useState('');
   const [body, setBody] = useState('');
   const [instructions, setInstructions] = useState('');
@@ -73,9 +76,9 @@ export default function DraftPanel({ lead, onSent }: { lead: Lead; onSent: () =>
   const draft = drafts.find((d) => d.status === 'ready' || d.status === 'generating' || d.status === 'failed') ?? null;
 
   const load = useCallback(async () => {
-    const r = await get<{ drafts: Draft[]; signature: string }>(`/api/leads/${lead.id}/drafts`);
+    const r = await get<{ drafts: Draft[]; signature: string; signature_html: string }>(`/api/leads/${lead.id}/drafts`);
     setDrafts(r.drafts);
-    setSignature(r.signature);
+    setSignature(r.signature_html || r.signature);
     const d = r.drafts.find((x) => x.status === 'ready');
     if (d) { setSubject(d.subject); setBody(d.body); setPhotoIds(d.photo_ids ?? []); }
   }, [lead.id]);
@@ -114,8 +117,7 @@ export default function DraftPanel({ lead, onSent }: { lead: Lead; onSent: () =>
     setBusy('send'); setError(''); setNote('');
     try {
       if (manual || !draft) {
-        const text = signature.trim() ? `${body.trim()}\n\n${signature.trim()}` : body.trim();
-        await api('POST', `/api/leads/${lead.id}/emails`, { subject, text, photoIds });
+        await api('POST', `/api/leads/${lead.id}/emails`, { subject, text: body.trim(), photoIds }); // the server adds the signature
       } else {
         await api('POST', `/api/drafts/${draft.id}/send`, { subject, body });
       }
@@ -134,6 +136,7 @@ export default function DraftPanel({ lead, onSent }: { lead: Lead; onSent: () =>
   };
 
   const editing = manual || draft?.status === 'ready';
+  const leftovers = [...new Set([...`${subject}\n${body}`.matchAll(/\[([^\]\n]{1,60})\]/g)].map((m) => m[1].trim().toLowerCase().replace(/\s+/g, ' ')).filter((n) => known.includes(n)))];
 
   return (
     <div className="draft">
@@ -151,12 +154,13 @@ export default function DraftPanel({ lead, onSent }: { lead: Lead; onSent: () =>
         <>
           <input placeholder="Subject" value={subject} onChange={(e) => setSubject(e.target.value)} />
           <textarea rows={10} value={body} onChange={(e) => setBody(e.target.value)} placeholder="Write your email" />
+          {leftovers.length > 0 && <div className="err">Still has {leftovers.map((x) => `[${x}]`).join(', ')}. Fill it in or rewrite that part before sending.</div>}
           <PhotoPicker projectId={lead.project_id} selected={photoIds} onChange={async (ids) => {
             setPhotoIds(ids);
             if (!manual && draft) await api('PATCH', `/api/drafts/${draft.id}`, { photo_ids: ids }).catch((e) => setError(e.message));
           }} />
           {signature.trim()
-            ? <div className="sig">{signature}</div>
+            ? <div className="sig" dangerouslySetInnerHTML={{ __html: signature }} />
             : <div className="muted">No signature yet. Add one in the project settings.</div>}
           <div className="row">
             <button className="btn primary" onClick={send} disabled={!!busy || !subject.trim() || !body.trim()}>{busy === 'send' ? 'Sending…' : 'Send'}</button>

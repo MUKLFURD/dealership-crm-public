@@ -155,3 +155,8 @@ tr.click:hover td { background: #f9fafb; }
 .chat-head .t { flex: 1; min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-notes { padding: 12px 18px; border-bottom: 1px solid var(--line); background: #fafbfc; display: flex; flex-direction: column; gap: 8px; }
 @media (max-width: 1000px) { .helper-body { grid-template-columns: 1fr; } .chat-list { max-height: 160px; } }
+.sig-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }
+.sig-option { display: flex; flex-direction: column; gap: 10px; border: 1px solid var(--line); border-radius: 10px; padding: 12px; cursor: pointer; background: #fff; }
+.sig-option.on { border-color: var(--blue); box-shadow: 0 0 0 2px var(--blue-soft); }
+.sig-preview { padding: 10px; background: #fafafa; border-radius: 8px; min-height: 60px; }
+.title-input { width: 190px; height: 32px; font-size: 13px; }

@@ -6,8 +6,8 @@ import TemplateEditor from '../components/TemplateEditor';
 import VariableHelp from '../components/VariableHelp';
 import CarPhotos, { type Photo } from '../components/CarPhotos';
 
-type Tab = 'guide' | 'templates' | 'signature' | 'cars' | 'mailbox' | 'general';
-const TABS: [Tab, string][] = [['guide', 'AI instructions'], ['templates', 'Templates'], ['signature', 'Signature'], ['cars', 'Cars'], ['mailbox', 'Mailbox'], ['general', 'General']];
+type Tab = 'guide' | 'templates' | 'policies' | 'signature' | 'cars' | 'mailbox' | 'general';
+const TABS: [Tab, string][] = [['guide', 'AI instructions'], ['templates', 'Templates'], ['policies', 'Policies'], ['signature', 'Signature'], ['cars', 'Cars'], ['mailbox', 'Mailbox'], ['general', 'General']];
 
 export default function ProjectSettings() {
   const { id } = useParams() as { id: string };
@@ -28,6 +28,7 @@ export default function ProjectSettings() {
       {tab === 'guide' && <GuideTab id={id} />}
       {tab === 'templates' && <TemplateEditor listUrl={`/api/projects/${id}/templates`} restoreUrl={`/api/projects/${id}/templates/restore-defaults`}
         help="Starts with the default templates. Edit or delete them here; it only changes this project. Defaults you haven't edited update when the admin changes them." />}
+      {tab === 'policies' && <PoliciesTab id={id} />}
       {tab === 'signature' && <SignatureTab id={id} />}
       {tab === 'cars' && <CarsTab id={id} />}
       {tab === 'mailbox' && <MailboxTab id={id} />}
@@ -79,35 +80,92 @@ function GlobalInstructions() {
   return (
     <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
       <div><h2 style={{ margin: 0 }}>Instructions for all projects</h2>
-        <div className="muted">The AI follows these in every project, and they win if this project's guide says something different. Use {'{{variables}}'} for anything that changes per project, like {'{{dealership}}'} or {'{{address}}'}. They fill in by themselves for each project and lead.</div></div>
+        <div className="muted">The AI follows these in every project, and they win if this project's guide says something different. Use [variables] for anything that changes per project or lead, like [dealership name] or [customer first name]. They fill in by themselves.</div></div>
       <VariableHelp />
       <textarea rows={10} value={text} onChange={(e) => setText(e.target.value)}
-        placeholder={'Example:\n- Invite {{first_name}} to visit {{dealership}} at {{address}}.\n- Mention the {{car_year}} {{car_make}} {{car_model}} and its price, {{car_price}}.\n- Always give our phone number and hours.'} />
+        placeholder={'Example:\n- Invite [customer first name] to visit [dealership name] at [dealership street address], [dealership city].\n- Mention the [year] [car] and its price, [price].\n- Always give our phone number, [dealership phone].'} />
       <div className="row"><button className="btn primary" onClick={save}>Save for all projects</button><Saved msg={msg} err={err} /></div>
     </div>
   );
 }
 
 function SignatureTab({ id }: { id: string }) {
-  const [sig, setSig] = useState<string | null>(null);
+  const [d, setD] = useState<{ style: string; body: string; options: { style: string; label: string; html: string }[]; custom_html: string } | null>(null);
+  const [style, setStyle] = useState('simple');
+  const [body, setBody] = useState('');
   const [msg, setMsg] = useState(''); const [err, setErr] = useState('');
-  useEffect(() => { get(`/api/projects/${id}/signature`).then((r) => setSig(r.signature)); }, [id]);
-  if (sig === null) return null;
+  const apply = (r: any) => { setD(r); setStyle(r.style); setBody(r.body); };
+  useEffect(() => { get(`/api/projects/${id}/signature`).then(apply); }, [id]);
+  if (!d) return null;
   const save = async () => {
     setMsg(''); setErr('');
-    try { await api('PUT', `/api/projects/${id}/signature`, { body: sig }); setMsg('Saved'); } catch (e) { setErr((e as Error).message); }
+    try { apply(await api('PUT', `/api/projects/${id}/signature`, { style, body })); setMsg('Saved'); } catch (e) { setErr((e as Error).message); }
   };
   return (
     <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-      <div><h2 style={{ margin: 0 }}>Signature</h2><div className="muted">One signature for the project. It is added under every email sent from it.</div></div>
-      <textarea rows={6} value={sig} onChange={(e) => setSig(e.target.value)} placeholder={'Main St Motors\n123 Main St, Springfield\n(555) 123-4567'} />
+      <div><h2 style={{ margin: 0 }}>Signature</h2>
+        <div className="muted">Added under every email sent from this project. The ready-made ones use this project's details (General tab) and the
+          name, title and email of whoever sends the email, so each salesperson gets their own. Shown here with your details.</div></div>
+      <div className="sig-grid">
+        {d.options.map((o) => (
+          <label key={o.style} className={`sig-option${style === o.style ? ' on' : ''}`}>
+            <div className="row"><input type="radio" name="sig" style={{ height: 'auto' }} checked={style === o.style} onChange={() => setStyle(o.style)} /> <b>{o.label}</b></div>
+            <div className="sig-preview" dangerouslySetInnerHTML={{ __html: o.html }} />
+          </label>
+        ))}
+        <label className={`sig-option${style === 'custom' ? ' on' : ''}`}>
+          <div className="row"><input type="radio" name="sig" style={{ height: 'auto' }} checked={style === 'custom'} onChange={() => setStyle('custom')} /> <b>Write my own</b></div>
+          <textarea rows={5} value={body} onChange={(e) => { setBody(e.target.value); setStyle('custom'); }}
+            placeholder={'[salesperson name], [salesperson title]\n[dealership name]\n[dealership phone]'} />
+        </label>
+      </div>
       <div className="row"><button className="btn primary" onClick={save}>Save signature</button><Saved msg={msg} err={err} /></div>
     </div>
   );
 }
 
-interface Car { id: string; year: number | null; make: string; model: string; trim: string; price: string | null; mileage: number | null; stock_number: string; color: string; notes: string; available: boolean }
-const emptyCar = { year: '', make: '', model: '', trim: '', price: '', mileage: '', stock_number: '', color: '', notes: '', available: true };
+const POLICIES: [string, string, string][] = [
+  ['shipping', 'Shipping policy', 'Do you ship? Where, how much, how long?'],
+  ['trade_in', 'Trade-in policy', 'Do you take trade-ins? Any rules?'],
+  ['financing_options', 'Financing options', 'Banks, credit unions, in-house...'],
+  ['outside_financing', 'Outside financing policy', 'Can customers bring their own lender?'],
+  ['in_house_financing', 'In-house financing policy', 'Buy here pay here terms, if any'],
+  ['min_down_payment', 'Minimum down payment', 'e.g. $1,000 or 10%'],
+  ['term_options', 'Financing term options', 'e.g. 36, 48, 60, 72 months'],
+  ['apr', 'Financing APR', 'e.g. from 4.9% with approved credit'],
+  ['financing_conditions', 'Financing conditions', 'Credit check, proof of income...'],
+  ['additional', 'Additional business policies', 'Returns, holds, deposits, documentation fees...'],
+];
+
+function PoliciesTab({ id }: { id: string }) {
+  const [p, setP] = useState<Record<string, string> | null>(null);
+  const [msg, setMsg] = useState(''); const [err, setErr] = useState('');
+  useEffect(() => { get(`/api/projects/${id}/policies`).then((r) => setP(r.policies)); }, [id]);
+  if (!p) return null;
+  const save = async () => {
+    setMsg(''); setErr('');
+    try { setP((await api('PUT', `/api/projects/${id}/policies`, p)).policies); setMsg('Saved'); } catch (e) { setErr((e as Error).message); }
+  };
+  return (
+    <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+      <div><h2 style={{ margin: 0 }}>Policies</h2>
+        <div className="muted">Only confirmed facts. These fill the policy and financing [variables], and the AI may quote them. Leave a box empty if it doesn't apply: the AI then leaves that part out.</div></div>
+      <div className="grid2">
+        {POLICIES.map(([k, label, ph]) => (
+          <label key={k} className="f">{label}<textarea rows={2} value={p[k] ?? ''} placeholder={ph} onChange={(e) => setP({ ...p, [k]: e.target.value })} /></label>
+        ))}
+      </div>
+      <div className="row"><button className="btn primary" onClick={save}>Save policies</button><Saved msg={msg} err={err} /></div>
+    </div>
+  );
+}
+
+interface Car { id: string; year: number | null; make: string; model: string; trim: string; price: string | null; mileage: number | null; stock_number: string; vin: string; color: string; notes: string; available: boolean;
+  listing_url: string; interior_color: string; engine: string; transmission: string; drivetrain: string; location: string;
+  condition: string; history: string; details: string; warranty: string }
+const emptyCar = { year: '', make: '', model: '', trim: '', price: '', mileage: '', stock_number: '', vin: '', color: '', notes: '', available: true,
+  listing_url: '', interior_color: '', engine: '', transmission: '', drivetrain: '', location: '', condition: '', history: '', details: '', warranty: '' };
+const CAR_TEXT = ['vin', 'listing_url', 'interior_color', 'engine', 'transmission', 'drivetrain', 'location', 'condition', 'history', 'details', 'warranty'] as const;
 
 function CarsTab({ id }: { id: string }) {
   const [cars, setCars] = useState<Car[]>([]);
@@ -122,14 +180,16 @@ function CarsTab({ id }: { id: string }) {
     if (!form) return;
     setErr('');
     const body = { year: num(String(form.year)), make: form.make, model: form.model, trim: form.trim, price: num(String(form.price)),
-      mileage: num(String(form.mileage)), stock_number: form.stock_number, color: form.color, notes: form.notes, available: form.available };
+      mileage: num(String(form.mileage)), stock_number: form.stock_number, color: form.color, notes: form.notes, available: form.available,
+      ...Object.fromEntries(CAR_TEXT.map((k) => [k, form[k]])) };
     try {
       if (form.id) await api('PATCH', `/api/cars/${form.id}`, body); else await api('POST', `/api/projects/${id}/cars`, body);
       setForm(null); await load();
     } catch (e) { setErr((e as Error).message); }
   };
   const edit = (c: Car) => setForm({ id: c.id, year: c.year?.toString() ?? '', make: c.make, model: c.model, trim: c.trim, price: c.price ?? '',
-    mileage: c.mileage?.toString() ?? '', stock_number: c.stock_number, color: c.color, notes: c.notes, available: c.available });
+    mileage: c.mileage?.toString() ?? '', stock_number: c.stock_number, color: c.color, notes: c.notes, available: c.available,
+    ...Object.fromEntries(CAR_TEXT.map((k) => [k, c[k] ?? ''])) as Record<(typeof CAR_TEXT)[number], string> });
   const field = (k: keyof typeof emptyCar, label: string) => (
     <label className="f">{label}<input value={String(form![k])} onChange={(e) => setForm({ ...form!, [k]: e.target.value })} /></label>
   );
@@ -142,7 +202,16 @@ function CarsTab({ id }: { id: string }) {
       {form && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10, margin: '14px 0', padding: 14, background: '#f9fafb', borderRadius: 10 }}>
           <div className="grid2">{field('year', 'Year')}{field('make', 'Make')}{field('model', 'Model')}{field('trim', 'Trim')}
-            {field('price', 'Price ($)')}{field('mileage', 'Mileage')}{field('stock_number', 'Stock #')}{field('color', 'Color')}</div>
+            {field('price', 'Price ($)')}{field('mileage', 'Mileage')}{field('stock_number', 'Stock #')}{field('vin', 'VIN')}
+            {field('color', 'Exterior color')}{field('interior_color', 'Interior color')}{field('engine', 'Engine')}{field('transmission', 'Transmission')}
+            {field('drivetrain', 'Drivetrain')}{field('location', 'Vehicle location')}</div>
+          {field('listing_url', 'Listing URL')}
+          <div className="grid2">
+            {(['condition', 'history', 'details', 'warranty'] as const).map((k) => (
+              <label key={k} className="f">{{ condition: 'Verified condition', history: 'Verified vehicle history', details: 'Verified vehicle details', warranty: 'Confirmed warranty information' }[k]}
+                <textarea rows={2} value={form[k]} onChange={(e) => setForm({ ...form, [k]: e.target.value })} /></label>
+            ))}
+          </div>
           <label className="f">Notes for the AI<textarea rows={2} value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} placeholder="One owner, new tires, clean history" /></label>
           <label className="row muted"><input type="checkbox" style={{ height: 'auto' }} checked={form.available} onChange={(e) => setForm({ ...form, available: e.target.checked })} /> Available</label>
           {err && <div className="err">{err}</div>}
@@ -232,10 +301,13 @@ function MailboxTab({ id }: { id: string }) {
   );
 }
 
+const PROJECT_FIELDS: [string, string][] = [['name', 'Project name'], ['dealership', 'Dealership name'], ['phone', 'Dealership phone'], ['website', 'Website'],
+  ['street', 'Street address'], ['city', 'City'], ['region', 'State or region'], ['postal_code', 'Postal code'], ['country', 'Country'], ['disclaimer', 'Email disclaimer']];
+
 function GeneralTab({ project, members, reload }: { project: any; members: Member[]; reload: () => void }) {
   const { user, reload: reloadSession } = useSession();
   const nav = useNavigate();
-  const [p, setP] = useState({ name: project.name, dealership: project.dealership, website: project.website, address: project.address });
+  const [p, setP] = useState(Object.fromEntries(PROJECT_FIELDS.map(([k]) => [k, project[k] ?? ''])) as Record<string, string>);
   const [users, setUsers] = useState<User[]>([]);
   const [add, setAdd] = useState('');
   const [msg, setMsg] = useState(''); const [err, setErr] = useState('');
@@ -254,10 +326,12 @@ function GeneralTab({ project, members, reload }: { project: any; members: Membe
       <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
         <h2 style={{ margin: 0 }}>Project details</h2>
         <div className="grid2">
-          {(['name', 'dealership', 'website', 'address'] as const).map((k) => (
-            <label key={k} className="f">{k[0].toUpperCase() + k.slice(1)}<input value={p[k]} onChange={(e) => setP({ ...p, [k]: e.target.value })} /></label>
+          {PROJECT_FIELDS.filter(([k]) => k !== 'disclaimer').map(([k, label]) => (
+            <label key={k} className="f">{label}<input value={p[k]} onChange={(e) => setP({ ...p, [k]: e.target.value })} /></label>
           ))}
         </div>
+        <label className="f">Email disclaimer<textarea rows={2} value={p.disclaimer} placeholder="Shown in small print under the signature, e.g. Prices exclude tax, title and fees."
+          onChange={(e) => setP({ ...p, disclaimer: e.target.value })} /></label>
         <div className="row"><button className="btn primary" onClick={save}>Save</button><Saved msg={msg} err={err} /></div>
       </div>
       <div className="card">

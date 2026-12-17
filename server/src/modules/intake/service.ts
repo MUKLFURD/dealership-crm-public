@@ -30,6 +30,7 @@ export function extractContact(raw: Record<string, unknown>): InquiryContact {
     source: pick('source', 'leadsource', 'provider', 'utmsource'),
     vehicleInterest: vehicle,
     message: pick('message', 'comments', 'comment', 'question', 'notes', 'body'),
+    postalCode: pick('zip', 'zipcode', 'postalcode', 'postcode', 'postal'),
   };
 }
 

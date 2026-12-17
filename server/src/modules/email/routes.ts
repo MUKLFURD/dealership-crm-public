@@ -2,7 +2,8 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import type { Attachment, EmailService } from './service.js';
 import type { CoreService } from '../core/service.js';
-import type { LeadsService } from '../leads/service.js';
+import type { LeadsService, Lead } from '../leads/service.js';
+import type { User } from '../core/service.js';
 import { idParam, parse, requireUser } from '../../shared/http.js';
 
 const mailboxBody = z.object({
@@ -15,7 +16,8 @@ const mailboxBody = z.object({
 });
 
 export function emailRoutes(app: FastifyInstance, email: EmailService, core: CoreService, leads: LeadsService,
-  photosAsAttachments: (projectId: string, ids: string[]) => Promise<Attachment[]>) {
+  photosAsAttachments: (projectId: string, ids: string[]) => Promise<Attachment[]>,
+  signatureFor: (projectId: string, sender: User, lead: Lead) => Promise<{ text: string; html: string }>) {
   // Open tracking image. Public (email apps load it without logging in); always answers with the same 1x1 gif.
   const GIF = Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64');
   app.get('/api/o/:file', async (req, reply) => {
@@ -72,6 +74,7 @@ export function emailRoutes(app: FastifyInstance, email: EmailService, core: Cor
       photoIds: z.array(z.uuid()).max(30).optional(),
     }), req.body);
     const attachments = await photosAsAttachments(lead.project_id, body.photoIds ?? []);
-    return { email: await email.sendToLead(lead, user.id, { ...body, attachments }) };
+    const signature = await signatureFor(lead.project_id, user, lead);
+    return { email: await email.sendToLead(lead, user.id, { ...body, signature, attachments }) };
   });
 }

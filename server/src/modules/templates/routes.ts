@@ -56,20 +56,4 @@ export function templatesRoutes(app: FastifyInstance, templates: TemplatesServic
     await templates.remove(t.id);
     return { ok: true };
   });
-
-  // Signature
-  app.get('/api/projects/:id/signature', async (req) => {
-    const user = requireUser(req);
-    const { id } = parse(idParam, req.params);
-    await core.assertProjectAccess(user, id);
-    return { signature: await templates.signature(id) };
-  });
-  app.put('/api/projects/:id/signature', async (req) => {
-    const user = requireUser(req);
-    const { id } = parse(idParam, req.params);
-    await core.assertProjectAccess(user, id);
-    const { body } = parse(z.object({ body: z.string().max(5000) }), req.body);
-    await templates.setSignature(id, user.id, body);
-    return { signature: body };
-  });
 }

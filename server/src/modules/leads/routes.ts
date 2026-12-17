@@ -37,7 +37,7 @@ export function leadsRoutes(app: FastifyInstance, leads: LeadsService, core: Cor
       status: statusEnum.optional(), assigned_to: z.uuid().nullable().optional(),
       vehicle_interest: z.string().max(300).optional(), is_spam: z.boolean().optional(),
       pickup_date: dateStr.nullable().optional(), delivery_date: dateStr.nullable().optional(),
-      answered_phone: z.boolean().optional(),
+      answered_phone: z.boolean().optional(), postal_code: z.string().max(20).optional(),
     }), req.body);
     return { lead: await leads.update(user, id, body as any) };
   });

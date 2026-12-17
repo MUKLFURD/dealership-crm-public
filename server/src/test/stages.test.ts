@@ -41,11 +41,11 @@ describe('open tracking', () => {
     await s.call(s.adminAuth, 'POST', `/api/leads/${lead.id}/emails`, { subject: 'Hi', text: 'Hello <Ann>\nSee you' });
     await s.call(s.adminAuth, 'POST', `/api/leads/${lead.id}/emails`, { subject: 'Again', text: 'Second' });
     const [first, second] = s.transport.sent;
-    expect(first.text).toBe('Hello <Ann>\nSee you');
+    expect(first.text.startsWith('Hello <Ann>\nSee you\n\n')).toBe(true); // then the signature
     expect(first.html).toContain('Hello &lt;Ann&gt;<br>See you');
     const src = first.html!.match(/src="([^"]+)"/)![1];
     expect(src).toMatch(/^http:\/\/localhost:3000\/api\/o\/[A-Za-z0-9_-]+\.gif$/);
-    expect(second.html).toBeUndefined();
+    expect(second.html ?? '').not.toContain('/api/o/'); // no tracking image after the first email
 
     const path = new URL(src).pathname;
     const img = await s.app.inject({ method: 'GET', url: path });

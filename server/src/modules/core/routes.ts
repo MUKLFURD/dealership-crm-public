@@ -6,11 +6,11 @@ import { notFound } from '../../shared/errors.js';
 import { FailureLimiter } from '../../shared/ratelimit.js';
 import { normalizeEmail } from '../../shared/phone.js';
 
+const str = (n: number) => z.string().max(n).optional();
 const projectBody = z.object({
-  name: z.string().min(1).max(120),
-  dealership: z.string().max(200).optional(),
-  website: z.string().max(300).optional(),
-  address: z.string().max(300).optional(),
+  name: z.string().min(1).max(200), dealership: str(200), website: str(300), address: str(500),
+  phone: str(40), street: str(200), city: str(100), region: str(100), postal_code: str(20), country: str(100),
+  disclaimer: str(3000),
 });
 
 export function coreRoutes(app: FastifyInstance, core: CoreService, opts: { secureCookies: boolean; publicUrl: string }) {
@@ -76,7 +76,7 @@ export function coreRoutes(app: FastifyInstance, core: CoreService, opts: { secu
     const admin = requireAdmin(req);
     const { id } = parse(idParam, req.params);
     const body = parse(z.object({
-      name: z.string().min(1).optional(), role: z.enum(['admin', 'user']).optional(),
+      name: z.string().min(1).optional(), title: z.string().max(100).optional(), role: z.enum(['admin', 'user']).optional(),
       active: z.boolean().optional(), password: z.string().min(10).optional(),
     }), req.body);
     const user = await core.updateUser(id, body);

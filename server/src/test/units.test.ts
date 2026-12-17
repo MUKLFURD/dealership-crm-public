@@ -60,12 +60,14 @@ describe('SecretBox', () => {
   });
 });
 
-import { fillVariables, findVariables } from '../modules/ai/variables.js';
+import { fillVariables, leftoverVariables } from '../modules/ai/variables.js';
 import { extractJson } from '../modules/ai/providers.js';
 describe('variables', () => {
-  it('finds and fills {{names}}, leaving unknown ones', () => {
-    expect(findVariables('Hi {{ first_name }}, {{Hours}}', '{{hours}} {{x1}}')).toEqual(['first_name', 'hours', 'x1']);
-    expect(fillVariables('Open {{hours}}, ask {{who}}', { hours: '9-5', who: '' })).toBe('Open 9-5, ask {{who}}');
+  it('fills [brackets] by name, any case or spacing; leaves empty and unknown ones', () => {
+    const v = { 'customer first name': 'Ann', 'dealership phone': '', hours: '9-5' };
+    expect(fillVariables('Hi [Customer  First Name], call [dealership phone]. [1] [not a var] {{hours}} {{first_name}} {{vehicle}}', v))
+      .toBe('Hi Ann, call [dealership phone]. [1] [not a var] 9-5 Ann [car]');
+    expect(leftoverVariables('a [car] b [1] [Dealership Phone]')).toEqual(['car', 'dealership phone']);
   });
   it('pulls JSON out of a chatty reply', () => {
     expect(JSON.parse(extractJson('Sure!\n```json\n{"subject":"a","body":"b"}\n```'))).toEqual({ subject: 'a', body: 'b' });

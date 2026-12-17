@@ -11,6 +11,10 @@ const carBody = z.object({
   price: z.number().min(0).nullable().optional(), mileage: z.number().int().min(0).nullable().optional(),
   stock_number: z.string().max(40).optional(), vin: z.string().max(40).optional(), color: z.string().max(40).optional(),
   notes: z.string().max(2000).optional(), available: z.boolean().optional(),
+  listing_url: z.string().max(500).optional(), interior_color: z.string().max(40).optional(), engine: z.string().max(100).optional(),
+  transmission: z.string().max(100).optional(), drivetrain: z.string().max(60).optional(), location: z.string().max(200).optional(),
+  condition: z.string().max(3000).optional(), history: z.string().max(3000).optional(), details: z.string().max(3000).optional(),
+  warranty: z.string().max(3000).optional(),
 });
 
 export function inventoryRoutes(app: FastifyInstance, inventory: InventoryService, core: CoreService) {

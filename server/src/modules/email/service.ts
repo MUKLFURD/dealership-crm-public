@@ -110,7 +110,9 @@ export class EmailService {
   }
 
   /** Sends an email to a lead from the project's mailbox and records it on the timeline. */
-  async sendToLead(lead: Lead, userId: string, msg: { subject: string; text: string; replyToEmailId?: string | null; attachments?: Attachment[] }) {
+  /** msg.text is the body; the signature (text and HTML) is added here. */
+  async sendToLead(lead: Lead, userId: string, msg: { subject: string; text: string; signature?: { text: string; html: string };
+    replyToEmailId?: string | null; attachments?: Attachment[] }) {
     if (!lead.email) throw badRequest('This lead has no email address');
     const r = await this.row(lead.project_id);
     if (!r || !r.enabled) throw badRequest('This project has no mailbox set up');
@@ -130,16 +132,19 @@ export class EmailService {
     // Only the first email to a lead is tracked.
     const isFirst = (await this.sql`select 1 from emails where lead_id = ${lead.id} and direction = 'out' limit 1`).length === 0;
     const openToken = isFirst && this.publicUrl ? randomBytes(18).toString('base64url') : null;
-    const html = openToken ? textToHtml(msg.text) +
-      `<img src="${this.publicUrl.replace(/\/$/, '')}/api/o/${openToken}.gif" width="1" height="1" alt="" style="display:block;border:0;width:1px;height:1px">` : undefined;
+    const sig = msg.signature;
+    const text = sig?.text.trim() ? `${msg.text.trim()}\n\n${sig.text.trim()}` : msg.text;
+    const pixel = openToken
+      ? `<img src="${this.publicUrl.replace(/\/$/, '')}/api/o/${openToken}.gif" width="1" height="1" alt="" style="display:block;border:0;width:1px;height:1px">` : '';
+    const html = sig?.html || pixel ? textToHtml(msg.text.trim()) + (sig?.html ? `<br>${sig.html}` : sig?.text.trim() ? `<br>${textToHtml(sig.text.trim())}` : '') + pixel : undefined;
     const { messageId } = await this.transport.send(this.smtp(r), {
-      from, to: lead.email, subject: msg.subject, text: msg.text, html, inReplyTo, references,
+      from, to: lead.email, subject: msg.subject, text, html, inReplyTo, references,
       attachments: files.map((f) => ({ filename: f.filename, content: f.content, contentType: f.contentType })),
     });
     const [email] = await this.sql<Email[]>`insert into emails (project_id, lead_id, direction, message_id, in_reply_to,
         refs, from_addr, to_addrs, subject, text_body, sent_by, open_token, attachments)
       values (${lead.project_id}, ${lead.id}, 'out', ${messageId}, ${inReplyTo ?? null}, ${references ?? ''},
-        ${r.email}, ${lead.email}, ${msg.subject}, ${msg.text}, ${userId}, ${openToken},
+        ${r.email}, ${lead.email}, ${msg.subject}, ${text}, ${userId}, ${openToken},
         ${this.sql.json(files.map((f) => ({ filename: f.filename, size: f.content.length, photoId: f.photoId })) as any)}) returning *`;
     await this.leads.addEvent(lead.id, 'email_out', { emailId: email.id, subject: msg.subject, attachments: files.length }, userId);
     if (lead.status === 'new') {

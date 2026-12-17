@@ -78,6 +78,8 @@ function UsersTab() {
           <div key={u.id} className="list-item">
             <div className="avatar">{u.name[0]?.toUpperCase()}</div>
             <div style={{ flex: 1 }}><div style={{ fontWeight: 600 }}>{u.name}{!u.active && <span className="muted"> (off)</span>}</div><div className="muted">{u.email} · {u.role === 'admin' ? 'Admin' : 'User'}</div></div>
+            <input className="title-input" placeholder="Title, e.g. Sales Manager" defaultValue={u.title} title="Used in signatures and [salesperson title]"
+              onBlur={async (e) => { if (e.target.value !== u.title) { await api('PATCH', `/api/users/${u.id}`, { title: e.target.value }); setMsg(`Title saved for ${u.name}`); load(); } }} />
             <button className="btn small" onClick={() => resetPw(u)}>Reset password</button>
             {u.id !== me.id && <button className="btn small" onClick={async () => { await api('PATCH', `/api/users/${u.id}`, { active: !u.active }); load(); }}>{u.active ? 'Turn off' : 'Turn on'}</button>}
             {u.id !== me.id && <button className="btn small danger" onClick={() => del(u)}>Delete</button>}

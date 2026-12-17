@@ -15,10 +15,13 @@ export interface Car {
   id: string; project_id: string; year: number | null; make: string; model: string; trim: string;
   price: string | null; mileage: number | null; stock_number: string; vin: string; color: string;
   notes: string; available: boolean;
+  listing_url: string; interior_color: string; engine: string; transmission: string; drivetrain: string;
+  location: string; condition: string; history: string; details: string; warranty: string;
 }
 export type CarInput = Partial<Omit<Car, 'id' | 'project_id'>>;
 
-const FIELDS = ['year', 'make', 'model', 'trim', 'price', 'mileage', 'stock_number', 'vin', 'color', 'notes', 'available'] as const;
+const FIELDS = ['year', 'make', 'model', 'trim', 'price', 'mileage', 'stock_number', 'vin', 'color', 'notes', 'available',
+  'listing_url', 'interior_color', 'engine', 'transmission', 'drivetrain', 'location', 'condition', 'history', 'details', 'warranty'] as const;
 
 /** Inventory: the cars (and later products) a project sells. The AI uses these when drafting. */
 export class InventoryService {
@@ -147,6 +150,18 @@ export class InventoryService {
   async remove(id: string) {
     for (const p of await this.photos(id)) await this.deletePhoto(p);
     await this.sql`delete from cars where id = ${id}`;
+  }
+
+  /** Every known detail of one car, one per line, for the AI. */
+  static fullDetails(c: Car): string {
+    const rows: [string, unknown][] = [
+      ['Car', [c.year, c.make, c.model, c.trim].filter(Boolean).join(' ')], ['Available', c.available ? 'yes' : 'no'],
+      ['Price', c.price ? `$${Number(c.price).toLocaleString('en-US')}` : ''], ['Mileage', c.mileage != null ? `${c.mileage.toLocaleString('en-US')} miles` : ''],
+      ['Exterior color', c.color], ['Interior color', c.interior_color], ['Engine', c.engine], ['Transmission', c.transmission],
+      ['Drivetrain', c.drivetrain], ['Stock number', c.stock_number], ['VIN', c.vin], ['Listing', c.listing_url], ['Location', c.location],
+      ['Condition', c.condition], ['History', c.history], ['Details', c.details], ['Warranty', c.warranty], ['Notes', c.notes],
+    ];
+    return rows.filter(([, v]) => v != null && String(v).trim() !== '').map(([k, v]) => `${k}: ${v}`).join('\n');
   }
 
   static describe(c: Car): string {
