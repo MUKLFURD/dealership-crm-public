@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { formatPhone, fullName, get, when, type Lead } from '../api';
+import { api, formatPhone, fullName, get, when, type Lead, type LeadStatus } from '../api';
 import { useSession } from '../session';
-import StatusPill, { STATUSES, statusLabel } from '../components/StatusPill';
+import { STATUSES, StatusSelect, statusLabel } from '../components/StatusPill';
 import { useServerNow } from '../components/ClockStrip';
 import { areaInfo } from '../lib/areaCodes';
 import LeadBoard from '../components/LeadBoard';
@@ -21,6 +21,19 @@ export default function Leads() {
   const [view, setView] = useState<'list' | 'board'>(() => (localStorage.getItem('crm_leads_view') === 'board' ? 'board' : 'list'));
   const switchView = (v: 'list' | 'board') => { localStorage.setItem('crm_leads_view', v); setView(v); };
   const [reload, setReload] = useState(0);
+  const [saving, setSaving] = useState<string | null>(null);
+
+  const changeStatus = async (lead: Lead, to: LeadStatus) => {
+    if (lead.status === to) return;
+    const was = lead.status;
+    setError(''); setSaving(lead.id);
+    setData((d) => d && { ...d, leads: d.leads.map((l) => (l.id === lead.id ? { ...l, status: to } : l)) });
+    try { await api('PATCH', `/api/leads/${lead.id}`, { status: to }); }
+    catch (e) {
+      setData((d) => d && { ...d, leads: d.leads.map((l) => (l.id === lead.id ? { ...l, status: was } : l)) });
+      setError((e as Error).message);
+    } finally { setSaving(null); }
+  };
 
   const set = (k: string, v: string) => { const p = new URLSearchParams(params); if (v) p.set(k, v); else p.delete(k); setParams(p, { replace: true }); };
 
@@ -79,7 +92,7 @@ export default function Leads() {
                   <td>{l.vehicle_interest || <span className="muted">-</span>}</td>
                   <td>{l.message?.trim() ? <div className="msg-clip" title={l.message}>{l.message}</div> : <span className="muted">-</span>}</td>
                   <td><div>{l.email}</div><div className="muted">{formatPhone(l.phone)}</div></td>
-                  <td><StatusPill status={l.status} /></td>
+                  <td><StatusSelect status={l.status} disabled={saving === l.id} onChange={(to) => changeStatus(l, to)} /></td>
                   <td className="muted">{when(l.last_activity_at)}</td>
                 </tr>
                 );
