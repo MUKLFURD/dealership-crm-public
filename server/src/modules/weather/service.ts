@@ -36,57 +36,81 @@ export function describe(code: number, isDay: boolean): { condition: string; ico
 
 const CACHE_MS = 15 * 60 * 1000;
 
+/**
+ * Turns a street address into places to look up, best first.
+ * "123 Main St, Dallas, TX 75201" gives "Dallas, TX" then "75201".
+ */
+export function placesFromAddress(address: string): string[] {
+  const parts = address.split(/,|\n/).map((p) => p.trim()).filter(Boolean);
+  const zip = address.match(/\b(\d{5})(?:-\d{4})?\b/)?.[1];
+  const out: string[] = [];
+  for (let i = parts.length - 1; i >= 1; i--) {
+    const words = parts[i].replace(/\b\d{5}(-\d{4})?\b/, '').trim();
+    const abbr = words.toUpperCase();
+    const state = STATES[abbr] ? abbr : ABBR[words.toLowerCase()] ?? null;
+    if (state && !/\d/.test(parts[i - 1])) { out.push(`${parts[i - 1]}, ${state}`); break; }
+    // "Dallas TX 75201" with no comma before the state
+    const m = words.match(/^(.*\D)\s+([A-Za-z]{2})$/);
+    if (m && STATES[m[2].toUpperCase()]) { out.push(`${m[1].trim()}, ${m[2].toUpperCase()}`); break; }
+  }
+  if (zip) out.push(zip);
+  return out;
+}
+
+export type WeatherResult = { weather: Weather | null; problem: 'no_address' | 'not_found' | null };
+
 export class WeatherService {
   private cache = new Map<string, { at: number; key: string; weather: Weather }>();
 
-  constructor(private sql: Sql, private fetchFn: Fetch = (u) => fetch(u)) {}
+  /** addressOf reads the project's address (from the core module). */
+  constructor(private sql: Sql, private addressOf: (projectId: string) => Promise<string>, private fetchFn: Fetch = (u) => fetch(u)) {}
 
-  async getLocation(projectId: string): Promise<WeatherLocation | null> {
+  private async stored(projectId: string): Promise<WeatherLocation | null> {
     const [row] = await this.sql<WeatherLocation[]>`
       select query, label, state, lat, lon from project_weather_location where project_id = ${projectId}`;
     return row ?? null;
   }
 
-  async clearLocation(projectId: string): Promise<void> {
-    await this.sql`delete from project_weather_location where project_id = ${projectId}`;
-    this.cache.delete(projectId);
-  }
-
-  /** Looks the place up and stores it. Accepts "City, ST", "City, State" or a 5-digit ZIP. */
-  async setLocation(projectId: string, query: string): Promise<WeatherLocation> {
-    const loc = await this.geocode(query.trim());
+  /** The place for this project, looked up from its address once and kept until the address changes. */
+  async location(projectId: string): Promise<WeatherLocation | null> {
+    const address = (await this.addressOf(projectId)).trim();
+    if (!address) return null;
+    const row = await this.stored(projectId);
+    if (row && row.query === address) return row;
+    let loc: WeatherLocation | null = null;
+    for (const place of placesFromAddress(address)) {
+      try { loc = await this.geocode(place); break; } catch { /* try the next one */ }
+    }
+    if (!loc) return null;
     await this.sql`
       insert into project_weather_location (project_id, query, label, state, lat, lon)
-      values (${projectId}, ${loc.query}, ${loc.label}, ${loc.state}, ${loc.lat}, ${loc.lon})
+      values (${projectId}, ${address}, ${loc.label}, ${loc.state}, ${loc.lat}, ${loc.lon})
       on conflict (project_id) do update set query = excluded.query, label = excluded.label,
         state = excluded.state, lat = excluded.lat, lon = excluded.lon, updated_at = now()`;
-    this.cache.delete(projectId);
-    return loc;
+    return { ...loc, query: address };
   }
 
+  /** Accepts "City, ST", "City, State" or a 5-digit ZIP. */
   async geocode(query: string): Promise<WeatherLocation> {
-    if (!query) throw badRequest('Type a city and state, or a ZIP code');
     const [namePart, statePart = ''] = query.split(',').map((s) => s.trim());
-    const wantState = statePart
-      ? (STATES[statePart.toUpperCase()] ?? statePart).toLowerCase()
-      : '';
+    const wantState = statePart ? (STATES[statePart.toUpperCase()] ?? statePart).toLowerCase() : '';
     const url = `https://geocoding-api.open-meteo.com/v1/search?count=20&language=en&format=json&countryCode=US&name=${encodeURIComponent(namePart)}`;
     const res = await this.fetchFn(url);
-    if (!res.ok) throw badRequest('The weather service could not be reached. Try again in a minute.');
-    const data = await res.json();
-    const results: any[] = data?.results ?? [];
+    if (!res.ok) throw new Error('weather service unavailable');
+    const results: any[] = (await res.json())?.results ?? [];
     const hit = results.find((r) => !wantState || String(r.admin1 ?? '').toLowerCase() === wantState);
-    if (!hit) throw badRequest(`Couldn't find "${query}" in the US. Try "City, ST" or a ZIP code.`);
+    if (!hit) throw new Error(`not found: ${query}`);
     const state = ABBR[String(hit.admin1 ?? '').toLowerCase()] ?? String(hit.admin1 ?? '');
     return { query, label: state ? `${hit.name}, ${state}` : hit.name, state, lat: hit.latitude, lon: hit.longitude };
   }
 
-  async current(projectId: string): Promise<Weather | null> {
-    const loc = await this.getLocation(projectId);
-    if (!loc) return null;
+  async current(projectId: string): Promise<WeatherResult> {
+    if (!(await this.addressOf(projectId)).trim()) return { weather: null, problem: 'no_address' };
+    const loc = await this.location(projectId);
+    if (!loc) return { weather: null, problem: 'not_found' };
     const key = `${loc.lat},${loc.lon}`;
     const hit = this.cache.get(projectId);
-    if (hit && hit.key === key && Date.now() - hit.at < CACHE_MS) return hit.weather;
+    if (hit && hit.key === key && Date.now() - hit.at < CACHE_MS) return { weather: hit.weather, problem: null };
     const url = `https://api.open-meteo.com/v1/forecast?latitude=${loc.lat}&longitude=${loc.lon}` +
       `&current=temperature_2m,weather_code,is_day&temperature_unit=fahrenheit&timezone=auto`;
     const res = await this.fetchFn(url);
@@ -99,6 +123,6 @@ export class WeatherService {
       label: loc.label, state: loc.state, at: new Date().toISOString(),
     };
     this.cache.set(projectId, { at: Date.now(), key, weather });
-    return weather;
+    return { weather, problem: null };
   }
 }

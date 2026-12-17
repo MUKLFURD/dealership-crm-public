@@ -6,5 +6,6 @@ AI email drafts. Nothing is ever sent without a person clicking Send.
 - `service.ts`: drafts. Listens for `lead.created` (first-email draft) and `email.received` (reply draft); both can be switched off per project.
   The project signature is added at send time.
 - Global AI instructions (`/api/ai/global-instructions`) apply to every project; any user can read and change them. They win over a project's guide.
-- `{{variables}}` (`variables.ts`) in the global instructions, project guides and templates are filled per project from `project_variables` before the AI sees them. Built-ins (first_name, vehicle, salesperson, dealership...) are filled automatically.
+- `{{variables}}` (`variables.ts`) in the global instructions, project guides and templates fill in automatically from the lead, the matched car, the salesperson, the project and its mailbox (`GET /api/ai/variables` lists them). Any other placeholder is left for the AI, which fills it from the rules and guide or leaves the detail out. The old `project_variables` table and the `ai_default_variables` setting are no longer read; their data is kept.
+- Company-wide rules go last in the prompt, after the task. Each draft keeps the prompt it was written from (`ai_drafts.prompt`), shown as "What the AI saw".
 - Provider `custom` = any third-party service with OpenAI's chat format, set by its API link, key and model. If it rejects structured output, the request is retried asking for plain JSON.

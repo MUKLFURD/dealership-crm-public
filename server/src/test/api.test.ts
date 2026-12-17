@@ -242,7 +242,7 @@ describe('global settings', () => {
     expect((await s.call(s.adminAuth, 'GET', `/api/projects/${other.id}/templates`)).body.templates).toHaveLength(3);
   });
 
-  it('global instructions and project variables reach the AI, filled per project', async () => {
+  it('variables fill themselves from the lead, car, salesperson, project and mailbox; rules go last', async () => {
     const p1 = await project('One');
     const p2 = await project('Two');
     const u = await user('u@test.com', p1.id);
@@ -250,29 +250,33 @@ describe('global settings', () => {
       await s.call(s.adminAuth, 'PUT', `/api/projects/${p.id}/mailbox`, mailbox);
       await s.services.email.poll(p.id);
     }
+    await s.call(s.adminAuth, 'POST', `/api/projects/${p1.id}/cars`, { year: 2022, make: 'Honda', model: 'Civic', price: 21500, color: 'Blue', stock_number: 'H22' });
     await s.call(s.adminAuth, 'PUT', '/api/admin/ai', { provider: 'claude', apiKey: 'sk-test' });
-    expect((await s.call(u.auth, 'PUT', '/api/ai/global-instructions', { instructions: 'Mention our {{warranty}} on every car. Hours: {{hours}}.' })).status).toBe(200);
-    expect((await s.call(u.auth, 'GET', '/api/ai/global-instructions')).body.instructions).toContain('{{warranty}}');
-    const v = await s.call(u.auth, 'GET', `/api/projects/${p1.id}/variables`);
-    expect(v.body.variables.map((x: any) => x.name)).toEqual(['hours', 'warranty']);
-    await s.call(u.auth, 'PUT', `/api/projects/${p1.id}/variables`, { values: { warranty: '90-day warranty', hours: '9-7' } });
-    await s.call(s.adminAuth, 'PUT', `/api/projects/${p2.id}/variables`, { values: { warranty: '1-year warranty' } });
-    expect((await s.call(u.auth, 'PUT', `/api/projects/${p2.id}/variables`, { values: { hours: 'x' } })).status).toBe(403);
+    await s.call(u.auth, 'PUT', `/api/projects/${p1.id}/ai-guide`, { guide: 'Our phone is 555-0100. Open 9-7.' });
+    expect((await s.call(u.auth, 'PUT', '/api/ai/global-instructions', {
+      instructions: 'Say hi to {{first_name}} from {{dealership}} at {{address}}. Mention the {{car_year}} {{car_make}} {{car_model}} at {{car_price}}, stock {{stock_number}}. Call us at {{phone}}.',
+    })).status).toBe(200);
+    const list = (await s.call(u.auth, 'GET', '/api/ai/variables')).body.variables.map((v: any) => v.name);
+    expect(list).toEqual(expect.arrayContaining(['first_name', 'car_price', 'salesperson', 'sender_email', 'address']));
+    expect((await s.call(u.auth, 'GET', `/api/projects/${p1.id}/variables`)).status).toBe(404); // the Variables tab is gone
 
-    // defaults: admin sets, projects without their own value use them
-    expect((await s.call(u.auth, 'PUT', '/api/admin/default-variables', { values: { hours: 'x' } })).status).toBe(403);
-    const dv = await s.call(s.adminAuth, 'PUT', '/api/admin/default-variables', { values: { hours: '8-6 default', warranty: '' } });
-    expect(dv.body.variables).toEqual([{ name: 'hours', value: '8-6 default', used: true }, { name: 'warranty', value: '', used: true }]);
-    const v2 = (await s.call(s.adminAuth, 'GET', `/api/projects/${p2.id}/variables`)).body.variables;
-    expect(v2.find((x: any) => x.name === 'hours')).toMatchObject({ value: '', default: '8-6 default' });
-    await s.app.inject({ method: 'POST', url: `/api/intake/${p1.intake_token}`, payload: { email: 'a@x.com' } });
+    await s.app.inject({ method: 'POST', url: `/api/intake/${p1.intake_token}`, payload: { email: 'a@x.com', first_name: 'Ann', vehicle: '2022 Honda Civic' } });
     await settle(s);
-    expect(s.provider.calls[0].user).toContain('Mention our 90-day warranty on every car. Hours: 9-7.');
-    await s.app.inject({ method: 'POST', url: `/api/intake/${p2.intake_token}`, payload: { email: 'b@x.com' } });
+    const first = s.provider.calls[0].user;
+    expect(first).toContain('Say hi to Ann from One at 1 Main St. Mention the 2022 Honda Civic at $21,500, stock H22. Call us at {{phone}}.');
+    // company-wide rules come after the task, so the AI reads them last
+    expect(first.indexOf('# Rules you must follow')).toBeGreaterThan(first.indexOf('# Task'));
+    expect(first.indexOf('# Rules you must follow')).toBeGreaterThan(first.indexOf('# AI email guide'));
+    // the draft keeps what the AI saw
+    const lead = (await s.call(u.auth, 'GET', `/api/leads?projectId=${p1.id}`)).body.leads[0];
+    const draft = (await s.call(u.auth, 'GET', `/api/leads/${lead.id}/drafts`)).body.drafts[0];
+    expect(draft.prompt).toBe(first);
+
+    // another project: its own details, no car match
+    await s.app.inject({ method: 'POST', url: `/api/intake/${p2.intake_token}`, payload: { email: 'b@x.com', first_name: 'Bo' } });
     await settle(s);
-    const second = s.provider.calls[1].user;
-    expect(second).toContain('Mention our 1-year warranty on every car. Hours: 8-6 default.');
-    expect(second).not.toContain('90-day');
+    expect(s.provider.calls[1].user).toContain('Say hi to Bo from Two at 1 Main St.');
+    expect(s.provider.calls[1].user).not.toContain('Civic');
   });
 
   it('AI link: custom provider needs a https link, key and model, and strips /chat/completions', async () => {

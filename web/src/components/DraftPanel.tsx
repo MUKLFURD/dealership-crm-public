@@ -68,6 +68,7 @@ export default function DraftPanel({ lead, onSent }: { lead: Lead; onSent: () =>
   const [error, setError] = useState('');
   const [note, setNote] = useState('');
   const [photoIds, setPhotoIds] = useState<string[]>([]);
+  const [showPrompt, setShowPrompt] = useState(false);
 
   const draft = drafts.find((d) => d.status === 'ready' || d.status === 'generating' || d.status === 'failed') ?? null;
 
@@ -174,6 +175,12 @@ export default function DraftPanel({ lead, onSent }: { lead: Lead; onSent: () =>
           <input style={{ flex: 1, minWidth: 200 }} placeholder={draft ? 'Tell the AI what to change (optional)' : 'Anything the AI should mention? (optional)'}
             value={instructions} onChange={(e) => setInstructions(e.target.value)} />
           <button className="btn" onClick={askAi} disabled={!!busy}>{busy === 'ai' ? 'Writing…' : draft ? 'Redo with AI' : 'Write with AI'}</button>
+        </div>
+      )}
+      {!manual && draft?.prompt && (
+        <div>
+          <button className="link" onClick={() => setShowPrompt(!showPrompt)}>{showPrompt ? '▾' : '▸'} What the AI saw</button>
+          {showPrompt && <pre className="prompt-view">{draft.prompt}</pre>}
         </div>
       )}
       {error && <div className="err">{error}</div>}

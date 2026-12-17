@@ -1,3 +1,4 @@
+import VariableHelp from './VariableHelp';
 import { useEffect, useState } from 'react';
 import { api, get } from '../api';
 
@@ -44,7 +45,7 @@ export default function TemplateEditor({ listUrl, help, restoreUrl, title = 'Tem
           <label className="f">Name<input value={open.name ?? ''} onChange={(e) => setOpen({ ...open, name: e.target.value })} /></label>
           <label className="f">Subject<input value={open.subject ?? ''} onChange={(e) => setOpen({ ...open, subject: e.target.value })} /></label>
           <label className="f">Body<textarea rows={7} value={open.body ?? ''} onChange={(e) => setOpen({ ...open, body: e.target.value })} /></label>
-          <div className="muted">Use {'{{variables}}'} like {'{{first_name}}'}, {'{{vehicle}}'}, {'{{salesperson}}'} or your own, such as {'{{hours}}'}. Each project sets its own values under Variables.</div>
+          <VariableHelp />
           {error && <div className="err">{error}</div>}
           <div className="row"><button className="btn primary" onClick={save} disabled={!open.name?.trim() || !open.body?.trim()}>Save</button><button className="btn" onClick={() => setOpen(null)}>Cancel</button></div>
         </div>

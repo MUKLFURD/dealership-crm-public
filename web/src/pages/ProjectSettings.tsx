@@ -3,11 +3,11 @@ import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { api, get, type Member, type User } from '../api';
 import { useSession } from '../session';
 import TemplateEditor from '../components/TemplateEditor';
-import WeatherLocation from '../components/WeatherLocation';
+import VariableHelp from '../components/VariableHelp';
 import CarPhotos, { type Photo } from '../components/CarPhotos';
 
-type Tab = 'guide' | 'variables' | 'templates' | 'signature' | 'cars' | 'mailbox' | 'general';
-const TABS: [Tab, string][] = [['guide', 'AI instructions'], ['variables', 'Variables'], ['templates', 'Templates'], ['signature', 'Signature'], ['cars', 'Cars'], ['mailbox', 'Mailbox'], ['general', 'General']];
+type Tab = 'guide' | 'templates' | 'signature' | 'cars' | 'mailbox' | 'general';
+const TABS: [Tab, string][] = [['guide', 'AI instructions'], ['templates', 'Templates'], ['signature', 'Signature'], ['cars', 'Cars'], ['mailbox', 'Mailbox'], ['general', 'General']];
 
 export default function ProjectSettings() {
   const { id } = useParams() as { id: string };
@@ -26,7 +26,6 @@ export default function ProjectSettings() {
       <div className="head"><h1>{project.name}</h1><span className="muted">{project.dealership}</span></div>
       <div className="tabs">{TABS.map(([t, l]) => <button key={t} className={tab === t ? 'on' : ''} onClick={() => setTab(t)}>{l}</button>)}</div>
       {tab === 'guide' && <GuideTab id={id} />}
-      {tab === 'variables' && <VariablesTab id={id} />}
       {tab === 'templates' && <TemplateEditor listUrl={`/api/projects/${id}/templates`} restoreUrl={`/api/projects/${id}/templates/restore-defaults`}
         help="Starts with the default templates. Edit or delete them here; it only changes this project. Defaults you haven't edited update when the admin changes them." />}
       {tab === 'signature' && <SignatureTab id={id} />}
@@ -55,7 +54,8 @@ function GuideTab({ id }: { id: string }) {
     <GlobalInstructions />
     <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
       <div><h2 style={{ margin: 0 }}>AI email guide for this project</h2>
-        <div className="muted">Everything the AI should know when it writes for this project: tone, hours, offers you are allowed to mention, what to always or never say, how to push for an appointment.</div></div>
+        <div className="muted">Everything the AI should know when it writes for this project: tone, hours, offers you are allowed to mention, what to always or never say, how to push for an appointment. Put the phone number and hours here; the AI uses them wherever the instructions or templates ask.</div></div>
+      <VariableHelp />
       <textarea rows={16} value={g.guide} onChange={(e) => setG({ ...g, guide: e.target.value })}
         placeholder={'Example:\n- Friendly and short, no pressure.\n- We are open Mon-Sat 9am-7pm, closed Sunday.\n- Always offer a test drive and ask for a day and time.\n- Never quote a monthly payment; say finance will go over options.\n- Sign off with the salesperson\'s first name only.'} />
       <label className="row muted"><input type="checkbox" style={{ height: 'auto' }} checked={g.auto_first_draft} onChange={(e) => setG({ ...g, auto_first_draft: e.target.checked })} /> Write a first-email draft for every new lead</label>
@@ -79,51 +79,11 @@ function GlobalInstructions() {
   return (
     <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
       <div><h2 style={{ margin: 0 }}>Instructions for all projects</h2>
-        <div className="muted">The AI follows these in every project, and they win if this project's guide says something different. Use {'{{variables}}'} for anything that changes per project; each project fills them in under Variables.</div></div>
+        <div className="muted">The AI follows these in every project, and they win if this project's guide says something different. Use {'{{variables}}'} for anything that changes per project, like {'{{dealership}}'} or {'{{address}}'}. They fill in by themselves for each project and lead.</div></div>
+      <VariableHelp />
       <textarea rows={10} value={text} onChange={(e) => setText(e.target.value)}
-        placeholder={'Example:\n- Always mention our {{warranty}}.\n- Our hours are {{hours}}.\n- Invite them to visit {{dealership}} at {{address}}.'} />
+        placeholder={'Example:\n- Invite {{first_name}} to visit {{dealership}} at {{address}}.\n- Mention the {{car_year}} {{car_make}} {{car_model}} and its price, {{car_price}}.\n- Always give our phone number and hours.'} />
       <div className="row"><button className="btn primary" onClick={save}>Save for all projects</button><Saved msg={msg} err={err} /></div>
-    </div>
-  );
-}
-
-function VariablesTab({ id }: { id: string }) {
-  const [data, setData] = useState<{ variables: { name: string; value: string; default: string; used: boolean }[]; built_in: { name: string; description: string }[] } | null>(null);
-  const [values, setValues] = useState<Record<string, string>>({});
-  const [newName, setNewName] = useState('');
-  const [msg, setMsg] = useState(''); const [err, setErr] = useState('');
-  const load = () => get(`/api/projects/${id}/variables`).then((r) => { setData(r); setValues(Object.fromEntries(r.variables.map((v: any) => [v.name, v.value]))); });
-  useEffect(() => { load(); }, [id]);
-  if (!data) return null;
-  const save = async () => {
-    setMsg(''); setErr('');
-    try { await api('PUT', `/api/projects/${id}/variables`, { values }); setMsg('Saved'); await load(); } catch (e) { setErr((e as Error).message); }
-  };
-  const missing = data.variables.filter((v) => v.used && !values[v.name]?.trim() && !v.default).length;
-  return (
-    <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-      <div><h2 style={{ margin: 0 }}>Variables</h2>
-        <div className="muted">Values for the {'{{variables}}'} used in the instructions and templates. Empty boxes use the default the admin set. Type your own value to change it for this project only; clear it to go back to the default.</div></div>
-      {missing > 0 && <div className="err">{missing} variable{missing > 1 ? 's are' : ' is'} still empty. The AI leaves that detail out until you fill it in.</div>}
-      {data.variables.length === 0 && <div className="muted">No variables used yet. Add {'{{something}}'} to the instructions or a template and it shows up here.</div>}
-      {data.variables.map((v) => (
-        <label key={v.name} className="f">
-          <span>{`{{${v.name}}}`}{!v.used && <span className="muted"> (not used anywhere right now)</span>}
-            {v.default && <span className="muted">{values[v.name]?.trim() ? ' · changed for this project' : ' · using default'}</span>}</span>
-          <textarea rows={2} value={values[v.name] ?? ''} placeholder={v.default ? `Default: ${v.default}` : 'No default. Fill in for this project.'}
-            onChange={(e) => setValues({ ...values, [v.name]: e.target.value })} />
-        </label>
-      ))}
-      <div className="row">
-        <input placeholder="new_variable_name" value={newName} onChange={(e) => setNewName(e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, '_'))} />
-        <button className="btn" disabled={!/^[a-z][a-z0-9_]*$/.test(newName)} onClick={() => {
-          setData({ ...data, variables: [...data.variables, { name: newName, value: '', default: '', used: false }] }); setNewName('');
-        }}>Add variable</button>
-      </div>
-      <div className="row"><button className="btn primary" onClick={save}>Save values</button><Saved msg={msg} err={err} /></div>
-      <div className="muted" style={{ borderTop: '1px solid var(--line)', paddingTop: 10 }}>
-        Filled in automatically: {data.built_in.map((b) => `{{${b.name}}}`).join(', ')}
-      </div>
     </div>
   );
 }
@@ -300,7 +260,6 @@ function GeneralTab({ project, members, reload }: { project: any; members: Membe
         </div>
         <div className="row"><button className="btn primary" onClick={save}>Save</button><Saved msg={msg} err={err} /></div>
       </div>
-      <WeatherLocation projectId={project.id} />
       <div className="card">
         <h2>Lead intake link</h2>
         <div className="muted" style={{ marginBottom: 8 }}>Point your website form or lead provider at this address (POST, JSON or form fields). Keep it private.</div>
