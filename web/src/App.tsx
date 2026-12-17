@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { NavLink, Navigate, Route, Routes } from 'react-router-dom';
+import { NavLink, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { api, ApiError, get, syncClock, type ProjectRef, type User } from './api';
 import { SessionContext } from './session';
 import Login from './pages/Login';
@@ -25,6 +25,14 @@ export default function App() {
   useEffect(() => { syncClock(); const t = setInterval(syncClock, 10 * 60_000); return () => clearInterval(t); }, []);
   const [chosen, setChosen] = useState<string | null>(() => localStorage.getItem('crm_project'));
   const setProjectId = (id: string) => { localStorage.setItem('crm_project', id); setChosen(id); };
+  const navigate = useNavigate();
+  const location = useLocation();
+  /** Picking a project in the sidebar shows that project's version of the page you're on. */
+  const switchProject = (id: string) => {
+    setProjectId(id);
+    if (location.pathname.startsWith('/projects/')) navigate(`/projects/${id}`);
+    else if (location.pathname.startsWith('/leads/')) navigate('/leads');
+  };
 
   if (state === 'loading') return null;
   if (!state) return <Login onDone={reload} />;
@@ -40,7 +48,7 @@ export default function App() {
           <div className="brand"><div className="logo">D</div>Dealership CRM</div>
           {projects.length > 0 && (
             <label className="f" style={{ padding: '0 6px', fontSize: 12 }}>Project
-              <select value={projectId ?? ''} onChange={(e) => setProjectId(e.target.value)}>
+              <select value={projectId ?? ''} onChange={(e) => switchProject(e.target.value)}>
                 {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
               </select>
             </label>
