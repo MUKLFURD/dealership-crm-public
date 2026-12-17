@@ -3,6 +3,7 @@ import { formatPhone, normalizePhone, normalizeEmail, toE164 } from '../shared/p
 import { extractContact } from '../modules/intake/service.js';
 import { buildUserPrompt, stripQuoted } from '../modules/ai/prompt.js';
 import { SecretBox } from '../shared/crypto.js';
+import { FailureLimiter } from '../shared/ratelimit.js';
 
 describe('phone', () => {
   it('stores 10 digits and shows (123) 456-7890', () => {
@@ -68,5 +69,19 @@ describe('variables', () => {
   });
   it('pulls JSON out of a chatty reply', () => {
     expect(JSON.parse(extractJson('Sure!\n```json\n{"subject":"a","body":"b"}\n```'))).toEqual({ subject: 'a', body: 'b' });
+  });
+});
+
+describe('FailureLimiter', () => {
+  it('blocks after max failures and frees the key when the window passes', () => {
+    let t = 0;
+    const l = new FailureLimiter(3, 60_000, () => t);
+    for (let i = 0; i < 3; i++) { expect(l.blockedFor('a')).toBe(0); l.fail('a'); }
+    expect(l.blockedFor('a')).toBe(60);
+    expect(l.blockedFor('b')).toBe(0);
+    t = 60_001;
+    expect(l.blockedFor('a')).toBe(0);
+    l.fail('a'); l.reset('a');
+    expect(l.blockedFor('a')).toBe(0);
   });
 });

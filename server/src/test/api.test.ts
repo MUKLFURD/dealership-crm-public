@@ -29,6 +29,21 @@ describe('core', () => {
     expect((await s.call(null, 'GET', '/api/projects')).status).toBe(401);
   });
 
+  it('locks an account for a while after 5 wrong passwords', async () => {
+    const login = (password: string) =>
+      s.app.inject({ method: 'POST', url: '/api/auth/login', payload: { email: 'admin@test.com', password } });
+    for (let i = 0; i < 5; i++) expect((await login('wrong')).statusCode).toBe(401);
+    const blocked = await login('admin-password-1');
+    expect(blocked.statusCode).toBe(429);
+    expect(Number(blocked.headers['retry-after'])).toBeGreaterThan(0);
+  });
+
+  it('rejects writes from look-alike localhost origins', async () => {
+    const r = await s.app.inject({ method: 'POST', url: '/api/projects', headers: { origin: 'http://localhost.evil.test', cookie: s.adminAuth.cookie },
+      payload: { name: 'X' } });
+    expect(r.statusCode).toBe(403);
+  });
+
   it('users only see their own projects; admins see all', async () => {
     const p1 = await project('One');
     await project('Two');
