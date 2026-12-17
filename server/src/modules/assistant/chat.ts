@@ -2,13 +2,16 @@ import Anthropic from '@anthropic-ai/sdk';
 import OpenAI from 'openai';
 import type { ProviderName } from '../ai/providers.js';
 
-export interface ChatTurn { role: 'user' | 'assistant'; content: string }
+export interface ChatImage { mime: string; base64: string }
+export interface ChatTurn { role: 'user' | 'assistant'; content: string; images?: ChatImage[] }
 export interface ToolDef { name: string; description: string; parameters: Record<string, unknown> }
 /** Runs one tool call and returns the text the AI gets back. Never throws: errors come back as text. */
 export type ToolRunner = (name: string, args: Record<string, unknown>) => Promise<string>;
 
 export interface ChatRequest { system: string; history: ChatTurn[]; tools: ToolDef[]; runTool: ToolRunner }
-export interface ChatResult { text: string; toolsRejected?: boolean }
+export interface ChatResult { text: string; toolsRejected?: boolean; imagesRejected?: boolean }
+
+const NO_IMAGES_NOTE = (n: number) => `\n\n(The person attached ${n} picture${n > 1 ? 's' : ''}, but you can't see pictures. Say so briefly if it matters.)`;
 
 /** A chat model that can call tools (web search) in a loop until it has an answer. */
 export interface ChatModel {
@@ -30,15 +33,27 @@ export class OpenAiChat implements ChatModel {
   }
 
   async reply(req: ChatRequest): Promise<ChatResult> {
-    const messages: OpenAI.Chat.ChatCompletionMessageParam[] = [
+    const hasImages = req.history.some((t) => t.images?.length);
+    const build = (withImages: boolean): OpenAI.Chat.ChatCompletionMessageParam[] => [
       { role: 'system', content: req.system },
-      ...req.history.map((t) => ({ role: t.role, content: t.content }) as OpenAI.Chat.ChatCompletionMessageParam),
+      ...req.history.map((t) => {
+        if (t.role === 'assistant' || !t.images?.length) return { role: t.role, content: t.content } as OpenAI.Chat.ChatCompletionMessageParam;
+        if (!withImages) return { role: 'user', content: t.content + NO_IMAGES_NOTE(t.images.length) } as OpenAI.Chat.ChatCompletionMessageParam;
+        return { role: 'user', content: [
+          { type: 'text', text: t.content },
+          ...t.images.map((i) => ({ type: 'image_url' as const, image_url: { url: `data:${i.mime};base64,${i.base64}` } })),
+        ] } as OpenAI.Chat.ChatCompletionMessageParam;
+      }),
     ];
     const tools: OpenAI.Chat.ChatCompletionTool[] = req.tools.map((t) => ({
       type: 'function', function: { name: t.name, description: t.description, parameters: t.parameters },
     }));
-    let useTools = tools.length > 0;
-    let toolsRejected = false;
+    // Some third-party services or models don't take pictures or tools. On a rejection of the first request,
+    // try again without pictures, then without tools, then without both, instead of failing.
+    const attempts = [[hasImages, tools.length > 0], [false, tools.length > 0], [hasImages, false], [false, false]]
+      .filter(([i, t], k, all) => all.findIndex(([i2, t2]) => i2 === i && t2 === t) === k);
+    let [useImages, useTools] = attempts[0];
+    let messages = build(useImages);
     for (let round = 0; ; round++) {
       const lastRound = round >= MAX_TOOL_ROUNDS;
       let res: OpenAI.Chat.ChatCompletion;
@@ -48,20 +63,23 @@ export class OpenAiChat implements ChatModel {
           ...(useTools ? { tools, tool_choice: lastRound ? 'none' as const : 'auto' as const } : {}),
         });
       } catch (e) {
-        // Some third-party services don't support tools. Answer without the web instead of failing.
         const status = (e as { status?: number }).status;
-        if (!useTools || round > 0 || (status !== 400 && status !== 404 && status !== 422)) throw e;
-        useTools = false;
-        toolsRejected = true;
+        const next = attempts.findIndex(([i, t]) => i === useImages && t === useTools) + 1;
+        if (round > 0 || next >= attempts.length || (status !== 400 && status !== 404 && status !== 422)) throw e;
+        [useImages, useTools] = attempts[next];
+        messages = build(useImages);
+        round = -1;
         continue;
       }
+      const toolsRejected = tools.length > 0 && !useTools;
+      const imagesRejected = hasImages && !useImages;
       const msg = res.choices?.[0]?.message;
       if (!msg) throw new Error('The AI returned an empty answer');
       if (msg.refusal) throw new ChatRefusedError(msg.refusal);
       const calls = (msg.tool_calls ?? []).filter((c) => c.type === 'function');
       if (!calls.length || lastRound) {
         if (!msg.content?.trim()) throw new Error('The AI returned an empty answer');
-        return { text: msg.content.trim(), toolsRejected };
+        return { text: msg.content.trim(), toolsRejected, imagesRejected };
       }
       messages.push({ role: 'assistant', content: msg.content ?? null, tool_calls: calls });
       for (const c of calls) {
@@ -80,7 +98,12 @@ export class ClaudeChat implements ChatModel {
   }
 
   async reply(req: ChatRequest): Promise<ChatResult> {
-    const messages: Anthropic.MessageParam[] = req.history.map((t) => ({ role: t.role, content: t.content }));
+    const messages: Anthropic.MessageParam[] = req.history.map((t) => (t.role === 'user' && t.images?.length
+      ? { role: 'user', content: [
+        ...t.images.map((i) => ({ type: 'image' as const, source: { type: 'base64' as const, media_type: i.mime as 'image/jpeg', data: i.base64 } })),
+        { type: 'text' as const, text: t.content },
+      ] }
+      : { role: t.role, content: t.content }));
     const tools: Anthropic.Tool[] = req.tools.map((t) => ({
       name: t.name, description: t.description, input_schema: t.parameters as Anthropic.Tool.InputSchema,
     }));

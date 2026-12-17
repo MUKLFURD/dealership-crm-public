@@ -147,6 +147,53 @@ describe('AI helper chat', () => {
   });
 });
 
+const PNG = (n: number) => Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from([n])]);
+
+describe('pictures in the AI helper', () => {
+  beforeEach(async () => {
+    s = await start();
+    await s.call(s.admin, 'PUT', '/api/admin/ai', { provider: 'custom', baseUrl: 'https://llm.test/v1', model: 'm1', apiKey: 'k' });
+    await s.call(s.admin, 'PUT', '/api/admin/assistant', { backend: 'off' });
+  });
+  afterEach(async () => { await s.close(); });
+
+  it('sends pasted pictures to the AI and shows them only to their owner', async () => {
+    const r = await s.call(s.uma, 'POST', '/api/assistant/messages', { content: '', images: [PNG(1).toString('base64'), 'data:image/png;base64,' + PNG(2).toString('base64')] });
+    expect(r.status).toBe(200);
+    expect(r.body.question.images).toHaveLength(2);
+    const turn = s.chat.calls[0].history[0];
+    expect(turn.content).toBe('(See the pictures.)');
+    expect(turn.images).toEqual([{ mime: 'image/png', base64: PNG(1).toString('base64') }, { mime: 'image/png', base64: PNG(2).toString('base64') }]);
+
+    const hist = await s.call(s.uma, 'GET', '/api/assistant/messages');
+    expect(hist.body.messages[0].images).toEqual(r.body.question.images);
+    const id = r.body.question.images[0];
+    const mine = await s.app.inject({ method: 'GET', url: `/api/assistant/images/${id}`, headers: { cookie: s.uma } });
+    expect(mine.statusCode).toBe(200);
+    expect(mine.headers['content-type']).toBe('image/png');
+    expect(mine.rawPayload.equals(PNG(1))).toBe(true);
+    expect((await s.app.inject({ method: 'GET', url: `/api/assistant/images/${id}`, headers: { cookie: s.val } })).statusCode).toBe(404);
+
+    await s.call(s.uma, 'DELETE', '/api/assistant/messages');
+    expect((await s.app.inject({ method: 'GET', url: `/api/assistant/images/${id}`, headers: { cookie: s.uma } })).statusCode).toBe(404);
+  });
+
+  it('refuses files that aren\'t pictures, and too many', async () => {
+    const bad = await s.call(s.uma, 'POST', '/api/assistant/messages', { content: 'x', images: [Buffer.from('<svg onload=alert(1)>').toString('base64')] });
+    expect(bad.status).toBe(400);
+    const many = await s.call(s.uma, 'POST', '/api/assistant/messages', { content: 'x', images: [1, 2, 3, 4, 5].map((n) => PNG(n).toString('base64')) });
+    expect(many.status).toBe(400);
+    expect((await s.call(s.uma, 'GET', '/api/assistant/messages')).body.messages).toHaveLength(0);
+  });
+
+  it('sends pictures from the 3 latest messages that have them, and mentions older ones', async () => {
+    for (let n = 1; n <= 4; n++) await s.call(s.uma, 'POST', '/api/assistant/messages', { content: `pic ${n}`, images: [PNG(n).toString('base64')] });
+    const h = s.chat.calls[3].history.filter((t) => t.role === 'user');
+    expect(h.map((t) => !!t.images)).toEqual([false, true, true, true]);
+    expect(h[0].content).toBe('pic 1\n\n(1 picture shared earlier; no longer shown to you.)');
+  });
+});
+
 describe('admin CRM access', () => {
   beforeEach(async () => {
     s = await start();
@@ -242,6 +289,7 @@ describe('OpenAI-format chat adapter', () => {
     const { OpenAiChat } = await import('../modules/assistant/chat.js');
     const bodies: any[] = [];
     let rejectTools = false;
+    let rejectImages = false;
     const server = createServer((req, res) => {
       let raw = '';
       req.on('data', (c) => (raw += c));
@@ -249,6 +297,7 @@ describe('OpenAI-format chat adapter', () => {
         const body = JSON.parse(raw);
         bodies.push(body);
         res.setHeader('content-type', 'application/json');
+        if (rejectImages && body.messages.some((m: any) => Array.isArray(m.content))) { res.statusCode = 400; return res.end(JSON.stringify({ error: { message: 'image input not supported' } })); }
         if (rejectTools && body.tools) { res.statusCode = 400; return res.end(JSON.stringify({ error: { message: 'tools not supported' } })); }
         const hasToolResult = body.messages.some((m: any) => m.role === 'tool');
         const message = body.tools && !hasToolResult
@@ -267,12 +316,22 @@ describe('OpenAI-format chat adapter', () => {
         tools: [{ name: 'web_search', description: 'd', parameters: { type: 'object', properties: {} } }],
         runTool: async (name: string, args: Record<string, unknown>) => { ran.push(`${name}:${args.query}`); return 'result 42'; },
       };
-      expect(await chat.reply(req)).toEqual({ text: 'From the web: 42', toolsRejected: false });
+      expect(await chat.reply(req)).toEqual({ text: 'From the web: 42', toolsRejected: false, imagesRejected: false });
       expect(ran).toEqual(['web_search:msrp']);
       expect(bodies[1].messages.at(-1)).toEqual({ role: 'tool', tool_call_id: 'c1', content: 'result 42' });
 
+      // A model that can't see pictures: they're dropped, web search still works.
+      const imgReq = { ...req, history: [{ role: 'user' as const, content: 'what car?', images: [{ mime: 'image/png', base64: 'AAAA' }] }] };
+      rejectImages = true;
+      bodies.length = 0;
+      expect(await chat.reply(imgReq)).toEqual({ text: 'From the web: 42', toolsRejected: false, imagesRejected: true });
+      expect(bodies[0].messages[1].content[1]).toEqual({ type: 'image_url', image_url: { url: 'data:image/png;base64,AAAA' } });
+      expect(bodies[1].messages[1].content).toMatch(/^what car\?\n\n\(The person attached 1 picture/);
+      expect(bodies[1].tools).toBeDefined();
+      rejectImages = false;
+
       rejectTools = true;
-      expect(await chat.reply(req)).toEqual({ text: 'From memory', toolsRejected: true });
+      expect(await chat.reply(req)).toEqual({ text: 'From memory', toolsRejected: true, imagesRejected: false });
     } finally {
       server.close();
     }

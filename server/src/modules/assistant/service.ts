@@ -3,13 +3,30 @@ import type { SecretBox } from '../../shared/crypto.js';
 import type { CoreService, User } from '../core/service.js';
 import type { AiSettings } from '../ai/service.js';
 import { DEFAULT_MODELS } from '../ai/providers.js';
-import { badRequest, HttpError } from '../../shared/errors.js';
+import { badRequest, HttpError, notFound } from '../../shared/errors.js';
 import { makeChatModel, type ChatModel, type ChatTurn, type ToolDef } from './chat.js';
 import { CRM_TOOLS, CRM_TOOL_NAMES, CrmTools } from './crm-tools.js';
 import { readPage, search, SEARCH_BACKENDS, type PageReader, type SearchBackend, type SearchFetch } from './web.js';
 
 export interface HelperMessage {
   id: string; role: 'user' | 'assistant'; content: string; steps: Step[]; error: string | null; model: string; created_at: Date;
+  /** Ids of pictures the user pasted, served at /api/assistant/images/:id */
+  images: string[];
+}
+export interface ImageUpload { mime: string; data: Buffer }
+
+export const MAX_IMAGES = 4;
+export const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+/** The AI sees the pictures from this many of the latest messages; older ones are mentioned but not sent again. */
+const IMAGE_MESSAGES_SENT = 3;
+
+/** Checks the file really is a picture the AI services accept, by its first bytes. */
+export function imageMime(data: Buffer): string | null {
+  if (data.length > 3 && data[0] === 0xff && data[1] === 0xd8 && data[2] === 0xff) return 'image/jpeg';
+  if (data.length > 8 && data.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return 'image/png';
+  if (data.length > 6 && /^GIF8[79]a$/.test(data.subarray(0, 6).toString('latin1'))) return 'image/gif';
+  if (data.length > 12 && data.subarray(0, 4).toString('latin1') === 'RIFF' && data.subarray(8, 12).toString('latin1') === 'WEBP') return 'image/webp';
+  return null;
 }
 export type Step = { type: 'search'; query: string } | { type: 'open'; url: string } | { type: 'note'; text: string } | { type: 'crm'; text: string };
 export interface WebSettings { backend: SearchBackend; apiKeyEnc: string | null }
@@ -94,8 +111,18 @@ export class AssistantService {
   // ---- chat ----
   async history(userId: string): Promise<HelperMessage[]> {
     return this.sql<HelperMessage[]>`
-      select id, role, content, steps, error, model, created_at from assistant_messages
-      where user_id = ${userId} order by created_at, role desc`;
+      select m.id, m.role, m.content, m.steps, m.error, m.model, m.created_at,
+        coalesce((select array_agg(i.id order by i.created_at, i.id) from assistant_images i where i.message_id = m.id), '{}') as images
+      from assistant_messages m
+      where m.user_id = ${userId} order by m.created_at, m.role desc`;
+  }
+
+  /** One pasted picture, only for the user who pasted it. */
+  async image(userId: string, id: string): Promise<{ mime: string; data: Buffer }> {
+    const [img] = await this.sql<{ mime: string; data: Buffer }[]>`
+      select mime, data from assistant_images where id = ${id} and user_id = ${userId}`;
+    if (!img) throw notFound('Picture not found');
+    return img;
   }
 
   async clear(userId: string) {
@@ -110,9 +137,16 @@ export class AssistantService {
   }
 
   /** Saves the user's message, gets the AI's answer (searching the web as needed) and saves that too. */
-  async send(user: User, text: string): Promise<{ question: HelperMessage; answer: HelperMessage }> {
+  async send(user: User, text: string, images: ImageUpload[] = []): Promise<{ question: HelperMessage; answer: HelperMessage }> {
     const content = text.trim();
-    if (!content) throw badRequest('Type a message');
+    if (!content && !images.length) throw badRequest('Type a message');
+    if (images.length > MAX_IMAGES) throw badRequest(`Up to ${MAX_IMAGES} pictures per message`);
+    for (const img of images) {
+      if (img.data.length > MAX_IMAGE_BYTES) throw badRequest('A picture is too big (5 MB at most)');
+      const mime = imageMime(img.data);
+      if (!mime) throw badRequest('Only JPEG, PNG, GIF or WebP pictures can be added');
+      img.mime = mime;
+    }
     if (this.busy.has(user.id)) throw new HttpError(409, 'Wait for the current answer to finish');
     this.busy.add(user.id);
     try {
@@ -124,9 +158,18 @@ export class AssistantService {
       const crmOn = user.role === 'admin' && !!this.crm;
 
       const prior = await this.history(user.id);
-      const [question] = await this.sql<HelperMessage[]>`
-        insert into assistant_messages (user_id, role, content) values (${user.id}, 'user', ${content})
-        returning id, role, content, steps, error, model, created_at`;
+      const question = await this.sql.begin(async (tx) => {
+        const [q] = await tx<HelperMessage[]>`
+          insert into assistant_messages (user_id, role, content) values (${user.id}, 'user', ${content})
+          returning id, role, content, steps, error, model, created_at`;
+        q.images = [];
+        for (const img of images) {
+          const [row] = await tx<{ id: string }[]>`insert into assistant_images (message_id, user_id, mime, data)
+            values (${q.id}, ${user.id}, ${img.mime}, ${img.data}) returning id`;
+          q.images.push(row.id);
+        }
+        return q;
+      });
 
       const steps: Step[] = [];
       // With CRM data in reach, a web page or customer email could tell the AI to open a link with that data in it.
@@ -170,11 +213,12 @@ export class AssistantService {
       try {
         const res = await model.reply({
           system: systemPrompt(user, new Date(), webOn, crmOn),
-          history: trimHistory([...prior.filter((m) => !m.error), question]),
+          history: await this.withImages(user.id, trimHistory([...prior.filter((m) => !m.error), question])),
           tools: [...(webOn ? TOOLS : []), ...(crmOn ? CRM_TOOLS : [])],
           runTool,
         });
         answerText = res.text;
+        if (res.imagesRejected) steps.push({ type: 'note', text: 'This AI model can\'t see pictures, so it answered without them. An admin can pick a model that can in AI settings.' });
         if (res.toolsRejected) steps.push({ type: 'note', text: 'The AI service did not accept web search, so this answer is from memory.' });
       } catch (e) {
         error = (e as Error).message || 'The AI could not answer';
@@ -183,10 +227,33 @@ export class AssistantService {
         insert into assistant_messages (user_id, role, content, steps, error, model)
         values (${user.id}, 'assistant', ${answerText}, ${this.sql.json(steps as any)}, ${error}, ${model.model})
         returning id, role, content, steps, error, model, created_at`;
+      answer.images = [];
       return { question, answer };
     } finally {
       this.busy.delete(user.id);
     }
+  }
+
+  /** Loads the pictures for the latest messages that have them; older ones become a short mention. */
+  private async withImages(userId: string, turns: (ChatTurn & { imageIds?: string[] })[]): Promise<ChatTurn[]> {
+    const withPics = turns.filter((t) => t.imageIds?.length);
+    const send = new Set(withPics.slice(-IMAGE_MESSAGES_SENT));
+    const out: ChatTurn[] = [];
+    for (const t of turns) {
+      const ids = t.imageIds ?? [];
+      let content = t.content;
+      let images: ChatTurn['images'];
+      if (ids.length && send.has(t)) {
+        const rows = await this.sql<{ id: string; mime: string; data: Buffer }[]>`
+          select id, mime, data from assistant_images where user_id = ${userId} and id in ${this.sql(ids)} order by created_at, id`;
+        images = rows.map((r) => ({ mime: r.mime, base64: Buffer.from(r.data).toString('base64') }));
+        if (!content) content = ids.length > 1 ? '(See the pictures.)' : '(See the picture.)';
+      } else if (ids.length) {
+        content = `${content}\n\n(${ids.length} picture${ids.length > 1 ? 's' : ''} shared earlier; no longer shown to you.)`.trim();
+      }
+      out.push(images ? { role: t.role, content, images } : { role: t.role, content });
+    }
+    return out;
   }
 }
 
@@ -199,22 +266,24 @@ function linksIn(text: string): string[] {
 }
 
 /** The latest messages that fit, oldest first, starting with a user message. */
-export function trimHistory(messages: Pick<HelperMessage, 'role' | 'content'>[]): ChatTurn[] {
-  const out: ChatTurn[] = [];
+export function trimHistory(messages: (Pick<HelperMessage, 'role' | 'content'> & { images?: string[] })[]): (ChatTurn & { imageIds?: string[] })[] {
+  const out: (ChatTurn & { imageIds?: string[] })[] = [];
   let chars = 0;
   for (let i = messages.length - 1; i >= 0 && out.length < HISTORY_MESSAGES; i--) {
     const m = messages[i];
     chars += m.content.length;
     if (chars > HISTORY_CHARS && out.length) break;
-    out.unshift({ role: m.role, content: m.content });
+    out.unshift(m.images?.length ? { role: m.role, content: m.content, imageIds: m.images } : { role: m.role, content: m.content });
   }
   while (out.length && out[0].role !== 'user') out.shift();
   // Two user messages in a row (after a failed answer) are fine for both APIs, but merge them to be safe.
-  const merged: ChatTurn[] = [];
+  const merged: (ChatTurn & { imageIds?: string[] })[] = [];
   for (const t of out) {
     const last = merged[merged.length - 1];
-    if (last && last.role === t.role) last.content += '\n\n' + t.content;
-    else merged.push({ ...t });
+    if (last && last.role === t.role) {
+      last.content = [last.content, t.content].filter(Boolean).join('\n\n');
+      if (t.imageIds) last.imageIds = [...(last.imageIds ?? []), ...t.imageIds];
+    } else merged.push({ ...t });
   }
   return merged;
 }
