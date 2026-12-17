@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { formatPhone, normalizePhone, normalizeEmail, toE164 } from '../shared/phone.js';
 import { extractContact } from '../modules/intake/service.js';
-import { buildUserPrompt, stripQuoted } from '../modules/ai/prompt.js';
+import { buildUserPrompt, stripQuoted, SYSTEM_PROMPT } from '../modules/ai/prompt.js';
 import { SecretBox } from '../shared/crypto.js';
 import { FailureLimiter } from '../shared/ratelimit.js';
 
@@ -85,5 +85,19 @@ describe('FailureLimiter', () => {
     expect(l.blockedFor('a')).toBe(0);
     l.fail('a'); l.reset('a');
     expect(l.blockedFor('a')).toBe(0);
+  });
+});
+
+describe('draft length', () => {
+  it('passes long templates to the AI whole and sets no hard sentence limit', () => {
+    const body = 'Line of a long template. '.repeat(150); // ~3,700 characters
+    const prompt = buildUserPrompt({
+      kind: 'first', dealership: { name: 'One', dealership: 'One', website: '', address: '' }, guide: '',
+      templates: [{ name: 'Long', subject: 'S', body }], inventory: [],
+      lead: { firstName: 'Ann', lastName: '', email: 'a@x.com', phone: null, vehicleInterest: '', source: '', status: 'new' },
+      inquiries: [], emails: [],
+    });
+    expect(prompt).toContain(body);
+    expect(SYSTEM_PROMPT).not.toContain('3 to 6 sentences');
   });
 });

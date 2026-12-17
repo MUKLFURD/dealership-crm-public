@@ -6,8 +6,8 @@ export const SYSTEM_PROMPT = `You write emails for a car dealership's sales team
 
 How to write:
 - Follow the company-wide rules and the project's AI email guide. Both are written by the dealership and win over these defaults. If the two disagree, the company-wide rules win. Check your draft against every company-wide rule before you answer.
-- Sound like a real, friendly salesperson: short paragraphs, plain words, no hype, no exclamation marks in every sentence.
-- Keep it short. A first email is usually 3 to 6 sentences. A reply answers what the customer asked, then moves toward a visit or a call.
+- Sound like a real, friendly salesperson: plain words, no hype, no exclamation marks in every sentence.
+- Length: follow the company-wide rules and the guide. When a template fits, match its length and cover every point it covers; never shorten or drop parts of it. Without such guidance, write a complete, helpful email (a first email is usually about 120 to 200 words): answer what the customer asked, say what you know about the car, and move toward a visit or a call.
 - Use only facts given to you: the dealership details, the inventory list, the guide and the conversation. Never invent prices, availability, discounts, financing terms, trade-in values or features. If the customer asks something you have no facts for, say the salesperson will confirm it.
 - If the vehicle the customer asked about is not in the inventory list, do not claim it is available; offer to check and suggest close matches from the list if there are any.
 - Write the body as plain text. Greet the customer by first name when known. Do not add a signature, a sign-off name or contact block: the system adds the project's signature.
@@ -60,7 +60,7 @@ export function buildUserPrompt(p: PromptInput): string {
   parts.push(`# Dealership\nProject: ${d.name}\nDealership: ${d.dealership || d.name}${d.address ? `\nAddress: ${d.address}` : ''}${d.website ? `\nWebsite: ${d.website}` : ''}${d.phone ? `\nPhone: ${d.phone}` : ''}${p.salesperson ? `\nSalesperson sending this: ${p.salesperson}` : ''}`);
   parts.push(`# AI email guide (this project)\n${p.guide.trim() || '(No guide written yet. Use the defaults.)'}`);
   if (p.templates.length) {
-    parts.push(`# Templates\n${p.templates.slice(0, 8).map((t) => `## ${t.name}\nSubject: ${t.subject}\n${clip(t.body, 1500)}`).join('\n\n')}`);
+    parts.push(`# Templates\n${p.templates.slice(0, 8).map((t) => `## ${t.name}\nSubject: ${t.subject}\n${clip(t.body, 6000)}`).join('\n\n')}`);
   }
   if (p.policies?.trim()) parts.push(`# Confirmed business policies\n${p.policies.trim()}`);
   if (p.matchedCar) parts.push(`# The car the customer asked about (confirmed details)\n${p.matchedCar}`);
