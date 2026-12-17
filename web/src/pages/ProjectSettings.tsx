@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { api, get, type Member, type User } from '../api';
 import { useSession } from '../session';
 import TemplateEditor from '../components/TemplateEditor';
+import WeatherLocation from '../components/WeatherLocation';
 import CarPhotos, { type Photo } from '../components/CarPhotos';
 
 type Tab = 'guide' | 'variables' | 'templates' | 'signature' | 'cars' | 'mailbox' | 'general';
@@ -14,7 +15,8 @@ export default function ProjectSettings() {
   useEffect(() => { if (id !== projectId) setProjectId(id); }, [id]);
   const [project, setProject] = useState<any>(null);
   const [members, setMembers] = useState<Member[]>([]);
-  const [tab, setTab] = useState<Tab>('guide');
+  const [search] = useSearchParams();
+  const [tab, setTab] = useState<Tab>(() => (TABS.some(([t]) => t === search.get('tab')) ? search.get('tab') as Tab : 'guide'));
   const load = () => get(`/api/projects/${id}`).then((r) => { setProject(r.project); setMembers(r.members); });
   useEffect(() => { load(); }, [id]);
   if (!project || project.id !== id) return null;
@@ -298,6 +300,7 @@ function GeneralTab({ project, members, reload }: { project: any; members: Membe
         </div>
         <div className="row"><button className="btn primary" onClick={save}>Save</button><Saved msg={msg} err={err} /></div>
       </div>
+      <WeatherLocation projectId={project.id} />
       <div className="card">
         <h2>Lead intake link</h2>
         <div className="muted" style={{ marginBottom: 8 }}>Point your website form or lead provider at this address (POST, JSON or form fields). Keep it private.</div>

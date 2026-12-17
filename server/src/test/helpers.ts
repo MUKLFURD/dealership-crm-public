@@ -47,11 +47,31 @@ export class FakeProvider implements LlmProvider {
   }
 }
 
+/** Stands in for Open-Meteo: answers geocoding and forecast calls, and records the URLs. */
+export class FakeWeather {
+  urls: string[] = [];
+  code = 0;
+  temp = 71.6;
+  fetch = async (url: string) => {
+    this.urls.push(url);
+    if (url.includes('geocoding-api')) {
+      const name = decodeURIComponent(new URL(url).searchParams.get('name') ?? '');
+      const places = [
+        { name: 'Springfield', admin1: 'Illinois', latitude: 39.8, longitude: -89.64 },
+        { name: 'Springfield', admin1: 'Missouri', latitude: 37.21, longitude: -93.29 },
+      ];
+      return { ok: true, status: 200, json: async () => ({ results: name === 'Springfield' ? places : undefined }) };
+    }
+    return { ok: true, status: 200, json: async () => ({ current: { temperature_2m: this.temp, weather_code: this.code, is_day: 1 } }) };
+  };
+}
+
 export async function setup() {
   const sql = await freshDb();
   const transport = new FakeTransport();
   const provider = new FakeProvider();
-  const { app, services } = await buildApp({ sql, config, transport, providerFactory: () => provider });
+  const weather = new FakeWeather();
+  const { app, services } = await buildApp({ sql, config, transport, providerFactory: () => provider, weatherFetch: weather.fetch });
   await app.ready();
   const admin = await services.core.createUser({ email: 'admin@test.com', name: 'Ada Admin', password: 'admin-password-1', role: 'admin' });
   const login = async (email: string, password: string) => {
@@ -66,7 +86,7 @@ export async function setup() {
     return { status: r.statusCode, body: r.body ? JSON.parse(r.body) : null };
   };
   const close = async () => { await services.ai.idle(); await app.close(); await sql.end(); };
-  return { sql, app, services, transport, provider, admin, adminAuth, login, call, close };
+  return { sql, app, services, transport, provider, weather, admin, adminAuth, login, call, close };
 }
 
 export const settle = async (s: Awaited<ReturnType<typeof setup>>) => {

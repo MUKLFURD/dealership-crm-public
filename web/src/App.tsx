@@ -9,6 +9,7 @@ import Projects from './pages/Projects';
 import ProjectSettings from './pages/ProjectSettings';
 import Admin from './pages/Admin';
 import ClockStrip from './components/ClockStrip';
+import WeatherWidget from './components/WeatherWidget';
 
 export default function App() {
   const [state, setState] = useState<{ user: User; projects: ProjectRef[] } | null | 'loading'>('loading');
@@ -59,6 +60,10 @@ export default function App() {
             <NavLink to="/projects" end>All projects</NavLink>
             {user.role === 'admin' && <NavLink to="/admin">Admin</NavLink>}
           </nav>
+          <div className="widgets">
+            {projectId && <WeatherWidget projectId={projectId} />}
+            <ClockStrip />
+          </div>
           <div className="me">
             <div className="avatar">{user.name[0]?.toUpperCase()}</div>
             <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0, flex: 1 }}>
@@ -79,7 +84,6 @@ export default function App() {
             <Route path="*" element={<div className="empty">Page not found</div>} />
           </Routes>
         </main>
-        <ClockStrip />
       </div>
     </SessionContext.Provider>
   );
