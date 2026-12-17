@@ -16,6 +16,15 @@ const mailboxBody = z.object({
 
 export function emailRoutes(app: FastifyInstance, email: EmailService, core: CoreService, leads: LeadsService,
   photosAsAttachments: (projectId: string, ids: string[]) => Promise<Attachment[]>) {
+  // Open tracking image. Public (email apps load it without logging in); always answers with the same 1x1 gif.
+  const GIF = Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64');
+  app.get('/api/o/:file', async (req, reply) => {
+    const { file } = req.params as { file: string };
+    const token = file.replace(/\.gif$/, '');
+    if (/^[A-Za-z0-9_-]{10,64}$/.test(token)) await email.recordOpen(token).catch((e) => req.log.error(e));
+    return reply.header('Cache-Control', 'no-store, no-cache, must-revalidate, private').type('image/gif').send(GIF);
+  });
+
   app.get('/api/projects/:id/mailbox', async (req) => {
     const user = requireUser(req);
     const { id } = parse(idParam, req.params);

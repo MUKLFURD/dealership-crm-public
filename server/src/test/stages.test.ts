@@ -1,0 +1,91 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { setup, settle } from './helpers.js';
+
+let s: Awaited<ReturnType<typeof setup>>;
+beforeEach(async () => { s = await setup(); });
+afterEach(async () => { await s.close(); });
+
+const mailbox = {
+  from_name: 'Sales', email: 'sales@dealer.test', smtp_host: 'smtp.test', smtp_port: 587, smtp_secure: false,
+  smtp_user: 'u', smtp_pass: 'p', imap_host: 'imap.test', imap_port: 993, imap_secure: true, imap_user: 'u', imap_pass: 'p',
+};
+
+async function projectWithLead(name = 'One', email = 'a@x.com') {
+  const p = (await s.call(s.adminAuth, 'POST', '/api/projects', { name, dealership: name, address: '1 Main St' })).body.project;
+  await s.call(s.adminAuth, 'PUT', `/api/projects/${p.id}/mailbox`, mailbox);
+  await s.app.inject({ method: 'POST', url: `/api/intake/${p.intake_token}`, payload: { email, first_name: 'Ann' } });
+  await settle(s);
+  const lead = (await s.call(s.adminAuth, 'GET', `/api/leads?projectId=${p.id}`)).body.leads.find((l: any) => l.email === email);
+  return { p, lead };
+}
+
+describe('stages, sold dates and phone', () => {
+  it('uses the new stages and keeps sold dates as plain dates', async () => {
+    const { lead } = await projectWithLead();
+    expect((await s.call(s.adminAuth, 'PATCH', `/api/leads/${lead.id}`, { status: 'appointment' })).status).toBe(400);
+    expect((await s.call(s.adminAuth, 'PATCH', `/api/leads/${lead.id}`, { status: 'deal' })).body.lead.status).toBe('deal');
+    const r = await s.call(s.adminAuth, 'PATCH', `/api/leads/${lead.id}`, { status: 'sold', pickup_date: '2026-12-24', delivery_date: '2026-12-26', answered_phone: true });
+    expect(r.body.lead).toMatchObject({ status: 'sold', pickup_date: '2026-12-24', delivery_date: '2026-12-26' });
+    expect(r.body.lead.answered_phone_at).toBeTruthy();
+    expect((await s.call(s.adminAuth, 'PATCH', `/api/leads/${lead.id}`, { pickup_date: '24/12/2026' })).status).toBe(400);
+    const cleared = await s.call(s.adminAuth, 'PATCH', `/api/leads/${lead.id}`, { pickup_date: '', answered_phone: false });
+    expect(cleared.body.lead).toMatchObject({ pickup_date: null, answered_phone_at: null, delivery_date: '2026-12-26' });
+    const kinds = (await s.call(s.adminAuth, 'GET', `/api/leads/${lead.id}`)).body.timeline.map((e: any) => e.kind);
+    expect(kinds).toEqual(expect.arrayContaining(['phone_answered', 'pickup_date', 'delivery_date']));
+  });
+});
+
+describe('open tracking', () => {
+  it('puts a tracking image in the first email only, and records the first open', async () => {
+    const { lead } = await projectWithLead();
+    await s.call(s.adminAuth, 'POST', `/api/leads/${lead.id}/emails`, { subject: 'Hi', text: 'Hello <Ann>\nSee you' });
+    await s.call(s.adminAuth, 'POST', `/api/leads/${lead.id}/emails`, { subject: 'Again', text: 'Second' });
+    const [first, second] = s.transport.sent;
+    expect(first.text).toBe('Hello <Ann>\nSee you');
+    expect(first.html).toContain('Hello &lt;Ann&gt;<br>See you');
+    const src = first.html!.match(/src="([^"]+)"/)![1];
+    expect(src).toMatch(/^http:\/\/localhost:3000\/api\/o\/[A-Za-z0-9_-]+\.gif$/);
+    expect(second.html).toBeUndefined();
+
+    const path = new URL(src).pathname;
+    const img = await s.app.inject({ method: 'GET', url: path });
+    expect(img.statusCode).toBe(200);
+    expect(img.headers['content-type']).toBe('image/gif');
+    await s.app.inject({ method: 'GET', url: path }); // a second open changes nothing on the lead
+    const detail = (await s.call(s.adminAuth, 'GET', `/api/leads/${lead.id}`)).body;
+    expect(detail.lead.email_opened_at).toBeTruthy();
+    expect(detail.timeline.filter((e: any) => e.kind === 'email_opened')).toHaveLength(1);
+    // unknown tokens still get the image and change nothing
+    expect((await s.app.inject({ method: 'GET', url: '/api/o/notarealtoken123.gif' })).statusCode).toBe(200);
+  });
+});
+
+describe('admin metrics and needs attention', () => {
+  it('counts per project and lists pick-ups, deliveries and deals; admins only', async () => {
+    const a = await projectWithLead('One', 'a@x.com');
+    await s.app.inject({ method: 'POST', url: `/api/intake/${a.p.intake_token}`, payload: { email: 'b@x.com' } });
+    const b = await projectWithLead('Two', 'c@x.com');
+    await s.call(s.adminAuth, 'POST', `/api/leads/${a.lead.id}/emails`, { subject: 'Hi', text: 'Hello' });
+    await s.app.inject({ method: 'GET', url: new URL(s.transport.sent[0].html!.match(/src="([^"]+)"/)![1]).pathname });
+
+    const { today, tomorrow } = (await s.call(s.adminAuth, 'GET', '/api/admin/attention')).body;
+    await s.call(s.adminAuth, 'PATCH', `/api/leads/${a.lead.id}`, { status: 'sold', pickup_date: tomorrow, delivery_date: today, answered_phone: true });
+    await s.call(s.adminAuth, 'PATCH', `/api/leads/${b.lead.id}`, { status: 'deal' });
+
+    const m = (await s.call(s.adminAuth, 'GET', '/api/admin/metrics?days=30')).body.metrics;
+    expect(m.find((x: any) => x.project_id === a.p.id)).toMatchObject({ received: 2, reached: 1, answered_phone: 1, sold: 1 });
+    expect(m.find((x: any) => x.project_id === b.p.id)).toMatchObject({ received: 1, reached: 0, deal: 1 });
+
+    const att = (await s.call(s.adminAuth, 'GET', '/api/admin/attention')).body;
+    expect(att.pickups.map((l: any) => l.id)).toEqual([a.lead.id]);
+    expect(att.pickups[0].pickup_date).toBe(tomorrow);
+    expect(att.deliveries.map((l: any) => l.id)).toEqual([a.lead.id]);
+    expect(att.deals.map((l: any) => l.id)).toEqual([b.lead.id]);
+    expect(att.deals[0].last_event.kind).toBe('status');
+
+    await s.call(s.adminAuth, 'POST', '/api/users', { email: 'u@test.com', name: 'u', password: 'user-password-1', role: 'user', projectIds: [a.p.id] });
+    const u = await s.login('u@test.com', 'user-password-1');
+    expect((await s.call(u, 'GET', '/api/admin/attention')).status).toBe(403);
+    expect((await s.call(u, 'GET', '/api/admin/metrics')).status).toBe(403);
+  });
+});

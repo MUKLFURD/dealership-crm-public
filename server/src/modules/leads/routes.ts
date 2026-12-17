@@ -8,6 +8,8 @@ import { badRequest } from '../../shared/errors.js';
 
 const statusEnum = z.enum(LEAD_STATUSES as [string, ...string[]]);
 
+const dateStr = z.union([z.literal(''), z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use a date like 2026-12-31')]);
+
 export function leadsRoutes(app: FastifyInstance, leads: LeadsService, core: CoreService) {
   app.get('/api/leads', async (req) => {
     const user = requireUser(req);
@@ -34,8 +36,21 @@ export function leadsRoutes(app: FastifyInstance, leads: LeadsService, core: Cor
       email: z.string().max(200).nullable().optional(), phone: z.string().max(30).nullable().optional(),
       status: statusEnum.optional(), assigned_to: z.uuid().nullable().optional(),
       vehicle_interest: z.string().max(300).optional(), is_spam: z.boolean().optional(),
+      pickup_date: dateStr.nullable().optional(), delivery_date: dateStr.nullable().optional(),
+      answered_phone: z.boolean().optional(),
     }), req.body);
     return { lead: await leads.update(user, id, body as any) };
+  });
+
+  // ---- admin: numbers and what needs attention, across all projects ----
+  app.get('/api/admin/metrics', async (req) => {
+    requireAdmin(req);
+    const { days } = parse(z.object({ days: z.enum(['7', '30', '90', 'all']).default('30') }), req.query);
+    return { metrics: await leads.metrics(days === 'all' ? null : Number(days)) };
+  });
+  app.get('/api/admin/attention', async (req) => {
+    requireAdmin(req);
+    return leads.attention();
   });
 
   app.post('/api/leads/:id/notes', async (req) => {

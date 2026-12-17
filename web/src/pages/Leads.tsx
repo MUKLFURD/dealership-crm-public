@@ -5,6 +5,7 @@ import { useSession } from '../session';
 import StatusPill, { STATUSES, statusLabel } from '../components/StatusPill';
 import { useServerNow } from '../components/ClockStrip';
 import { areaInfo } from '../lib/areaCodes';
+import LeadBoard from '../components/LeadBoard';
 
 export default function Leads() {
   const { projects, user, projectId } = useSession();
@@ -17,6 +18,9 @@ export default function Leads() {
   const status = params.get('status') ?? '';
   const mine = params.get('mine') === '1';
   const spam = params.get('spam') === '1';
+  const [view, setView] = useState<'list' | 'board'>(() => (localStorage.getItem('crm_leads_view') === 'board' ? 'board' : 'list'));
+  const switchView = (v: 'list' | 'board') => { localStorage.setItem('crm_leads_view', v); setView(v); };
+  const [reload, setReload] = useState(0);
 
   const set = (k: string, v: string) => { const p = new URLSearchParams(params); if (v) p.set(k, v); else p.delete(k); setParams(p, { replace: true }); };
 
@@ -24,12 +28,13 @@ export default function Leads() {
     if (!projectId) return;
     const p = new URLSearchParams();
     p.set('projectId', projectId);
-    if (status) p.set('status', status);
+    if (status && view === 'list') p.set('status', status);
+    if (view === 'board') p.set('limit', '200');
     if (mine) p.set('assignedTo', user.id);
     if (spam) p.set('spam', 'true');
     if (params.get('q')) p.set('q', params.get('q')!);
     get(`/api/leads?${p}`).then(setData, (e) => setError(e.message));
-  }, [projectId, status, mine, spam, params, user.id]);
+  }, [projectId, status, mine, spam, params, user.id, view, reload]);
 
   if (!projectId) return <div className="empty">You are not in any project yet. Ask an admin to add you.</div>;
 
@@ -45,14 +50,19 @@ export default function Leads() {
         </form>
       </div>
       <div className="row">
-        <select value={status} onChange={(e) => set('status', e.target.value)}>
+        <div className="view-toggle">
+          <button className={view === 'list' ? 'on' : ''} onClick={() => switchView('list')}>List</button>
+          <button className={view === 'board' ? 'on' : ''} onClick={() => switchView('board')}>Board</button>
+        </div>
+        {view === 'list' && <select value={status} onChange={(e) => set('status', e.target.value)}>
           <option value="">Any status</option>
           {STATUSES.map((s) => <option key={s} value={s}>{statusLabel(s)}</option>)}
-        </select>
+        </select>}
         <label className="row muted"><input type="checkbox" checked={mine} onChange={(e) => set('mine', e.target.checked ? '1' : '')} style={{ height: 'auto' }} /> Only mine</label>
         <label className="row muted"><input type="checkbox" checked={spam} onChange={(e) => set('spam', e.target.checked ? '1' : '')} style={{ height: 'auto' }} /> Spam</label>
       </div>
       {error && <div className="err">{error}</div>}
+      {view === 'board' ? (data && <LeadBoard leads={data.leads} onChanged={() => setReload((n) => n + 1)} />) : (
       <div className="card" style={{ padding: 0, overflow: 'auto' }}>
         {data && data.leads.length === 0 ? (
           <div className="empty">No leads yet. New inquiries from your website show up here.</div>
@@ -78,6 +88,7 @@ export default function Leads() {
           </table>
         )}
       </div>
+      )}
     </>
   );
 }

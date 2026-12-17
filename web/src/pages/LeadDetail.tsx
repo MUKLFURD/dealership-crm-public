@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useSession } from '../session';
 import { Link, useParams } from 'react-router-dom';
-import { api, formatPhone, fullName, get, type Email, type Lead, type LeadEvent, type Member, type LeadStatus } from '../api';
+import { when, api, formatPhone, fullName, get, type Email, type Lead, type LeadEvent, type Member, type LeadStatus } from '../api';
 import { STATUSES, statusLabel } from '../components/StatusPill';
 import DraftPanel from '../components/DraftPanel';
 import { EmailThread, EventList } from '../components/Timeline';
@@ -92,6 +92,10 @@ export default function LeadDetail() {
           <option value="">Unassigned</option>
           {members.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
         </select>
+        <button className={`btn${lead.answered_phone_at ? ' on' : ''}`} onClick={() => patch({ answered_phone: !lead.answered_phone_at })}
+          title={lead.answered_phone_at ? `Marked ${when(lead.answered_phone_at)}. Click to unmark.` : 'Mark that the customer picked up the phone'}>
+          {lead.answered_phone_at ? '📞 Answered the phone' : 'Answered the phone?'}
+        </button>
         <button className="btn" onClick={() => patch({ is_spam: !lead.is_spam })}>{lead.is_spam ? 'Not spam' : 'Mark spam'}</button>
       </div>
       {error && <div className="err">{error}</div>}
@@ -148,11 +152,22 @@ export default function LeadDetail() {
                 {area && <><span className="k">Local time</span><span className="v"><span style={{ width: 22, flex: 'none' }} /><span className="t"><LocalTime tz={area.timeZone} /></span></span></>}
                 <Row label="Vehicle" value={lead.vehicle_interest} copy />
                 {lastMessage && <><span className="k">Message</span><span className="v"><span style={{ width: 22, flex: 'none' }} /><span className="t lead-msg">{lastMessage}</span></span></>}
+                <Row label="Email opened" value={lead.email_opened_at ? when(lead.email_opened_at) : 'Not yet'} />
                 <Row label="Source" value={lead.source} />
                 <Row label="Created" value={new Date(lead.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })} />
               </div>
             )}
           </div>
+          {lead.status === 'sold' && (
+            <div className="card">
+              <h2>Sale</h2>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <label className="f">Pick-up date<input type="date" value={lead.pickup_date ?? ''} onChange={(e) => patch({ pickup_date: e.target.value })} /></label>
+                <label className="f">Delivery date<input type="date" value={lead.delivery_date ?? ''} onChange={(e) => patch({ delivery_date: e.target.value })} /></label>
+                {!lead.pickup_date && <div className="err">Add the pick-up date so it shows in Needs attention.</div>}
+              </div>
+            </div>
+          )}
           <div className="card">
             <h2>Add a note</h2>
             <textarea rows={3} value={noteText} onChange={(e) => setNoteText(e.target.value)} placeholder="Only your team sees notes" />

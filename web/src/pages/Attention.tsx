@@ -1,0 +1,71 @@
+import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { fullName, formatPhone, get, when, type LeadStatus } from '../api';
+import { useSession } from '../session';
+import { shortDate } from '../components/LeadBoard';
+
+interface Row {
+  id: string; project_id: string; first_name: string; last_name: string; phone: string | null; email: string | null;
+  vehicle_interest: string; status: LeadStatus; pickup_date: string | null; delivery_date: string | null; last_activity_at: string;
+  last_event?: { kind: string; body: Record<string, any>; at: string } | null;
+}
+interface Data { today: string; tomorrow: string; pickups: Row[]; deliveries: Row[]; upcoming: Row[]; soldNoDate: Row[]; deals: Row[] }
+
+export const attentionCount = (d: Data) => d.pickups.length + d.deliveries.length + d.soldNoDate.length;
+
+const EVENT: Record<string, string> = {
+  email_out: 'Email sent', email_in: 'Customer emailed', email_opened: 'Opened our email', note: 'Note added',
+  status: 'Stage changed', phone_answered: 'Answered the phone', assigned: 'Assigned', inquiry: 'New inquiry',
+  pickup_date: 'Pick-up date set', delivery_date: 'Delivery date set',
+};
+
+/** Admin: what needs attention across every project. */
+export default function Attention() {
+  const { projects } = useSession();
+  const [d, setD] = useState<Data | null>(null);
+  const [err, setErr] = useState('');
+  useEffect(() => { get<Data>('/api/admin/attention').then(setD, (e) => setErr(e.message)); }, []);
+  const project = (id: string) => projects.find((p) => p.id === id)?.name ?? '';
+  const day = (date: string | null) => (!d || !date ? '' : date === d.today ? 'Today' : date === d.tomorrow ? 'Tomorrow' : shortDate(date));
+
+  const table = (rows: Row[], cols: 'pickup' | 'delivery' | 'sold' | 'deal', empty: string) => rows.length === 0
+    ? <div className="muted">{empty}</div>
+    : (
+      <table>
+        <thead><tr><th>Customer</th><th>Project</th><th>Vehicle</th>
+          {cols === 'pickup' && <th>Pick-up</th>}{cols === 'delivery' && <th>Delivery</th>}
+          {cols === 'sold' && <><th>Pick-up</th><th>Delivery</th></>}
+          {cols === 'deal' && <><th>Latest activity</th><th>When</th></>}</tr></thead>
+        <tbody>
+          {rows.map((l) => (
+            <tr key={l.id}>
+              <td><Link to={`/leads/${l.id}`} style={{ fontWeight: 600 }}>{fullName(l)}</Link><div className="muted">{l.phone ? formatPhone(l.phone) : l.email}</div></td>
+              <td>{project(l.project_id)}</td>
+              <td>{l.vehicle_interest || <span className="muted">-</span>}</td>
+              {cols === 'pickup' && <td><b>{day(l.pickup_date)}</b></td>}
+              {cols === 'delivery' && <td><b>{day(l.delivery_date)}</b></td>}
+              {cols === 'sold' && <><td>{day(l.pickup_date) || <span className="muted">-</span>}</td><td>{day(l.delivery_date) || <span className="muted">-</span>}</td></>}
+              {cols === 'deal' && <><td>{l.last_event ? EVENT[l.last_event.kind] ?? l.last_event.kind : '-'}{l.last_event?.kind === 'note' && <div className="muted msg-clip">{l.last_event.body.text}</div>}</td><td className="muted nowrap">{when(l.last_activity_at)}</td></>}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    );
+
+  return (
+    <>
+      <div className="head"><h1>Needs attention</h1><span className="muted">All projects</span></div>
+      {err && <div className="err">{err}</div>}
+      {d && (
+        <>
+          <div className="card"><h2>Pick-ups today and tomorrow</h2>{table(d.pickups, 'pickup', 'No pick-ups today or tomorrow.')}</div>
+          <div className="card"><h2>Deliveries today and tomorrow</h2>{table(d.deliveries, 'delivery', 'No deliveries today or tomorrow.')}</div>
+          <div className="card"><h2>Sold, no pick-up date yet</h2>{table(d.soldNoDate, 'sold', 'Every sold lead has a pick-up date.')}</div>
+          <div className="card"><h2>Ongoing deals</h2><div className="muted" style={{ marginBottom: 8 }}>Most recent activity first.</div>{table(d.deals, 'deal', 'No ongoing deals.')}</div>
+          <div className="card"><h2>Upcoming pick-ups</h2>{table(d.upcoming, 'sold', 'No pick-ups after tomorrow.')}</div>
+          <div className="muted">Today and tomorrow are US Eastern dates.</div>
+        </>
+      )}
+    </>
+  );
+}
