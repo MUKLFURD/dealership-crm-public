@@ -54,6 +54,11 @@ export class LeadsService {
     return l ?? null;
   }
 
+  async getMany(ids: string[]): Promise<Lead[]> {
+    if (!ids.length) return [];
+    return this.sql<Lead[]>`select * from leads where id in ${this.sql(ids)}`;
+  }
+
   async getForUser(user: User, id: string): Promise<Lead> {
     const lead = await this.get(id);
     if (!lead || !(await this.core.canAccessProject(user, lead.project_id))) throw notFound('Lead not found');

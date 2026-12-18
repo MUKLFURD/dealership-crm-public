@@ -4,7 +4,7 @@ import type { EventBus } from '../../shared/events.js';
 import type { SecretBox } from '../../shared/crypto.js';
 import type { LeadsService, Lead } from '../leads/service.js';
 import type { MailTransport, IncomingMail } from './transport.js';
-import { badRequest } from '../../shared/errors.js';
+import { badRequest, HttpError } from '../../shared/errors.js';
 import { normalizeEmail } from '../../shared/phone.js';
 
 export interface MailboxInput {
@@ -137,11 +137,17 @@ export class EmailService {
     const pixel = openToken
       ? `<img src="${this.publicUrl.replace(/\/$/, '')}/api/o/${openToken}.gif" width="1" height="1" alt="" style="display:block;border:0;width:1px;height:1px">` : '';
     const html = sig?.html || pixel ? textToHtml(msg.text.trim()) + (sig?.html ? `<br>${sig.html}` : sig?.text.trim() ? `<br>${textToHtml(sig.text.trim())}` : '') + pixel : undefined;
-    const { messageId } = await this.transport.send(this.smtp(r), {
-      // a copy to the project's own mailbox, so every email sent from the CRM is there too
-      from, to: lead.email, bcc: r.email, subject: msg.subject, text, html, inReplyTo, references,
-      attachments: files.map((f) => ({ filename: f.filename, content: f.content, contentType: f.contentType })),
-    });
+    let messageId: string;
+    try {
+      ({ messageId } = await this.transport.send(this.smtp(r), {
+        // a copy to the project's own mailbox, so every email sent from the CRM is there too
+        from, to: lead.email, bcc: r.email, subject: msg.subject, text, html, inReplyTo, references,
+        attachments: files.map((f) => ({ filename: f.filename, content: f.content, contentType: f.contentType })),
+      }));
+    } catch (e) {
+      // show the mail server's reason instead of a generic error, so the user can fix the mailbox settings
+      throw new HttpError(502, `The email could not be sent: ${(e as Error).message || 'mail server error'}`);
+    }
     const [email] = await this.sql<Email[]>`insert into emails (project_id, lead_id, direction, message_id, in_reply_to,
         refs, from_addr, to_addrs, subject, text_body, sent_by, open_token, attachments)
       values (${lead.project_id}, ${lead.id}, 'out', ${messageId}, ${inReplyTo ?? null}, ${references ?? ''},

@@ -12,6 +12,7 @@ import ClockStrip from './components/ClockStrip';
 import WeatherWidget from './components/WeatherWidget';
 import Attention, { attentionCount } from './pages/Attention';
 import Potential from './pages/Potential';
+import SendQueue from './pages/SendQueue';
 import Helper from './pages/Helper';
 
 export default function App() {
@@ -33,12 +34,15 @@ export default function App() {
   const location = useLocation();
   const [attention, setAttention] = useState(0);
   const [potential, setPotential] = useState(0);
+  const [queued, setQueued] = useState(0);
   const [sideHidden, setSideHidden] = useState(() => localStorage.getItem('crm_side_hidden') === '1');
   const toggleSide = () => setSideHidden((h) => { localStorage.setItem('crm_side_hidden', h ? '0' : '1'); return !h; });
   const signedIn = state !== 'loading' && !!state?.user;
+  const isAdminNow = state !== 'loading' && state?.user.role === 'admin';
   useEffect(() => {
     if (!signedIn) return;
     get('/api/leads?status=potential&limit=1').then((r) => setPotential(r.total)).catch(() => {});
+    get(`/api/drafts/queue${isAdminNow ? '' : '?mine=1'}`).then((r) => setQueued(r.total)).catch(() => {});
   }, [signedIn, location.pathname]);
   const isAdmin = state !== 'loading' && state?.user.role === 'admin';
   useEffect(() => {
@@ -79,6 +83,7 @@ export default function App() {
           )}
           <nav className="nav">
             <NavLink to="/leads">Leads</NavLink>
+            <NavLink to="/send">Send queue{queued > 0 && <span className="nav-badge nav-badge-blue">{queued}</span>}</NavLink>
             <NavLink to="/potential">Potential{potential > 0 && <span className="nav-badge nav-badge-soft">{potential}</span>}</NavLink>
             {projectId && <NavLink to={`/projects/${projectId}`}>Project settings</NavLink>}
             <NavLink to="/projects" end>All projects</NavLink>
@@ -105,6 +110,7 @@ export default function App() {
             <Route path="/leads" element={<Leads />} />
             <Route path="/leads/:id" element={<LeadDetail />} />
             <Route path="/potential" element={<Potential />} />
+            <Route path="/send" element={<SendQueue />} />
             <Route path="/projects" element={<Projects />} />
             <Route path="/projects/:id" element={<ProjectSettings />} />
             <Route path="/helper" element={<Helper />} />
