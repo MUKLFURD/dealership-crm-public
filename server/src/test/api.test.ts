@@ -268,7 +268,8 @@ describe('global settings', () => {
     await s.call(s.adminAuth, 'POST', `/api/projects/${p1.id}/cars`, { year: 2022, make: 'Honda', model: 'Civic', trim: 'EX', price: 21500, color: 'Blue', stock_number: 'H22', engine: '2.0L I4', warranty: '90 days powertrain' });
     await s.call(u.auth, 'PUT', `/api/projects/${p1.id}/policies`, { trade_in: 'We take trade-ins of any make', apr: 'from 4.9%' });
     await s.call(s.adminAuth, 'PUT', '/api/admin/ai', { provider: 'claude', apiKey: 'sk-test' });
-    expect((await s.call(u.auth, 'PUT', '/api/ai/global-instructions', {
+    expect((await s.call(u.auth, 'PUT', '/api/ai/global-instructions', { instructions: 'x' })).status).toBe(403); // admins only
+    expect((await s.call(s.adminAuth, 'PUT', '/api/ai/global-instructions', {
       instructions: 'Hi [customer first name] ([Customer Location], ZIP [customer destination postal code]). [year] [car] [trim], [price], engine [engine]. Warranty: [confirmed warranty information]. Trade-in: [confirmed trade-in policy]. APR [financing APR]. Call [dealership phone], [dealership street address], [dealership city]. From [salesperson name], [salesperson title]. Shipping: [confirmed shipping policy]. Keep [1] as is. Old {{first_name}}.',
     })).status).toBe(200);
     const names = (await s.call(u.auth, 'GET', '/api/ai/variables')).body.variables.map((v: any) => v.name);
@@ -322,6 +323,21 @@ describe('global settings', () => {
     expect(mail.html).toContain('<b>Main St Motors</b> · GM · One Motors &lt;&amp;&gt;');
     const after = (await s.call(s.adminAuth, 'GET', `/api/projects/${p.id}/signature`)).body;
     for (const o of after.options) { expect(o.html).toContain('sales@mainst.test'); expect(o.html).not.toContain('admin@test.com'); }
+    // each ready-made one can be edited; empty lines drop out, and an empty edit goes back to the default
+    const ed = (await s.call(s.adminAuth, 'PUT', `/api/projects/${p.id}/signature`, { style: 'formal', edits: { formal: 'Best regards,\n[salesperson name]\n---\n[dealership name]\nCell: [dealership phone]\nFax: [shipping policy]\n[confirmed shipping policy]' } })).body;
+    const formal = ed.options.find((o: any) => o.style === 'formal');
+    expect(formal.edited).toBe(true);
+    expect(formal.html).toContain('Best regards,');
+    expect(formal.html).toContain('Cell: <a href="tel:2145550100"');
+    expect(formal.html).toContain('Fax: [shipping policy]'); // unknown brackets are left as typed
+    expect(ed.options.find((o: any) => o.style === 'simple').edited).toBe(false);
+    await s.call(s.adminAuth, 'POST', `/api/leads/${lead.id}/emails`, { subject: 'Hi', text: 'Hello' });
+    expect(s.transport.sent.at(-1)!.text).toBe('Hello\n\nBest regards,\nMain St Motors\n—\nOne Motors <&>\nCell: (214) 555-0100\nFax: [shipping policy]\n\nPrices exclude tax.');
+    const prev = (await s.call(s.adminAuth, 'POST', `/api/projects/${p.id}/signature/preview`, { style: 'accent', lines: 'Hi from [dealership name]' })).body;
+    expect(prev.text).toContain('Hi from One Motors <&>');
+    const reset = (await s.call(s.adminAuth, 'PUT', `/api/projects/${p.id}/signature`, { style: 'formal', edits: { formal: '' } })).body;
+    expect(reset.options.find((o: any) => o.style === 'formal').edited).toBe(false);
+    expect((await s.call(s.adminAuth, 'PUT', `/api/projects/${p.id}/signature`, { style: 'formal', edits: { fancy: 'x' } })).status).toBe(400);
     // a sender name equal to the dealership name is not shown twice
     await s.call(s.adminAuth, 'PATCH', `/api/projects/${p.id}`, { dealership: 'Main St Motors' });
     const same = (await s.call(s.adminAuth, 'GET', `/api/projects/${p.id}/signature`)).body.options.find((o: any) => o.style === 'compact');

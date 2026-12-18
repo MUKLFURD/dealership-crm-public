@@ -1,91 +1,137 @@
-import { fillVariables } from './variables.js';
+import { VARIABLES, varKey } from './variables.js';
 
-/** Four ready-made signatures built from the project's details and mailbox (sender name and email), plus "custom". */
+/**
+ * Four ready-made signatures, plus "custom". Each ready-made one is a look (fonts, colors, accent bar)
+ * applied to editable lines of text with [variables]. A project can change the lines of any of them.
+ */
 export const SIGNATURE_STYLES = [
   { style: 'simple', label: 'Simple' },
   { style: 'accent', label: 'Accent bar' },
   { style: 'compact', label: 'Compact' },
   { style: 'formal', label: 'Formal' },
 ] as const;
-export type SignatureStyle = (typeof SIGNATURE_STYLES)[number]['style'] | 'custom';
+export type ReadyStyle = (typeof SIGNATURE_STYLES)[number]['style'];
+export type SignatureStyle = ReadyStyle | 'custom';
 export const isStyle = (s: string): s is SignatureStyle => s === 'custom' || SIGNATURE_STYLES.some((x) => x.style === s);
+export const isReady = (s: string): s is ReadyStyle => SIGNATURE_STYLES.some((x) => x.style === s);
+
+const ADDRESS = '[dealership street address], [dealership city], [dealership state or region] [dealership postal code]';
+/** The starting lines of each ready-made signature. "---" is a divider line. */
+export const DEFAULT_LINES: Record<ReadyStyle, string> = {
+  simple: ['[salesperson name]', '[salesperson title], [dealership name]', '[dealership phone] · [salesperson email]', '[dealership website]'].join('\n'),
+  accent: ['[salesperson name]', '[salesperson title]', '[dealership name]', '[dealership phone] | [salesperson email]', '[dealership website]', ADDRESS].join('\n'),
+  compact: ['[salesperson name] · [salesperson title] · [dealership name]', '[dealership phone] · [salesperson email] · [dealership website]'].join('\n'),
+  formal: ['[salesperson name]', '[salesperson title]', '---', '[dealership name]', ADDRESS, 'Phone: [dealership phone]', 'Email: [salesperson email]', '[dealership website]'].join('\n'),
+};
 
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const FONT = 'font-family:Arial,Helvetica,sans-serif;';
 const GREY = '#6b7280';
+const BLUE = '#1d4ed8';
+const KNOWN = new Set(VARIABLES.map((v) => varKey(v.name)));
+const SEP = /^[\s,|·•\-–—:;/]+|[\s,|·•\-–—:;/]+$/g;
 
-/** values are keyed by lower-case variable name, e.g. 'salesperson name'. */
-export function renderSignature(style: SignatureStyle, values: Record<string, string>, custom = ''): { text: string; html: string } {
+/**
+ * Fills one line. A line whose [variables] are all empty is dropped (null), so "Phone: [dealership phone]"
+ * disappears when there is no phone. Separators left dangling by an empty variable are tidied away.
+ */
+function fillLine(line: string, values: Record<string, string>): string | null {
+  let vars = 0, filled = 0;
+  const out = line.replace(/\[([^\]\n]{1,60})\]/g, (all, name: string) => {
+    const key = varKey(name);
+    if (!KNOWN.has(key)) return all;
+    vars++;
+    const v = (values[key] ?? '').trim();
+    if (v) filled++;
+    return v;
+  });
+  if (vars === 0) return out.trim() || null; // plain text is kept exactly as typed
+  if (filled === 0) return null;
+  const tidy = out.replace(/\s*([,|·•])\s*(?:[,|·•]\s*)+/g, ' $1 ').replace(/\s+,/g, ',').replace(/ {2,}/g, ' ').replace(SEP, '').trim();
+  // keep a leading label like "Phone:" only if something follows it
+  if (/^[^:]{1,20}:$/.test(tidy)) return null;
+  return tidy || null;
+}
+
+/** Turns the phone, email and website inside a line into links; escapes everything else. */
+function linkify(line: string, links: { text: string; href: string; color?: string }[]) {
+  const parts: { s: string; link?: { href: string; color?: string } }[] = [{ s: line }];
+  for (const l of links.filter((x) => x.text)) {
+    for (let i = 0; i < parts.length; i++) {
+      const p = parts[i];
+      if (p.link) continue;
+      const at = p.s.indexOf(l.text);
+      if (at < 0) continue;
+      parts.splice(i, 1, { s: p.s.slice(0, at) }, { s: l.text, link: l }, { s: p.s.slice(at + l.text.length) });
+      i++;
+    }
+  }
+  return parts.map((p) => p.link
+    ? `<a href="${esc(p.link.href)}" style="color:${p.link.color ?? 'inherit'};text-decoration:none">${esc(p.s)}</a>` : esc(p.s)).join('');
+}
+
+/**
+ * values are keyed by lower-case variable name, e.g. 'salesperson name'.
+ * lines: the project's edited lines for this style ('' = the default ones). For 'custom' they are the whole signature.
+ */
+export function renderSignature(style: SignatureStyle, valuesIn: Record<string, string>, lines = ''): { text: string; html: string } {
+  const values = { ...valuesIn };
   const v = (k: string) => (values[k] ?? '').trim();
-  const dealer = v('dealership name'), phone = v('dealership phone'), site = v('dealership website');
   // the mailbox sender name is often the dealership's own name; don't show it twice
-  const rawName = v('salesperson name'), name = rawName.toLowerCase() === dealer.toLowerCase() ? '' : rawName;
-  const title = v('salesperson title'), email = v('salesperson email');
-  const cityLine = [v('dealership city'), [v('dealership state or region'), v('dealership postal code')].filter(Boolean).join(' ')].filter(Boolean).join(', ');
-  const address = [v('dealership street address'), cityLine].filter(Boolean).join(', ');
-  const disclaimer = v('email disclaimer');
-  const href = site && !/^https?:\/\//i.test(site) ? `https://${site}` : site;
+  if (v('salesperson name').toLowerCase() === v('dealership name').toLowerCase()) values['salesperson name'] = '';
+  const site = v('dealership website');
   const siteLabel = site.replace(/^https?:\/\//i, '').replace(/\/$/, '');
-  const link = (url: string, label: string, color = '#1d4ed8') => `<a href="${esc(url)}" style="color:${color};text-decoration:none">${esc(label)}</a>`;
-  const phoneLink = phone ? link(`tel:${phone.replace(/[^\d+]/g, '')}`, phone, 'inherit') : '';
-  const emailLink = email ? link(`mailto:${email}`, email, 'inherit') : '';
-  const siteLink = site ? link(href, siteLabel) : '';
+  values['dealership website'] = siteLabel;
+  const href = site && !/^https?:\/\//i.test(site) ? `https://${site}` : site;
+  const phone = v('dealership phone'), email = v('salesperson email');
+  const links = [
+    { text: siteLabel, href, color: BLUE },
+    { text: phone, href: `tel:${phone.replace(/[^\d+]/g, '')}` },
+    { text: email, href: `mailto:${email}` },
+  ];
+  const disclaimer = v('email disclaimer');
   const disclaimerHtml = disclaimer
     ? `<div style="${FONT}font-size:11px;line-height:1.4;color:#9ca3af;margin-top:12px;max-width:560px">${esc(disclaimer).replace(/\r?\n/g, '<br>')}</div>` : '';
-  const join = (parts: string[], sep: string) => parts.filter(Boolean).join(sep);
-  const textLines = (lines: string[]) => [...lines.filter(Boolean), ...(disclaimer ? ['', disclaimer] : [])].join('\n');
 
-  if (style === 'custom') {
-    const text = fillVariables(custom, values).replace(/\[[^\]\n]{1,60}\]/g, '').trim();
-    return { text, html: text ? `<div style="${FONT}font-size:14px;line-height:1.5;color:#111827">${esc(text).replace(/\r?\n/g, '<br>')}</div>` : '' };
-  }
-  if (style === 'compact') {
-    const top = join([name && `<b>${esc(name)}</b>`, esc(title), esc(dealer)], ' · ');
-    const bottom = join([phoneLink, emailLink, siteLink], ' · ');
-    return {
-      text: textLines([join([name, title, dealer], ' · '), join([phone, email, siteLabel], ' · ')]),
-      html: `<div style="${FONT}font-size:13px;line-height:1.5;color:#111827">${top}${bottom ? `<br><span style="color:${GREY}">${bottom}</span>` : ''}</div>${disclaimerHtml}`,
-    };
-  }
-  if (style === 'accent') {
-    const rows = [
-      name && `<div style="font-size:15px;font-weight:bold;color:#111827">${esc(name)}</div>`,
-      title && `<div style="color:${GREY}">${esc(title)}</div>`,
-      dealer && `<div style="font-weight:bold;color:#1d4ed8;margin-top:4px">${esc(dealer)}</div>`,
-      (phone || email) && `<div>${join([phoneLink, emailLink], ' &nbsp;|&nbsp; ')}</div>`,
-      siteLink && `<div>${siteLink}</div>`,
-      address && `<div style="color:${GREY}">${esc(address)}</div>`,
-    ].filter(Boolean).join('');
-    return {
-      text: textLines([name, title, dealer, join([phone, email], ' | '), siteLabel, address]),
-      html: `<table cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse"><tr><td style="border-left:3px solid #1d4ed8;padding:2px 0 2px 12px;${FONT}font-size:13px;line-height:1.5;color:#374151">${rows}</td></tr></table>${disclaimerHtml}`,
-    };
-  }
-  if (style === 'formal') {
-    const rows = [
-      name && `<div style="font-size:15px;font-weight:bold;color:#111827">${esc(name)}</div>`,
-      title && `<div style="color:${GREY}">${esc(title)}</div>`,
-      `<div style="border-top:1px solid #e5e7eb;margin:8px 0;width:240px"></div>`,
-      dealer && `<div style="font-weight:bold;color:#111827">${esc(dealer)}</div>`,
-      address && `<div style="color:${GREY}">${esc(address)}</div>`,
-      phone && `<div>Phone: ${phoneLink}</div>`,
-      email && `<div>Email: ${emailLink}</div>`,
-      siteLink && `<div>${siteLink}</div>`,
-    ].filter(Boolean).join('');
-    return {
-      text: textLines([name, title, '—', dealer, address, phone && `Phone: ${phone}`, email && `Email: ${email}`, siteLabel]),
-      html: `<div style="${FONT}font-size:13px;line-height:1.5;color:#374151">${rows}</div>${disclaimerHtml}`,
-    };
-  }
-  // simple
-  const rows = [
-    name && `<div style="font-weight:bold;color:#111827">${esc(name)}</div>`,
-    (title || dealer) && `<div>${join([esc(title), esc(dealer)], ', ')}</div>`,
-    (phone || email) && `<div>${join([phoneLink, emailLink], ' · ')}</div>`,
-    siteLink && `<div>${siteLink}</div>`,
-  ].filter(Boolean).join('');
-  return {
-    text: textLines([name, join([title, dealer], ', '), join([phone, email], ' · '), siteLabel]),
-    html: `<div style="${FONT}font-size:13px;line-height:1.5;color:#374151">${rows}</div>${disclaimerHtml}`,
+  const source = (lines.trim() ? lines : style === 'custom' ? '' : DEFAULT_LINES[style]).replace(/\r/g, '');
+  // a line's look comes from what it holds, not where it is: the name line is bold, the title line grey, the dealership line stands out
+  const roleOf = (tpl: string) => {
+    const k = (tpl.match(/\[([^\]\n]{1,60})\]/g) ?? []).map((m) => varKey(m.slice(1, -1)));
+    if (k.includes('salesperson name')) return 'name';
+    if (k.length === 1 && k[0] === 'salesperson title') return 'title';
+    if (k.length === 1 && k[0] === 'dealership name') return 'dealer';
+    return '';
   };
+  const filledRows = source.split('\n').map((l) => (l.trim() === '---'
+    ? { t: '---', role: '' } : { t: fillLine(l, values), role: roleOf(l) })).filter((r): r is { t: string; role: string } => r.t !== null);
+  // no divider at the start or end, and never two in a row
+  const kept = filledRows.filter((r, i, a) => r.t !== '---' || (i > 0 && i < a.length - 1 && a[i - 1].t !== '---'));
+  const rows = kept.map((r) => r.t);
+  if (!rows.length) return { text: '', html: '' };
+
+  const text = [...rows.map((l) => (l === '---' ? '—' : l)), ...(disclaimer && style !== 'custom' ? ['', disclaimer] : [])].join('\n');
+  const row = (l: string, i: number) => {
+    if (l === '---') return `<div style="border-top:1px solid #e5e7eb;margin:8px 0;width:240px"></div>`;
+    const role = kept[i].role;
+    const html = linkify(l, links);
+    if (style === 'custom') return `<div>${html}</div>`;
+    if (style === 'compact') {
+      if (role !== 'name') return `<span style="color:${GREY}">${html}</span>`;
+      const cut = l.indexOf(' · ');
+      return cut > 0 ? `<b>${linkify(l.slice(0, cut), links)}</b>${linkify(l.slice(cut), links)}` : `<b>${html}</b>`;
+    }
+    if (role === 'name') return `<div style="font-weight:bold;color:#111827${style === 'simple' ? '' : ';font-size:15px'}">${html}</div>`;
+    if (role === 'title' && (style === 'accent' || style === 'formal')) return `<div style="color:${GREY}">${html}</div>`;
+    if (role === 'dealer' && style === 'accent') return `<div style="font-weight:bold;color:${BLUE};margin-top:4px">${html}</div>`;
+    if (role === 'dealer' && style === 'formal') return `<div style="font-weight:bold;color:#111827">${html}</div>`;
+    return `<div>${html}</div>`;
+  };
+  const body = style === 'compact' ? rows.map(row).join('<br>') : rows.map(row).join('');
+
+  if (style === 'custom') return { text, html: `<div style="${FONT}font-size:14px;line-height:1.5;color:#111827">${body}</div>` };
+  if (style === 'compact') return { text, html: `<div style="${FONT}font-size:13px;line-height:1.5;color:#111827">${body}</div>${disclaimerHtml}` };
+  if (style === 'accent') {
+    return { text, html: `<table cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse"><tr><td style="border-left:3px solid ${BLUE};padding:2px 0 2px 12px;${FONT}font-size:13px;line-height:1.5;color:#374151">${body}</td></tr></table>${disclaimerHtml}` };
+  }
+  return { text, html: `<div style="${FONT}font-size:13px;line-height:1.5;color:#374151">${body}</div>${disclaimerHtml}` };
 }

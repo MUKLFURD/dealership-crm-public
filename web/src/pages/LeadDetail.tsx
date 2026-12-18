@@ -151,8 +151,7 @@ export default function LeadDetail() {
               <div className="ckv">
                 <Row label="Email" value={lead.email ?? ''} copy />
                 <Row label="Phone" value={formatPhone(lead.phone)} copy />
-                {area && <Row label="State" value={area.stateName} />}
-                {area && <><span className="k">Local time</span><span className="v"><span style={{ width: 22, flex: 'none' }} /><span className="t"><LocalTime tz={area.timeZone} /></span></span></>}
+                {area && <><span className="k">State</span><span className="v"><span style={{ width: 22, flex: 'none' }} /><span className="t">{area.stateName} <span className="muted">|</span> <LocalTime tz={area.timeZone} /></span></span></>}
                 <Row label="Vehicle" value={lead.vehicle_interest} copy />
                 {lastMessage && <><span className="k">Message</span><span className="v"><span style={{ width: 22, flex: 'none' }} /><span className="t lead-msg">{lastMessage}</span></span></>}
                 {lead.postal_code && <Row label="Destination ZIP" value={lead.postal_code} copy />}

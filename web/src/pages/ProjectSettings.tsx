@@ -42,6 +42,7 @@ function Saved({ msg, err }: { msg: string; err: string }) {
 }
 
 function GuideTab({ id }: { id: string }) {
+  const { user } = useSession();
   const [g, setG] = useState<{ guide: string; auto_first_draft: boolean; auto_reply_draft: boolean } | null>(null);
   const [msg, setMsg] = useState(''); const [err, setErr] = useState('');
   useEffect(() => { get(`/api/projects/${id}/ai-guide`).then((r) => setG(r.guide)); }, [id]);
@@ -52,7 +53,7 @@ function GuideTab({ id }: { id: string }) {
   };
   return (
     <>
-    <GlobalInstructions />
+    {user.role === 'admin' && <GlobalInstructions />}
     <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
       <div><h2 style={{ margin: 0 }}>AI email guide for this project</h2>
         <div className="muted">Everything the AI should know when it writes for this project: tone, hours, offers you are allowed to mention, what to always or never say, how to push for an appointment. Put the phone number and hours here; the AI uses them wherever the instructions or templates ask.</div></div>
@@ -89,37 +90,76 @@ function GlobalInstructions() {
   );
 }
 
+interface SigOption { style: string; label: string; html: string; lines: string; default_lines: string; edited: boolean }
+
 function SignatureTab({ id }: { id: string }) {
-  const [d, setD] = useState<{ style: string; body: string; options: { style: string; label: string; html: string }[]; custom_html: string } | null>(null);
+  const [d, setD] = useState<{ style: string; body: string; options: SigOption[]; custom_html: string } | null>(null);
   const [style, setStyle] = useState('simple');
   const [body, setBody] = useState('');
+  const [lines, setLines] = useState<Record<string, string>>({});
+  const [previews, setPreviews] = useState<Record<string, string>>({});
+  const [editing, setEditing] = useState<string | null>(null);
   const [msg, setMsg] = useState(''); const [err, setErr] = useState('');
-  const apply = (r: any) => { setD(r); setStyle(r.style); setBody(r.body); };
+  const apply = (r: any) => {
+    setD(r); setStyle(r.style); setBody(r.body); setEditing(null);
+    setLines(Object.fromEntries(r.options.map((o: SigOption) => [o.style, o.lines])));
+    setPreviews(Object.fromEntries(r.options.map((o: SigOption) => [o.style, o.html])));
+  };
   useEffect(() => { get(`/api/projects/${id}/signature`).then(apply); }, [id]);
+  // live preview of the one being edited
+  useEffect(() => {
+    if (!editing) return;
+    const t = setTimeout(() => {
+      api('POST', `/api/projects/${id}/signature/preview`, { style: editing, lines: lines[editing] ?? '' })
+        .then((r) => setPreviews((p) => ({ ...p, [editing]: r.html }))).catch(() => {});
+    }, 300);
+    return () => clearTimeout(t);
+  }, [editing, lines, id]);
   if (!d) return null;
+  const changed = d.options.filter((o) => (lines[o.style] ?? '') !== o.lines);
   const save = async () => {
     setMsg(''); setErr('');
-    try { apply(await api('PUT', `/api/projects/${id}/signature`, { style, body })); setMsg('Saved'); } catch (e) { setErr((e as Error).message); }
+    const edits = Object.fromEntries(changed.map((o) => [o.style, lines[o.style] ?? '']));
+    try { apply(await api('PUT', `/api/projects/${id}/signature`, { style, body, edits })); setMsg('Saved'); } catch (e) { setErr((e as Error).message); }
   };
   return (
     <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
       <div><h2 style={{ margin: 0 }}>Signature</h2>
         <div className="muted">Added under every email sent from this project. The ready-made ones use only this project's details: dealership, phone,
-          website, address and disclaimer (General tab), and the sender name and email from the Mailbox tab. The sender's title is added if set in Admin → Members.</div></div>
+          website, address and disclaimer (General tab), and the sender name and email from the Mailbox tab. The sender's title is added if set in Admin → Members.
+          Click Edit on any of them to change its lines; a line whose [variables] are all empty is left out.</div></div>
       <div className="sig-grid">
-        {d.options.map((o) => (
-          <label key={o.style} className={`sig-option${style === o.style ? ' on' : ''}`}>
-            <div className="row"><input type="radio" name="sig" style={{ height: 'auto' }} checked={style === o.style} onChange={() => setStyle(o.style)} /> <b>{o.label}</b></div>
-            <div className="sig-preview" dangerouslySetInnerHTML={{ __html: o.html }} />
-          </label>
-        ))}
+        {d.options.map((o) => {
+          const isEditing = editing === o.style;
+          const isEdited = (lines[o.style] ?? '').trim() !== o.default_lines.trim();
+          return (
+            <div key={o.style} className={`sig-option${style === o.style ? ' on' : ''}`}>
+              <div className="row">
+                <label className="row" style={{ cursor: 'pointer' }}><input type="radio" name="sig" style={{ height: 'auto' }} checked={style === o.style} onChange={() => setStyle(o.style)} /> <b>{o.label}</b></label>
+                {isEdited && <span className="muted" style={{ fontSize: 12 }}>edited</span>}
+                <div className="grow" />
+                <button type="button" className="btn small" onClick={() => { setEditing(isEditing ? null : o.style); setStyle(o.style); }}>{isEditing ? 'Done' : 'Edit'}</button>
+              </div>
+              <div className="sig-preview" dangerouslySetInnerHTML={{ __html: previews[o.style] ?? o.html }} />
+              {isEditing && (
+                <>
+                  <textarea rows={8} value={lines[o.style] ?? ''} onChange={(e) => setLines({ ...lines, [o.style]: e.target.value })} style={{ fontFamily: 'ui-monospace, Menlo, monospace', fontSize: 12 }} />
+                  <div className="row muted" style={{ fontSize: 12 }}>One line each. Use [variables]; "---" draws a divider.
+                    <div className="grow" />{isEdited && <button type="button" className="btn small" onClick={() => setLines({ ...lines, [o.style]: o.default_lines })}>Reset to default</button>}</div>
+                </>
+              )}
+            </div>
+          );
+        })}
         <label className={`sig-option${style === 'custom' ? ' on' : ''}`}>
           <div className="row"><input type="radio" name="sig" style={{ height: 'auto' }} checked={style === 'custom'} onChange={() => setStyle('custom')} /> <b>Write my own</b></div>
           <textarea rows={5} value={body} onChange={(e) => { setBody(e.target.value); setStyle('custom'); }}
             placeholder={'[salesperson name], [salesperson title]\n[dealership name]\n[dealership phone]'} />
         </label>
       </div>
-      <div className="row"><button className="btn primary" onClick={save}>Save signature</button><Saved msg={msg} err={err} /></div>
+      {editing && <VariableHelp />}
+      <div className="row"><button className="btn primary" onClick={save}>Save signature</button><Saved msg={msg} err={err} />
+        {changed.length > 0 && <span className="muted">Unsaved changes</span>}</div>
     </div>
   );
 }
