@@ -14,7 +14,7 @@ export function leadsRoutes(app: FastifyInstance, leads: LeadsService, core: Cor
   app.get('/api/leads', async (req) => {
     const user = requireUser(req);
     const q = parse(z.object({
-      projectId: z.uuid(), status: statusEnum.optional(), assignedTo: z.uuid().optional(),
+      projectId: z.uuid().optional(), status: statusEnum.optional(), assignedTo: z.uuid().optional(),
       q: z.string().max(100).optional(), spam: z.enum(['true', 'false']).optional(),
       limit: z.coerce.number().int().min(1).max(200).optional(), offset: z.coerce.number().int().min(0).optional(),
     }), req.query);

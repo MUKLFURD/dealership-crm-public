@@ -7,6 +7,8 @@ export interface ImapSettings { host: string; port: number; secure: boolean; use
 
 export interface OutgoingMail {
   from: string; to: string; subject: string; text: string;
+  /** Hidden copy, e.g. the project's own mailbox so sent emails show up there too. */
+  bcc?: string;
   /** HTML version, used for open tracking. The text part is always sent too. */
   html?: string;
   inReplyTo?: string; references?: string;
@@ -41,7 +43,7 @@ const imap = (s: ImapSettings) => new ImapFlow({
 export const realTransport: MailTransport = {
   async send(s, mail) {
     const info = await smtp(s).sendMail({
-      from: mail.from, to: mail.to, subject: mail.subject, text: mail.text, html: mail.html,
+      from: mail.from, to: mail.to, bcc: mail.bcc, subject: mail.subject, text: mail.text, html: mail.html,
       inReplyTo: mail.inReplyTo, references: mail.references, attachments: mail.attachments,
     });
     return { messageId: info.messageId };

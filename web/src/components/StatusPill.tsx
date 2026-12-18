@@ -1,5 +1,5 @@
 import type { LeadStatus } from '../api';
-const LABEL: Record<LeadStatus, string> = { new: 'New', working: 'Working', deal: 'Ongoing deal', sold: 'Sold', lost: 'Lost' };
+const LABEL: Record<LeadStatus, string> = { new: 'New', working: 'Working', potential: 'Potential', deal: 'Ongoing deal', sold: 'Sold', lost: 'Lost' };
 export const STATUSES = Object.keys(LABEL) as LeadStatus[];
 export const statusLabel = (s: LeadStatus) => LABEL[s] ?? s;
 export default function StatusPill({ status }: { status: LeadStatus }) {

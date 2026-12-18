@@ -45,6 +45,7 @@ tr.click { cursor: pointer; }
 tr.click:hover td { background: #f9fafb; }
 .pill { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; }
 .s-new { background: #dbeafe; color: #1e40af; } .s-working { background: #fef3c7; color: #92400e; }
+.s-potential { background: #ffedd5; color: #9a3412; }
 .s-deal { background: #ede9fe; color: #5b21b6; } .s-sold { background: #d1fae5; color: #065f46; } .s-lost { background: #f3f4f6; color: #4b5563; }
 .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
 .tabs button { height: 42px; padding: 0 14px; border: 0; background: none; font: inherit; font-size: 14px; cursor: pointer; margin-bottom: -1px; border-bottom: 2px solid transparent; color: var(--muted); }
@@ -104,7 +105,7 @@ tr.click:hover td { background: #f9fafb; }
 .view-toggle { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
 .view-toggle button { all: unset; cursor: pointer; padding: 6px 12px; font-size: 13px; }
 .view-toggle button.on { background: var(--blue-soft); color: var(--blue); font-weight: 600; }
-.board { display: grid; grid-template-columns: repeat(4, minmax(200px, 1fr)); gap: 12px; overflow-x: auto; align-items: start; }
+.board { display: grid; grid-template-columns: repeat(5, minmax(200px, 1fr)); gap: 12px; overflow-x: auto; align-items: start; }
 .board-col { background: #f3f4f6; border-radius: 10px; padding: 8px; display: flex; flex-direction: column; gap: 8px; min-height: 120px; border: 2px dashed transparent; }
 .board-col.over { border-color: #93c5fd; background: #eff6ff; }
 .board-head { display: flex; justify-content: space-between; align-items: center; padding: 2px 4px; }
@@ -168,3 +169,4 @@ tr.click:hover td { background: #f9fafb; }
 .src { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 6px; font-size: 12px; font-weight: 700; cursor: default; }
 .src-request { background: #e0e7ff; color: #3730a3; } .src-email { background: #fef3c7; color: #92400e; } .src-call { background: #d1fae5; color: #065f46; }
 .add-lead { display: flex; flex-direction: column; gap: 12px; }
+.nav-badge-soft { background: #ffedd5; color: #9a3412; }

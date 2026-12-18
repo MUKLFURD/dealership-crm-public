@@ -125,7 +125,8 @@ describe('intake and leads', () => {
     const id = (await s.app.inject({ method: 'POST', url: `/api/intake/${p.intake_token}`, payload: { email: 'z@x.com' } })).json().leadId;
     expect((await s.call(u.auth, 'GET', `/api/leads/${id}`)).status).toBe(404);
     expect((await s.call(u.auth, 'GET', `/api/leads?projectId=${p.id}`)).body.leads).toHaveLength(0);
-    expect((await s.call(u.auth, 'GET', '/api/leads')).status).toBe(400); // always one project at a time
+    // without a project: only leads from projects they belong to (used by the Potential page)
+    expect((await s.call(u.auth, 'GET', '/api/leads')).body.leads).toHaveLength(0);
   });
 
   it('deleting a user hands their open leads to the rotation', async () => {

@@ -4,9 +4,9 @@ import type { CoreService, User } from '../core/service.js';
 import { normalizeEmail, normalizePhone } from '../../shared/phone.js';
 import { badRequest, forbidden, notFound } from '../../shared/errors.js';
 
-export type LeadStatus = 'new' | 'working' | 'deal' | 'sold' | 'lost';
-export const LEAD_STATUSES: LeadStatus[] = ['new', 'working', 'deal', 'sold', 'lost'];
-const OPEN_STATUSES: LeadStatus[] = ['new', 'working', 'deal'];
+export type LeadStatus = 'new' | 'working' | 'potential' | 'deal' | 'sold' | 'lost';
+export const LEAD_STATUSES: LeadStatus[] = ['new', 'working', 'potential', 'deal', 'sold', 'lost'];
+const OPEN_STATUSES: LeadStatus[] = ['new', 'working', 'potential', 'deal'];
 /** "Today" and "tomorrow" for pick-ups and deliveries are US Eastern dates. */
 const BUSINESS_TZ = 'America/New_York';
 
@@ -264,11 +264,12 @@ export class LeadsService {
       : period === 'today'
         ? (await this.sql<{ t: Date }[]>`select ((now() at time zone ${BUSINESS_TZ})::date::timestamp at time zone ${BUSINESS_TZ}) as t`)[0].t
         : new Date(Date.now() - period * 86_400_000);
-    return this.sql<{ project_id: string; received: number; reached: number; answered_phone: number; deal: number; sold: number; lost: number }[]>`
+    return this.sql<{ project_id: string; received: number; reached: number; answered_phone: number; potential: number; deal: number; sold: number; lost: number }[]>`
       select project_id,
         count(*)::int as received,
         count(email_opened_at)::int as reached,
         count(answered_phone_at)::int as answered_phone,
+        count(*) filter (where status = 'potential')::int as potential,
         count(*) filter (where status = 'deal')::int as deal,
         count(*) filter (where status = 'sold')::int as sold,
         count(*) filter (where status = 'lost')::int as lost
