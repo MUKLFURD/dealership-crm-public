@@ -52,7 +52,6 @@ export default function SendQueue() {
     setItems((r) => { const n = r!.filter((_, k) => k !== i); setI((x) => Math.min(x, Math.max(0, n.length - 1))); return n; });
     window.dispatchEvent(new Event('crm:queue-changed'));
   };
-  const skip = () => { if (items && items.length) setI((x) => (x + 1) % items.length); };
 
   const project = (id: string) => projects.find((p) => p.id === id)?.name ?? '';
   const area = cur ? areaInfo(cur.lead.phone) : null;
@@ -116,10 +115,9 @@ export default function SendQueue() {
             </div>
             <EmailComposer key={curKey} lead={cur.lead} draft={cur.draft}
               replyTo={cur.lastIn ? { id: cur.lastIn.id, subject: cur.lastIn.subject } : null}
-              sendLabel="Send & next" compact
+              sendLabel="Send & next"
               onSent={() => { setSentCount((c) => c + 1); drop(); }}
-              onDiscard={() => { if (cur.section === 'first') drop(); }}
-              extra={<button className="btn" onClick={skip} disabled={items!.length < 2}>Skip</button>} />
+              onDiscard={() => { if (cur.section === 'first') drop(); }} />
             {err && <div className="err">{err}</div>}
           </div>
         </div>

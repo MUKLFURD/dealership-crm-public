@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { get, type Draft, type Email, type Lead } from '../api';
 import EmailComposer from './EmailComposer';
+import { EmailThread } from './Timeline';
 
 /** The email box on a lead: the AI draft (or a blank email) in the full editor, sent only when the user clicks Send. */
 export default function DraftPanel({ lead, emails, onSent }: { lead: Lead; emails: Email[]; onSent: () => void }) {
@@ -39,6 +40,12 @@ export default function DraftPanel({ lead, emails, onSent }: { lead: Lead; email
           : <strong>{lastIn ? 'Reply to' : 'Email'} {lead.first_name || 'this lead'}</strong>}
         <span className="muted">to {lead.email}</span>
       </div>
+      {lastIn && (
+        <div>
+          <div className="muted" style={{ fontSize: 12, marginBottom: 4 }}>Their latest email</div>
+          <div className="queue-convo"><EmailThread emails={[lastIn]} /></div>
+        </div>
+      )}
       {draft?.status === 'generating' ? <div className="muted">The AI is writing a draft…</div> : (
         <>
           {draft?.status === 'failed' && <div className="err">The AI could not write a draft: {draft.error}</div>}

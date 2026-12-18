@@ -226,3 +226,25 @@ tr.click:hover td { background: #f9fafb; }
 .ai-row { background: #f5f8ff; border: 1px dashed #bfdbfe; border-radius: 8px; padding: 8px; }
 .btn.clip { position: relative; padding: 0 10px; display: inline-flex; align-items: center; }
 .clip-n { position: absolute; top: -6px; right: -6px; background: var(--blue, #2563eb); color: #fff; font-size: 10px; border-radius: 9px; min-width: 16px; height: 16px; display: inline-flex; align-items: center; justify-content: center; padding: 0 4px; }
+.attach { display: flex; flex-direction: column; gap: 8px; }
+.attach-chip { align-self: flex-start; display: inline-flex; align-items: center; gap: 10px; border: 1px solid var(--line); background: #f9fafb; border-radius: 999px; padding: 4px 12px 4px 6px; font: inherit; font-size: 13px; cursor: pointer; color: inherit; }
+.attach-chip:hover { background: #f3f4f6; }
+.attach-stack { display: inline-flex; }
+.attach-stack img { width: 28px; height: 28px; object-fit: cover; border-radius: 6px; border: 2px solid #fff; box-shadow: 0 0 0 1px var(--line); }
+.attach-stack img + img { margin-left: -12px; }
+
+/* Contact as a table */
+.ckv { gap: 0; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.ckv .k, .ckv .v { padding: 7px 10px; border-bottom: 1px solid var(--line); min-height: 36px; }
+.ckv .k { background: #f9fafb; text-align: left; font-size: 13px; align-self: stretch; display: flex; align-items: center; border-right: 1px solid var(--line); }
+.ckv .v { align-self: stretch; }
+.ckv > :nth-last-child(-n+2) { border-bottom: 0; }
+
+/* Sidebar month calendar */
+.cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 1px; text-align: center; font-size: 11px; margin-top: 4px; }
+.cal-h { color: var(--muted, #6b7280); font-weight: 600; padding-bottom: 2px; }
+.cal-d { padding: 2px 0; border-radius: 5px; font-variant-numeric: tabular-nums; }
+.cal-d.wknd { color: #9ca3af; }
+.cal-d.today { background: var(--blue, #2563eb); color: #fff; font-weight: 700; }
+.ckv .k { padding: 7px 8px; }
+.ckv .v .t { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }

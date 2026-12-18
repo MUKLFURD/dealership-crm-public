@@ -10,6 +10,7 @@ import ProjectSettings from './pages/ProjectSettings';
 import Admin from './pages/Admin';
 import ClockStrip from './components/ClockStrip';
 import WeatherWidget from './components/WeatherWidget';
+import MiniCalendar from './components/MiniCalendar';
 import Attention, { attentionCount } from './pages/Attention';
 import Potential from './pages/Potential';
 import SendQueue from './pages/SendQueue';
@@ -95,6 +96,7 @@ export default function App() {
             {user.role === 'admin' && <NavLink to="/admin">Admin</NavLink>}
           </nav>
           <div className="widgets">
+            <MiniCalendar />
             {projectId && <WeatherWidget projectId={projectId} />}
             <ClockStrip />
           </div>

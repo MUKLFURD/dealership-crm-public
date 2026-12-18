@@ -1,61 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { loadVariables } from './VariableHelp';
 import { api, get, type Draft, type Lead } from '../api';
-import { thumbUrl, photoUrl, type Photo } from './CarPhotos';
-
-interface CarRef { id: string; year: number | null; make: string; model: string; trim: string }
-const carName = (c?: CarRef) => (c ? [c.year, c.make, c.model, c.trim].filter(Boolean).join(' ') : 'Car');
-
-/** Photos going with the email: remove with ×, add from any car in the project. */
-export function PhotoPicker({ projectId, selected, onChange }: { projectId: string; selected: string[]; onChange: (ids: string[]) => void }) {
-  const [photos, setPhotos] = useState<Photo[]>([]);
-  const [cars, setCars] = useState<CarRef[]>([]);
-  const [open, setOpen] = useState(false);
-  useEffect(() => {
-    get(`/api/projects/${projectId}/car-photos`).then((r) => setPhotos(r.photos));
-    get(`/api/projects/${projectId}/cars`).then((r) => setCars(r.cars));
-  }, [projectId]);
-  const chosen = selected.map((id) => photos.find((p) => p.id === id)).filter(Boolean) as Photo[];
-  const mb = chosen.reduce((n, p) => n + p.size_bytes, 0) / 1048576;
-  const byCar = cars.map((c) => ({ car: c, photos: photos.filter((p) => p.car_id === c.id) })).filter((x) => x.photos.length);
-  if (!photos.length && !chosen.length) return null;
-  const toggle = (id: string) => onChange(selected.includes(id) ? selected.filter((x) => x !== id) : [...selected, id]);
-  return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-      <div className="row">
-        <span className="muted">{chosen.length ? `${chosen.length} photo${chosen.length > 1 ? 's' : ''} attached (${mb.toFixed(1)} MB of 10 MB)` : 'No photos attached'}</span>
-        <button className="btn small" onClick={() => setOpen(!open)}>{open ? 'Done' : 'Add photos'}</button>
-      </div>
-      {chosen.length > 0 && (
-        <div className="photos">
-          {chosen.map((p) => (
-            <div key={p.id} className="photo">
-              <a href={photoUrl(p.id)} target="_blank" rel="noreferrer"><img src={thumbUrl(p.id)} alt={p.file_name} /></a>
-              <button className="photo-x" onClick={() => toggle(p.id)} aria-label="Remove photo" title="Remove from this email">×</button>
-            </div>
-          ))}
-        </div>
-      )}
-      {open && byCar.map(({ car, photos: ps }) => (
-        <div key={car.id}>
-          <div className="row" style={{ marginBottom: 6 }}>
-            <strong style={{ fontSize: 13 }}>{carName(car)}</strong>
-            <button className="btn small" onClick={() => onChange([...selected, ...ps.map((p) => p.id).filter((id) => !selected.includes(id))])}>Add all</button>
-          </div>
-          <div className="photos">
-            {ps.map((p) => (
-              <div key={p.id} className={`photo${selected.includes(p.id) ? '' : ' off'}`}>
-                <img src={thumbUrl(p.id)} alt={p.file_name} loading="lazy" />
-                <button className="photo-pick" onClick={() => toggle(p.id)} aria-label={selected.includes(p.id) ? 'Remove photo' : 'Add photo'} />
-                {selected.includes(p.id) && <span className="check">✓</span>}
-              </div>
-            ))}
-          </div>
-        </div>
-      ))}
-    </div>
-  );
-}
+import { thumbUrl, photoUrl } from './CarPhotos';
 
 interface Upload { id: string; file_name: string; size_bytes: number }
 interface TemplateRef { id: string; name: string }
@@ -68,10 +14,11 @@ const SIZES = [{ v: '2', label: 'Small' }, { v: '3', label: 'Normal' }, { v: '4'
 
 /**
  * The email editor, the same on a lead and in the Send queue: subject, formatted text, insert a template at the cursor,
- * ask the AI to write or change it, car photos and pictures from the computer, the signature, and Send.
+ * ask the AI to write or change it, the car photos a first email starts with (removable), pictures from the computer
+ * (paper clip), Send and Discard. The signature is not shown; the server adds it when sending.
  * Nothing is sent until the user clicks Send.
  */
-export default function EmailComposer({ lead, draft, replyTo, sendLabel = 'Send', onSent, onDiscard, onDraft, extra, compact = false }: {
+export default function EmailComposer({ lead, draft, replyTo, sendLabel = 'Send', onSent, onDiscard, onDraft }: {
   lead: Lead;
   /** The AI draft being edited, or null for an email typed from scratch. */
   draft: Draft | null;
@@ -82,18 +29,14 @@ export default function EmailComposer({ lead, draft, replyTo, sendLabel = 'Send'
   onDiscard?: () => void;
   /** The AI wrote a new version (a new draft). */
   onDraft?: (d: Draft) => void;
-  /** More buttons next to Send. */
-  extra?: ReactNode;
-  /** Send queue: no signature preview, no car photo picker (the photos a first email has stay, removable), paper clip next to Send. */
-  compact?: boolean;
 }) {
   const reSubject = replyTo ? (/^re:/i.test(replyTo.subject) ? replyTo.subject : `Re: ${replyTo.subject}`) : '';
   const [draftId, setDraftId] = useState<string | null>(draft?.status === 'ready' ? draft.id : null);
   const [subject, setSubject] = useState(draft?.subject || reSubject);
   const [photoIds, setPhotoIds] = useState<string[]>(draft?.photo_ids ?? []);
   const [uploads, setUploads] = useState<Upload[]>([]);
+  const [showAttach, setShowAttach] = useState(false);
   const [templates, setTemplates] = useState<TemplateRef[]>([]);
-  const [signature, setSignature] = useState('');
   const [known, setKnown] = useState<string[]>([]);
   const [instructions, setInstructions] = useState('');
   const [busy, setBusy] = useState<'' | 'ai' | 'send' | 'upload' | 'tpl'>('');
@@ -111,9 +54,10 @@ export default function EmailComposer({ lead, draft, replyTo, sendLabel = 'Send'
     loadVariables().then((v) => setKnown(v.map((x) => x.name.toLowerCase())));
     get(`/api/projects/${lead.project_id}/templates`).then((r) => setTemplates(r.templates)).catch(() => {});
     get(`/api/leads/${lead.id}/drafts`).then((r) => {
-      setSignature(r.signature_html || r.signature || '');
       // a first email typed by hand starts with the car's photos too
-      if (!draft && !replyTo && r.first_photo_ids?.length) setPhotoIds((cur) => (cur.length ? cur : r.first_photo_ids));
+      // (also an older first-email draft that was written before its car had photos)
+      const firstEmail = !replyTo && (!draft || (draft.kind === 'first' && !draft.photo_ids?.length));
+      if (firstEmail && r.first_photo_ids?.length) setPhotoIds((cur) => (cur.length ? cur : r.first_photo_ids));
     }).catch(() => {});
   }, [lead.id, lead.project_id]);
 
@@ -258,43 +202,37 @@ export default function EmailComposer({ lead, draft, replyTo, sendLabel = 'Send'
         <button className="btn" onClick={askAi} disabled={!!busy}>{busy === 'ai' ? 'Writing…' : hasText ? 'Change with AI' : 'Write with AI'}</button>
       </div>
 
-      {compact ? (photoIds.length > 0 || uploads.length > 0) && (
-        <div className="photos">
-          {photoIds.map((id) => (
-            <div key={id} className="photo" title="Car photo">
-              <a href={photoUrl(id)} target="_blank" rel="noreferrer"><img src={thumbUrl(id)} alt="Car photo" /></a>
-              <button className="photo-x" onClick={() => setPhotoIds((x) => x.filter((y) => y !== id))} aria-label="Remove photo" title="Remove from this email">×</button>
+      {(photoIds.length > 0 || uploads.length > 0) && (
+        <div className="attach">
+          <button type="button" className="attach-chip" onClick={() => setShowAttach(!showAttach)} title={showAttach ? 'Hide' : 'See or remove pictures'}>
+            <span className="attach-stack">
+              {[...photoIds.map((id) => thumbUrl(id)), ...uploads.map((u) => `/api/uploads/${u.id}`)].slice(0, 3).map((src, k) => <img key={k} src={src} alt="" />)}
+            </span>
+            <span>📎 {photoIds.length + uploads.length} picture{photoIds.length + uploads.length === 1 ? '' : 's'} attached</span>
+            <span className="muted">{showAttach ? 'Hide' : 'Show'}</span>
+          </button>
+          {showAttach && (
+            <div className="photos">
+              {photoIds.map((id) => (
+                <div key={id} className="photo" title="Car photo">
+                  <a href={photoUrl(id)} target="_blank" rel="noreferrer"><img src={thumbUrl(id)} alt="Car photo" /></a>
+                  <button className="photo-x" onClick={() => setPhotoIds((x) => x.filter((y) => y !== id))} aria-label="Remove photo" title="Remove from this email">×</button>
+                </div>
+              ))}
+              {uploadThumbs}
             </div>
-          ))}
-          {uploadThumbs}
+          )}
         </div>
-      ) : (
-        <>
-          <PhotoPicker projectId={lead.project_id} selected={photoIds} onChange={setPhotoIds} />
-          <div className="row">
-            <button className="btn small" onClick={() => fileInput.current?.click()} disabled={!!busy}>{busy === 'upload' ? 'Uploading…' : 'Upload pictures'}</button>
-            <span className="muted" style={{ fontSize: 12 }}>From your computer, for this email only</span>
-          </div>
-          {uploads.length > 0 && <div className="photos">{uploadThumbs}</div>}
-        </>
       )}
       <input ref={fileInput} type="file" accept="image/*" multiple hidden onChange={(e) => addFiles(e.target.files)} />
 
-      {compact ? null : signature.trim()
-        ? <div><div className="muted" style={{ fontSize: 12 }}>Signature</div><div className="sig-preview" dangerouslySetInnerHTML={{ __html: signature }} /></div>
-        : <div className="muted">No signature yet. Add one in the project settings.</div>}
       {err && <div className="err">{err}</div>}
       <div className="row">
-        <button className="btn primary" onClick={send} disabled={!!busy}>{busy === 'send' ? 'Sending…' : sendLabel}</button>
-        {compact && (
-          <button className="btn clip" onClick={() => fileInput.current?.click()} disabled={!!busy} title="Attach pictures from your computer" aria-label="Attach pictures">
-            {busy === 'upload' ? '…' : <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" /></svg>}
-            {uploads.length > 0 && <span className="clip-n">{uploads.length}</span>}
-          </button>
-        )}
-        {extra}
-        <div className="grow" />
-        <span className="muted" style={{ fontSize: 12 }}>Ctrl+Enter sends</span>
+        <button className="btn clip" onClick={() => fileInput.current?.click()} disabled={!!busy} title="Attach pictures from your computer" aria-label="Attach pictures">
+          {busy === 'upload' ? '…' : <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" /></svg>}
+          {uploads.length > 0 && <span className="clip-n">{uploads.length}</span>}
+        </button>
+        <button className="btn primary" onClick={send} disabled={!!busy} title="Ctrl+Enter">{busy === 'send' ? 'Sending…' : sendLabel}</button>
         {(draftId || hasText) && <button className="btn danger" onClick={discard} disabled={!!busy}>{draftId ? 'Discard draft' : 'Clear'}</button>}
       </div>
     </div>
