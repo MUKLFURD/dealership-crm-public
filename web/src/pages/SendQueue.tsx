@@ -17,7 +17,7 @@ interface Item {
  * replied (the whole conversation, with the AI's suggested reply when there is one). Send & next. Nothing is sent without a click.
  */
 export default function SendQueue() {
-  const { projects, user } = useSession();
+  const { projects, user, projectId } = useSession();
   const [items, setItems] = useState<Item[] | null>(null);
   const [mine, setMine] = useState(user.role !== 'admin');
   const [i, setI] = useState(0);
@@ -30,8 +30,12 @@ export default function SendQueue() {
   const convo = useRef<HTMLDivElement>(null);
 
   const load = useCallback(() => {
-    get<{ queue: Item[] }>(`/api/drafts/queue${mine ? '?mine=1' : ''}`).then((r) => { setItems(r.queue); setI(0); }, (e) => setErr(e.message));
-  }, [mine]);
+    if (!projectId) return;
+    // one project at a time: the one picked in the sidebar
+    const q = new URLSearchParams({ projectId });
+    if (mine) q.set('mine', '1');
+    get<{ queue: Item[] }>(`/api/drafts/queue?${q}`).then((r) => { setItems(r.queue); setI(0); }, (e) => setErr(e.message));
+  }, [mine, projectId]);
   useEffect(() => { load(); }, [load]);
 
   const cur = items?.[i];
@@ -70,6 +74,7 @@ export default function SendQueue() {
   return (
     <>
       <div className="head"><h1>Send queue</h1>
+        {projectId && <span className="pill">{project(projectId)}</span>}
         <span className="muted">
           {items ? `${firsts.length} new · ${replies.length} repl${replies.length === 1 ? 'y' : 'ies'}` : ''}{sentCount ? ` · ${sentCount} sent` : ''}
         </span>
