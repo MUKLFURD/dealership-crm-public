@@ -481,6 +481,11 @@ describe('car photos', () => {
     expect((await s.call(s.adminAuth, 'GET', `/api/leads/${b}/drafts`)).body.drafts[0].photo_ids).toEqual([photoId]);
     const c = await lead('c@x.com', 'Ford F-150');
     expect((await s.call(s.adminAuth, 'GET', `/api/leads/${c}/drafts`)).body.drafts[0].photo_ids).toEqual([]);
+    // a car marked not for sale still sends its photos to someone who asked about it
+    await s.call(s.adminAuth, 'PATCH', `/api/cars/${civic.id}`, { available: false });
+    const e = await lead('e@x.com', 'Honda Civic sedan');
+    expect((await s.call(s.adminAuth, 'GET', `/api/leads/${e}/drafts`)).body.drafts[0].photo_ids).toEqual([photoId]);
+    await s.call(s.adminAuth, 'PATCH', `/api/cars/${civic.id}`, { available: true });
     // after the first email, a typed email starts with no photos
     const d = (await s.call(s.adminAuth, 'GET', `/api/leads/${b}/drafts`)).body.drafts[0];
     await s.call(s.adminAuth, 'POST', `/api/drafts/${d.id}/send`);

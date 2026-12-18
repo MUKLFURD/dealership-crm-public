@@ -35,6 +35,7 @@ export default function EmailComposer({ lead, draft, replyTo, sendLabel = 'Send'
   const [subject, setSubject] = useState(draft?.subject || reSubject);
   const [photoIds, setPhotoIds] = useState<string[]>(draft?.photo_ids ?? []);
   const [uploads, setUploads] = useState<Upload[]>([]);
+  const [showAttach, setShowAttach] = useState(false);
   const [templates, setTemplates] = useState<TemplateRef[]>([]);
   const [known, setKnown] = useState<string[]>([]);
   const [instructions, setInstructions] = useState('');
@@ -54,7 +55,9 @@ export default function EmailComposer({ lead, draft, replyTo, sendLabel = 'Send'
     get(`/api/projects/${lead.project_id}/templates`).then((r) => setTemplates(r.templates)).catch(() => {});
     get(`/api/leads/${lead.id}/drafts`).then((r) => {
       // a first email typed by hand starts with the car's photos too
-      if (!draft && !replyTo && r.first_photo_ids?.length) setPhotoIds((cur) => (cur.length ? cur : r.first_photo_ids));
+      // (also an older first-email draft that was written before its car had photos)
+      const firstEmail = !replyTo && (!draft || (draft.kind === 'first' && !draft.photo_ids?.length));
+      if (firstEmail && r.first_photo_ids?.length) setPhotoIds((cur) => (cur.length ? cur : r.first_photo_ids));
     }).catch(() => {});
   }, [lead.id, lead.project_id]);
 
@@ -200,14 +203,25 @@ export default function EmailComposer({ lead, draft, replyTo, sendLabel = 'Send'
       </div>
 
       {(photoIds.length > 0 || uploads.length > 0) && (
-        <div className="photos">
-          {photoIds.map((id) => (
-            <div key={id} className="photo" title="Car photo">
-              <a href={photoUrl(id)} target="_blank" rel="noreferrer"><img src={thumbUrl(id)} alt="Car photo" /></a>
-              <button className="photo-x" onClick={() => setPhotoIds((x) => x.filter((y) => y !== id))} aria-label="Remove photo" title="Remove from this email">×</button>
+        <div className="attach">
+          <button type="button" className="attach-chip" onClick={() => setShowAttach(!showAttach)} title={showAttach ? 'Hide' : 'See or remove pictures'}>
+            <span className="attach-stack">
+              {[...photoIds.map((id) => thumbUrl(id)), ...uploads.map((u) => `/api/uploads/${u.id}`)].slice(0, 3).map((src, k) => <img key={k} src={src} alt="" />)}
+            </span>
+            <span>📎 {photoIds.length + uploads.length} picture{photoIds.length + uploads.length === 1 ? '' : 's'} attached</span>
+            <span className="muted">{showAttach ? 'Hide' : 'Show'}</span>
+          </button>
+          {showAttach && (
+            <div className="photos">
+              {photoIds.map((id) => (
+                <div key={id} className="photo" title="Car photo">
+                  <a href={photoUrl(id)} target="_blank" rel="noreferrer"><img src={thumbUrl(id)} alt="Car photo" /></a>
+                  <button className="photo-x" onClick={() => setPhotoIds((x) => x.filter((y) => y !== id))} aria-label="Remove photo" title="Remove from this email">×</button>
+                </div>
+              ))}
+              {uploadThumbs}
             </div>
-          ))}
-          {uploadThumbs}
+          )}
         </div>
       )}
       <input ref={fileInput} type="file" accept="image/*" multiple hidden onChange={(e) => addFiles(e.target.files)} />

@@ -123,19 +123,29 @@ export class InventoryService {
   }
 
   /**
-   * The car whose photos go with a first email: the one the lead asked about, else the only car in stock with the
-   * model they named ("the Civic"), else the project's only car. Looser than matchCar, which also feeds the AI facts.
+   * The car whose photos go with a first email. Looser than matchCar (which also feeds the AI facts):
+   * 1. the car the lead asked about (matchCar);
+   * 2. else the car whose model they named that shares the most words (make, year, trim) with what they wrote,
+   *    preferring cars still for sale;
+   * 3. else the project's only car.
    */
   async carForPhotos(projectId: string, text: string): Promise<Car | null> {
     const match = await this.matchCar(projectId, text);
     if (match) return match;
-    const cars = await this.list(projectId, true);
+    const cars = await this.list(projectId);
     const words = new Set(text.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean));
-    const byModel = cars.filter((c) => {
-      const parts = c.model.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
-      return parts.length > 0 && parts.every((x) => words.has(x));
-    });
-    if (byModel.length === 1) return byModel[0];
+    const toks = (v: string | number | null) => (v == null ? [] : String(v).toLowerCase().split(/[^a-z0-9]+/).filter(Boolean));
+    let best: { car: Car; score: number } | null = null;
+    let tie = false;
+    for (const c of cars) {
+      const model = toks(c.model);
+      if (!model.length || !model.some((w) => words.has(w))) continue;
+      const score = [...model, ...toks(c.make), ...toks(c.year), ...toks(c.trim)].filter((w) => words.has(w)).length + (c.available ? 0.5 : 0);
+      if (!best || score > best.score) { best = { car: c, score }; tie = false; } else if (score === best.score) tie = true;
+    }
+    if (best && !tie) return best.car;
+    const forSale = cars.filter((c) => c.available);
+    if (forSale.length === 1) return forSale[0];
     return cars.length === 1 ? cars[0] : null;
   }
 
