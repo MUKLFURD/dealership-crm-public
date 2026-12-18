@@ -110,7 +110,7 @@ export default function LeadDetail() {
             <div className="card muted">Calls and texts come in the next phase.</div>
           ) : (
             <>
-              <DraftPanel lead={lead} onSent={load} />
+              <DraftPanel lead={lead} emails={emails} onSent={load} />
               <div className="card">
                 <h2>{tab === 'email' ? 'Emails' : 'Timeline'}</h2>
                 {tab === 'email' ? <EmailThread emails={emails} /> : <EventList events={events} members={members} />}

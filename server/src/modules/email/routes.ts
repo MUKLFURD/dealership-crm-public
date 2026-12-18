@@ -5,6 +5,15 @@ import type { CoreService } from '../core/service.js';
 import type { LeadsService, Lead } from '../leads/service.js';
 import type { User } from '../core/service.js';
 import { idParam, parse, requireUser } from '../../shared/http.js';
+import { badRequest, notFound } from '../../shared/errors.js';
+import { htmlToText } from './html.js';
+
+/** Body of an email from the editor: formatted HTML (the plain text is made from it), or plain text. */
+export const emailBody = {
+  text: z.string().max(50000).optional(), html: z.string().max(200000).optional(),
+  photoIds: z.array(z.uuid()).max(30).optional(), uploadIds: z.array(z.uuid()).max(30).optional(),
+};
+export const plainText = (b: { text?: string; html?: string }) => (b.html?.trim() ? htmlToText(b.html) : (b.text ?? '').trim());
 
 /** "https://smtp.titan.email/" -> "smtp.titan.email": people often paste the server as a link. */
 export const cleanHost = (h: string) => h.trim().replace(/^[a-z][a-z0-9+.-]*:\/\//i, '').replace(/\/.*$/, '').replace(/:\d+$/, '');
@@ -74,12 +83,33 @@ export function emailRoutes(app: FastifyInstance, email: EmailService, core: Cor
     const user = requireUser(req);
     const { id } = parse(idParam, req.params);
     const lead = await leads.getForUser(user, id);
-    const body = parse(z.object({
-      subject: z.string().min(1).max(300), text: z.string().min(1).max(50000), replyToEmailId: z.uuid().nullable().optional(),
-      photoIds: z.array(z.uuid()).max(30).optional(),
-    }), req.body);
-    const attachments = await photosAsAttachments(lead.project_id, body.photoIds ?? []);
+    const body = parse(z.object({ subject: z.string().min(1).max(300), replyToEmailId: z.uuid().nullable().optional(), ...emailBody }), req.body);
+    const text = plainText(body);
+    if (!text) throw badRequest('Write a message before sending');
+    const attachments = [...await photosAsAttachments(lead.project_id, body.photoIds ?? []), ...await email.uploadAttachments(lead.id, body.uploadIds ?? [])];
     const signature = await signatureFor(lead.project_id, user, lead);
-    return { email: await email.sendToLead(lead, user.id, { ...body, signature, attachments }) };
+    return { email: await email.sendToLead(lead, user.id, { subject: body.subject, text, html: body.html, replyToEmailId: body.replyToEmailId, signature, attachments }) };
+  });
+
+  /** Pictures from the user's computer, for one email to this lead (multipart). Cars and their photos are not changed. */
+  app.post('/api/leads/:id/uploads', async (req) => {
+    const user = requireUser(req);
+    const { id } = parse(idParam, req.params);
+    const lead = await leads.getForUser(user, id);
+    const added = [];
+    for await (const part of req.files({ limits: { fileSize: 25 * 1024 * 1024, files: 20 } })) {
+      added.push(await email.addUpload(lead, user.id, part.filename, await part.toBuffer()));
+    }
+    if (!added.length) throw badRequest('No pictures were uploaded');
+    return { uploads: added.map(({ stored_name, ...u }) => u) };
+  });
+  app.get('/api/uploads/:id', async (req, reply) => {
+    const user = requireUser(req);
+    const { id } = parse(idParam, req.params);
+    const u = await email.getUpload(id);
+    if (!u) throw notFound('Picture not found');
+    await leads.getForUser(user, u.lead_id);
+    reply.header('content-type', u.mime).header('cache-control', 'private, max-age=86400');
+    return reply.send(await email.readUpload(u));
   });
 }

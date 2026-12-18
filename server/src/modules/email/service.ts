@@ -1,10 +1,14 @@
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import sharp from 'sharp';
+import { cleanEmailHtml } from './html.js';
 import type { Sql } from '../../db.js';
 import type { EventBus } from '../../shared/events.js';
 import type { SecretBox } from '../../shared/crypto.js';
 import type { LeadsService, Lead } from '../leads/service.js';
 import type { MailTransport, IncomingMail } from './transport.js';
-import { badRequest, HttpError } from '../../shared/errors.js';
+import { badRequest, notFound, HttpError } from '../../shared/errors.js';
 import { normalizeEmail } from '../../shared/phone.js';
 
 export interface MailboxInput {
@@ -30,7 +34,11 @@ export interface Email {
   attachments: { filename: string; size: number; photoId?: string }[];
 }
 
-export interface Attachment { filename: string; content: Buffer; contentType: string; photoId?: string }
+export interface Attachment { filename: string; content: Buffer; contentType: string; photoId?: string; uploadId?: string }
+export interface EmailUpload {
+  id: string; project_id: string; lead_id: string; file_name: string; stored_name: string; mime: string; size_bytes: number;
+  created_by: string | null; created_at: Date;
+}
 export const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
 
 /** Email: one mailbox per project, sending through SMTP and reading replies through IMAP. */
@@ -40,7 +48,68 @@ export class EmailService {
     private leads: LeadsService, private transport: MailTransport,
     /** Public address of the CRM, for the open-tracking image. Empty turns tracking off. */
     private publicUrl = '',
+    /** Where pictures uploaded for one email are kept (UPLOAD_DIR/mail/<project>/). */
+    private uploadDir = 'uploads',
   ) {}
+
+  // ---- pictures uploaded for one email ----
+  private mailDir(projectId: string) { return join(this.uploadDir, 'mail', projectId); }
+
+  /** A picture from the user's computer, for one email to this lead. Shrunk like car photos; cars are not touched. */
+  async addUpload(lead: Lead, userId: string, fileName: string, data: Buffer): Promise<EmailUpload> {
+    let full: { data: Buffer; info: { width: number; height: number } };
+    try {
+      full = await sharp(data, { failOn: 'error' }).rotate()
+        .resize({ width: 1600, height: 1600, fit: 'inside', withoutEnlargement: true })
+        .jpeg({ quality: 80, mozjpeg: true }).toBuffer({ resolveWithObject: true });
+    } catch {
+      throw badRequest(`${fileName} is not a picture we can read (use JPG, PNG, WebP or HEIC)`);
+    }
+    const stored = randomUUID();
+    await mkdir(this.mailDir(lead.project_id), { recursive: true });
+    await writeFile(join(this.mailDir(lead.project_id), `${stored}.jpg`), full.data);
+    const base = fileName.replace(/\.[^.]+$/, '').replace(/[^\w\- ]+/g, '').trim().slice(0, 80) || 'picture';
+    const [u] = await this.sql<EmailUpload[]>`insert into email_uploads (project_id, lead_id, file_name, stored_name, mime, size_bytes, created_by)
+      values (${lead.project_id}, ${lead.id}, ${base + '.jpg'}, ${stored}, 'image/jpeg', ${full.data.length}, ${userId}) returning *`;
+    return u;
+  }
+
+  async getUpload(id: string): Promise<EmailUpload | null> {
+    const [u] = await this.sql<EmailUpload[]>`select * from email_uploads where id = ${id}`;
+    return u ?? null;
+  }
+
+  async readUpload(u: EmailUpload): Promise<Buffer> {
+    try { return await readFile(join(this.mailDir(u.project_id), `${u.stored_name}.jpg`)); }
+    catch { throw notFound(`The picture ${u.file_name} is missing. Upload it again.`); }
+  }
+
+  /** The uploaded pictures as attachments, only those uploaded for this lead. */
+  async uploadAttachments(leadId: string, ids: string[]): Promise<Attachment[]> {
+    if (!ids.length) return [];
+    const rows = await this.sql<EmailUpload[]>`select * from email_uploads where id in ${this.sql(ids)} and lead_id = ${leadId}`;
+    const byId = new Map(rows.map((u) => [u.id, u]));
+    const out: Attachment[] = [];
+    for (const id of ids) {
+      const u = byId.get(id);
+      if (u) out.push({ filename: u.file_name, content: await this.readUpload(u), contentType: u.mime, uploadId: u.id });
+    }
+    return out;
+  }
+
+  /**
+   * Leads whose latest email is from the customer: they are waiting for an answer.
+   * projectIds 'all' means every project.
+   */
+  async awaitingReply(projectIds: string[] | 'all'): Promise<{ lead_id: string; email_id: string; subject: string; created_at: Date }[]> {
+    if (projectIds !== 'all' && !projectIds.length) return [];
+    const sql = this.sql;
+    return sql`select lead_id, id as email_id, subject, created_at from (
+        select distinct on (lead_id) lead_id, id, subject, created_at, direction from emails
+        where lead_id is not null ${projectIds === 'all' ? sql`` : sql`and project_id in ${sql(projectIds)}`}
+        order by lead_id, created_at desc) last
+      where direction = 'in'`;
+  }
 
   /** Public view of the mailbox settings; passwords are never returned. */
   async mailbox(projectId: string) {
@@ -112,13 +181,15 @@ export class EmailService {
   /** Sends an email to a lead from the project's mailbox and records it on the timeline. */
   /** msg.text is the body; the signature (text and HTML) is added here. */
   async sendToLead(lead: Lead, userId: string, msg: { subject: string; text: string; signature?: { text: string; html: string };
+    /** The body as formatted HTML from the editor (cleaned here); text stays the plain version. */
+    html?: string | null;
     replyToEmailId?: string | null; attachments?: Attachment[] }) {
     if (!lead.email) throw badRequest('This lead has no email address');
     const r = await this.row(lead.project_id);
     if (!r || !r.enabled) throw badRequest('This project has no mailbox set up');
     const files = msg.attachments ?? [];
     const total = files.reduce((n, f) => n + f.content.length, 0);
-    if (total > MAX_ATTACHMENT_BYTES) throw badRequest(`Attachments are ${(total / 1048576).toFixed(1)} MB; the limit is 10 MB. Remove some photos.`);
+    if (total > MAX_ATTACHMENT_BYTES) throw badRequest(`Attachments are ${(total / 1048576).toFixed(1)} MB; the limit is 10 MB. Remove some pictures.`);
     let inReplyTo: string | undefined;
     let references: string | undefined;
     if (msg.replyToEmailId) {
@@ -136,7 +207,8 @@ export class EmailService {
     const text = sig?.text.trim() ? `${msg.text.trim()}\n\n${sig.text.trim()}` : msg.text;
     const pixel = openToken
       ? `<img src="${this.publicUrl.replace(/\/$/, '')}/api/o/${openToken}.gif" width="1" height="1" alt="" style="display:block;border:0;width:1px;height:1px">` : '';
-    const html = sig?.html || pixel ? textToHtml(msg.text.trim()) + (sig?.html ? `<br>${sig.html}` : sig?.text.trim() ? `<br>${textToHtml(sig.text.trim())}` : '') + pixel : undefined;
+    const bodyHtml = msg.html?.trim() ? wrapHtml(cleanEmailHtml(msg.html)) : null;
+    const html = bodyHtml || sig?.html || pixel ? (bodyHtml ?? textToHtml(msg.text.trim())) + (sig?.html ? `<br>${sig.html}` : sig?.text.trim() ? `<br>${textToHtml(sig.text.trim())}` : '') + pixel : undefined;
     let messageId: string;
     try {
       ({ messageId } = await this.transport.send(this.smtp(r), {
@@ -149,10 +221,10 @@ export class EmailService {
       throw new HttpError(502, `The email could not be sent: ${(e as Error).message || 'mail server error'}`);
     }
     const [email] = await this.sql<Email[]>`insert into emails (project_id, lead_id, direction, message_id, in_reply_to,
-        refs, from_addr, to_addrs, subject, text_body, sent_by, open_token, attachments)
+        refs, from_addr, to_addrs, subject, text_body, html_body, sent_by, open_token, attachments)
       values (${lead.project_id}, ${lead.id}, 'out', ${messageId}, ${inReplyTo ?? null}, ${references ?? ''},
-        ${r.email}, ${lead.email}, ${msg.subject}, ${text}, ${userId}, ${openToken},
-        ${this.sql.json(files.map((f) => ({ filename: f.filename, size: f.content.length, photoId: f.photoId })) as any)}) returning *`;
+        ${r.email}, ${lead.email}, ${msg.subject}, ${text}, ${bodyHtml}, ${userId}, ${openToken},
+        ${this.sql.json(files.map((f) => ({ filename: f.filename, size: f.content.length, photoId: f.photoId, uploadId: f.uploadId })) as any)}) returning *`;
     await this.leads.addEvent(lead.id, 'email_out', { emailId: email.id, subject: msg.subject, attachments: files.length }, userId);
     if (lead.status === 'new') {
       await this.sql`update leads set status = 'working' where id = ${lead.id} and status = 'new'`;
@@ -223,6 +295,11 @@ export class EmailService {
     const rows = await this.sql<{ project_id: string }[]>`select project_id from project_mailboxes where enabled`;
     for (const r of rows) await this.poll(r.project_id);
   }
+}
+
+/** The editor's HTML in the same font block as plain emails. */
+export function wrapHtml(html: string): string {
+  return `<div style="font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.5">${html}</div>`;
 }
 
 /** Plain text to simple HTML: escaped, with line breaks kept. */

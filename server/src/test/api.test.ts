@@ -207,6 +207,70 @@ describe('AI email drafts (gate 1)', () => {
     expect((await s.call(s.adminAuth, 'GET', '/api/drafts/queue')).body.queue).toHaveLength(0);
   });
 
+  it('send queue replies: whole thread waiting, formatted text, uploaded pictures, templates', async () => {
+    const p = await ready();
+    const id = (await s.app.inject({ method: 'POST', url: `/api/intake/${p.intake_token}`, payload: { name: 'Rita', email: 'rita@x.com' } })).json().leadId;
+    await settle(s);
+    let q = (await s.call(s.adminAuth, 'GET', `/api/drafts/queue?projectId=${p.id}`)).body.queue;
+    expect(q).toHaveLength(1);
+    expect(q[0]).toMatchObject({ section: 'first', lastIn: null });
+    await s.call(s.adminAuth, 'POST', `/api/drafts/${q[0].draft.id}/send`);
+    expect((await s.call(s.adminAuth, 'GET', `/api/drafts/queue?projectId=${p.id}`)).body.queue).toHaveLength(0);
+
+    // the customer answers; with auto reply drafts off it waits in Replies with no draft
+    await s.call(s.adminAuth, 'PUT', `/api/projects/${p.id}/ai-guide`, { auto_reply_draft: false });
+    s.transport.inbox.push({ uid: 1, messageId: '<in-r@x.com>', inReplyTo: null, references: '', fromAddr: 'rita@x.com',
+      toAddrs: 'sales@mainst.test', subject: 'Re: About your inquiry', text: 'Do you take trade-ins?', html: null, date: new Date() });
+    await s.services.email.poll(p.id);
+    await settle(s);
+    q = (await s.call(s.adminAuth, 'GET', `/api/drafts/queue?projectId=${p.id}`)).body.queue;
+    expect(q).toHaveLength(1);
+    expect(q[0]).toMatchObject({ section: 'reply', draft: null, lastIn: { subject: 'Re: About your inquiry' } });
+
+    // templates: filled for this lead, unknown values stay in brackets
+    const tpl = (await s.call(s.adminAuth, 'POST', `/api/projects/${p.id}/templates`, { name: 'Trade', subject: 'Trade-in', body: 'Hi [customer first name], call [dealership phone].' })).body.template;
+    const filled = (await s.call(s.adminAuth, 'POST', `/api/leads/${id}/fill-template`, { templateId: tpl.id })).body;
+    expect(filled.body).toContain('Hi Rita');
+    const other = await project('Elsewhere');
+    const foreign = (await s.call(s.adminAuth, 'GET', `/api/projects/${other.id}/templates`)).body.templates[0];
+    expect((await s.call(s.adminAuth, 'POST', `/api/leads/${id}/fill-template`, { templateId: foreign.id })).status).toBe(404);
+
+    // the AI uses templates for replies and can revise the current text
+    await s.call(s.adminAuth, 'POST', `/api/leads/${id}/drafts`, { instructions: 'shorter', current: { subject: 'Re: x', body: 'My current words' } });
+    expect(s.provider.calls.at(-1)!.user).toContain('# Current draft (revise this one)');
+    expect(s.provider.calls.at(-1)!.user).toContain('My current words');
+    expect(s.provider.calls.at(-1)!.user).toContain('## Trade');
+
+    // a picture from the computer, just for this email
+    const img = await (await import('sharp')).default({ create: { width: 40, height: 30, channels: 3, background: '#cc3333' } }).png().toBuffer();
+    const boundary = '----crmtest';
+    const payload = Buffer.concat([Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="my car.png"\r\nContent-Type: image/png\r\n\r\n`),
+      img, Buffer.from(`\r\n--${boundary}--\r\n`)]);
+    const up = await s.app.inject({ method: 'POST', url: `/api/leads/${id}/uploads`, payload,
+      headers: { cookie: s.adminAuth.cookie, 'content-type': `multipart/form-data; boundary=${boundary}` } });
+    expect(up.statusCode).toBe(200);
+    const upload = up.json().uploads[0];
+    expect(upload).toMatchObject({ file_name: 'my car.jpg', mime: 'image/jpeg' });
+    expect((await s.app.inject({ method: 'GET', url: `/api/uploads/${upload.id}`, headers: { cookie: s.adminAuth.cookie } })).statusCode).toBe(200);
+    const stranger = await user('nosy@test.com', other.id);
+    expect((await s.app.inject({ method: 'GET', url: `/api/uploads/${upload.id}`, headers: { cookie: stranger.auth.cookie } })).statusCode).toBe(404);
+
+    // formatted reply: unsafe parts removed, plain text made from it, threaded to their email
+    const html = '<p><b>Yes</b> we do, <span style="color:#cc0000;position:fixed">see</span> <a href="javascript:alert(1)">x</a><script>bad()</script></p><ul><li>One</li></ul>';
+    const sent = await s.call(s.adminAuth, 'POST', `/api/leads/${id}/emails`, { subject: 'Re: About your inquiry', html, replyToEmailId: q[0].lastIn.id, uploadIds: [upload.id] });
+    expect(sent.status).toBe(200);
+    const mail = s.transport.sent.at(-1)!;
+    expect(mail.html).toContain('<b>Yes</b>');
+    expect(mail.html).toContain('color:#cc0000');
+    expect(mail.html).not.toContain('position');
+    expect(mail.html).not.toContain('script');
+    expect(mail.html).not.toContain('javascript');
+    expect(mail.text.startsWith('Yes we do, see x\n• One')).toBe(true);
+    expect(mail.inReplyTo).toBe('<in-r@x.com>');
+    expect(mail.attachments!.map((a) => a.filename)).toEqual(['my car.jpg']);
+    expect((await s.call(s.adminAuth, 'GET', `/api/drafts/queue?projectId=${p.id}`)).body.queue).toHaveLength(0);
+  });
+
   it('a customer reply gets a reply draft, threaded to their email', async () => {
     const p = await ready();
     const id = (await s.app.inject({ method: 'POST', url: `/api/intake/${p.intake_token}`, payload: { name: 'Maria', email: 'maria@x.com' } })).json().leadId;

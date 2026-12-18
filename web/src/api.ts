@@ -40,7 +40,7 @@ export interface LeadEvent { id: number; kind: string; body: Record<string, any>
 export interface Email {
   id: string; direction: 'in' | 'out'; from_addr: string; to_addrs: string; subject: string; text_body: string;
   sent_by: string | null; created_at: string;
-  attachments?: { filename: string; size: number; photoId?: string }[];
+  attachments?: { filename: string; size: number; photoId?: string; uploadId?: string }[];
 }
 export interface Draft {
   id: string; kind: 'first' | 'reply'; status: 'generating' | 'ready' | 'failed' | 'sent' | 'discarded';
