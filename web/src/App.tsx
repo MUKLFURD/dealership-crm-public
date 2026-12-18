@@ -33,6 +33,8 @@ export default function App() {
   const location = useLocation();
   const [attention, setAttention] = useState(0);
   const [potential, setPotential] = useState(0);
+  const [sideHidden, setSideHidden] = useState(() => localStorage.getItem('crm_side_hidden') === '1');
+  const toggleSide = () => setSideHidden((h) => { localStorage.setItem('crm_side_hidden', h ? '0' : '1'); return !h; });
   const signedIn = state !== 'loading' && !!state?.user;
   useEffect(() => {
     if (!signedIn) return;
@@ -63,9 +65,11 @@ export default function App() {
 
   return (
     <SessionContext.Provider value={{ ...state, reload, projectId, setProjectId }}>
-      <div className="shell">
+      <div className={`shell${sideHidden ? ' side-hidden' : ''}`}>
+        {sideHidden && <button className="side-open" onClick={toggleSide} title="Show menu" aria-label="Show menu">☰</button>}
         <aside className="side">
-          <div className="brand"><div className="logo">D</div>Dealership CRM</div>
+          <div className="brand"><div className="logo">D</div>Dealership CRM<div className="grow" />
+            <button className="side-close" onClick={toggleSide} title="Hide menu" aria-label="Hide menu">«</button></div>
           {projects.length > 0 && (
             <label className="f" style={{ padding: '0 6px', fontSize: 12 }}>Project
               <select value={projectId ?? ''} onChange={(e) => switchProject(e.target.value)}>

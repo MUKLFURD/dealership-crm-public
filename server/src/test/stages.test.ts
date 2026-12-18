@@ -159,3 +159,37 @@ describe('potential stage and mailbox servers', () => {
     expect(JSON.stringify(bad.body)).toContain('smtp.example.com');
   });
 });
+
+describe('to-dos on leads', () => {
+  it('adds, ticks off and deletes to-dos; due ones show in Needs attention; counts in the list', async () => {
+    const { p, lead } = await projectWithLead();
+    const { today } = (await s.call(s.adminAuth, 'GET', '/api/admin/attention')).body;
+    const a = await s.call(s.adminAuth, 'POST', `/api/leads/${lead.id}/todos`, { text: '  Send trade-in photos ', due_date: today });
+    expect(a.status).toBe(201);
+    expect(a.body.todo).toMatchObject({ text: 'Send trade-in photos', due_date: today, done_at: null });
+    const b = (await s.call(s.adminAuth, 'POST', `/api/leads/${lead.id}/todos`, { text: 'Call back after 5pm' })).body.todo;
+    expect((await s.call(s.adminAuth, 'POST', `/api/leads/${lead.id}/todos`, { text: '  ' })).status).toBe(400);
+
+    const list = (await s.call(s.adminAuth, 'GET', `/api/leads?projectId=${p.id}`)).body.leads[0];
+    expect(list).toMatchObject({ open_todos: 2, next_due: today });
+    const att = (await s.call(s.adminAuth, 'GET', '/api/admin/attention')).body;
+    expect(att.todosDue.map((t: any) => t.todo_text)).toEqual(['Send trade-in photos']);
+
+    const done = (await s.call(s.adminAuth, 'PATCH', `/api/todos/${a.body.todo.id}`, { done: true })).body.todo;
+    expect(done.done_at).not.toBeNull();
+    const detail = (await s.call(s.adminAuth, 'GET', `/api/leads/${lead.id}`)).body;
+    expect(detail.todos.map((t: any) => t.text)).toEqual(['Call back after 5pm', 'Send trade-in photos']); // open first
+    expect(detail.timeline.map((e: any) => e.kind)).toEqual(expect.arrayContaining(['todo_added', 'todo_done']));
+    expect((await s.call(s.adminAuth, 'GET', '/api/admin/attention')).body.todosDue).toHaveLength(0);
+
+    // someone outside the project can't see or change them
+    const other = (await s.call(s.adminAuth, 'POST', '/api/projects', { name: 'Other' })).body.project;
+    await s.call(s.adminAuth, 'POST', '/api/users', { email: 'o@test.com', name: 'o', password: 'user-password-1', role: 'user', projectIds: [other.id] });
+    const o = await s.login('o@test.com', 'user-password-1');
+    expect((await s.call(o, 'PATCH', `/api/todos/${b.id}`, { done: true })).status).toBe(404);
+    expect((await s.call(o, 'POST', `/api/leads/${lead.id}/todos`, { text: 'x' })).status).toBe(404);
+
+    expect((await s.call(s.adminAuth, 'DELETE', `/api/todos/${b.id}`)).status).toBe(200);
+    expect((await s.call(s.adminAuth, 'GET', `/api/leads/${lead.id}`)).body.todos).toHaveLength(1);
+  });
+});

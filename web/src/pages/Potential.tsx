@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { formatPhone, fullName, get, when, type Lead } from '../api';
 import { useSession } from '../session';
 import { areaInfo } from '../lib/areaCodes';
+import { TodoChip } from '../components/LeadWork';
 
 const DAY = 86_400_000;
 
@@ -40,7 +41,7 @@ export default function Potential() {
                 const d = idle(l); const area = areaInfo(l.phone);
                 return (
                   <tr key={l.id} className="click" onClick={() => nav(`/leads/${l.id}`)}>
-                    <td><div style={{ fontWeight: 600 }}>{fullName(l)}</div>{l.vehicle_interest && <div className="muted" style={{ fontSize: 12 }}>{l.vehicle_interest}</div>}</td>
+                    <td><div style={{ fontWeight: 600 }}>{fullName(l)}</div>{l.vehicle_interest && <div className="muted" style={{ fontSize: 12 }}>{l.vehicle_interest}</div>}{(l.open_todos ?? 0) > 0 && <TodoChip n={l.open_todos!} due={l.next_due ?? null} />}</td>
                     <td>{project(l.project_id)}</td>
                     <td>{l.message?.trim() ? <div className="msg-clip" title={l.message}>{l.message}</div> : <span className="muted">-</span>}</td>
                     <td><div>{l.email}</div><div className="muted">{formatPhone(l.phone)}</div></td>

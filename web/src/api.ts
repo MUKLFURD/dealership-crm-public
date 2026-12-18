@@ -30,6 +30,8 @@ export interface Lead {
   pickup_date: string | null; delivery_date: string | null;
   /** How the lead came in. */
   channel: 'request' | 'email' | 'call';
+  /** List view only: open to-dos and the soonest due date among them. */
+  open_todos?: number; next_due?: string | null;
   postal_code: string;
   /** Latest inquiry message; only in the leads list. */
   message?: string | null;

@@ -7,7 +7,10 @@ function describe(e: LeadEvent, members: Member[]): string {
     case 'inquiry': return `${e.body.note ?? 'Inquiry'}${e.body.source ? ` Source: ${e.body.source}.` : ''}`;
     case 'assigned': return e.body.userId ? `Assigned to ${name(e.body.userId)}${e.body.by === 'rotation' ? ' (rotation)' : ''}` : 'Unassigned';
     case 'status': return `Status: ${statusLabel(e.body.from)} → ${statusLabel(e.body.to)}${e.body.note ? `. ${e.body.note}` : ''}`;
-    case 'note': return e.body.text;
+    case 'note': return `Comment: ${e.body.text}`;
+    case 'todo_added': return `To-do added: ${e.body.text}${e.body.due ? ` (due ${e.body.due})` : ''}`;
+    case 'todo_done': return `To-do done: ${e.body.text}`;
+    case 'todo_reopened': return `To-do reopened: ${e.body.text}`;
     case 'email_in': return `Email received: ${e.body.subject ?? ''}`;
     case 'email_out': return `Email sent: ${e.body.subject ?? ''}`;
     case 'spam': return e.body.isSpam ? 'Marked as spam' : 'Not spam';
