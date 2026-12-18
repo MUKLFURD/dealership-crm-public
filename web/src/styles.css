@@ -248,3 +248,6 @@ tr.click:hover td { background: #f9fafb; }
 .cal-d.today { background: var(--blue, #2563eb); color: #fff; font-weight: 700; }
 .ckv .k { padding: 7px 8px; }
 .ckv .v .t { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
+/* contact table: labels left, values right, copy icon at the left of the value cell */
+.ckv .v { justify-content: space-between; }
+.ckv .v .t { text-align: right; margin-left: auto; }
