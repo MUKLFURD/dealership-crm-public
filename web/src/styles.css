@@ -248,6 +248,12 @@ tr.click:hover td { background: #f9fafb; }
 .cal-d.today { background: var(--blue, #2563eb); color: #fff; font-weight: 700; }
 .ckv .k { padding: 7px 8px; }
 .ckv .v .t { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
-/* contact table: labels left, values right, copy icon at the left of the value cell */
-.ckv .v { justify-content: space-between; }
-.ckv .v .t { text-align: right; margin-left: auto; }
+/* contact table: labels right-aligned, values left-aligned, copy icon at the right end of the row */
+.ckv .k { justify-content: flex-end; text-align: right; padding: 7px 8px; font-size: 12px; }
+.ckv .v { justify-content: flex-start; gap: 4px; padding: 7px 6px 7px 10px; }
+.ckv .v .t { order: 1; flex: 1; text-align: left; overflow-wrap: break-word; word-break: normal; }
+.ckv .v > :not(.t) { order: 2; flex: none; }
+.ckv .v { font-size: 13px; }
+.ckv .v .t { min-width: 0; overflow-wrap: break-word; }
+.ckv { grid-template-columns: 82px minmax(0, 1fr); }
+.ckv .k { line-height: 1.2; }

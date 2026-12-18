@@ -26,7 +26,7 @@ function Row({ label, value, copy }: { label: string; value: string; copy?: bool
   return (
     <>
       <span className="k">{label}</span>
-      <span className="v">{copy && value ? <CopyButton text={value} /> : <span style={{ width: 22, flex: 'none' }} />}<span className="t" title={value}>{value || '-'}</span></span>
+      <span className="v">{copy && value ? <CopyButton text={value} /> : <span style={{ width: 22, flex: 'none' }} />}<span className="t" title={value}>{value.includes('@') ? <>{value.split('@')[0]}@<wbr />{value.split('@').slice(1).join('@')}</> : value || '-'}</span></span>
     </>
   );
 }
