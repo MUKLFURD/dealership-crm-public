@@ -1,6 +1,6 @@
 import { fillVariables } from './variables.js';
 
-/** Four ready-made signatures built from the project's details and the sending salesperson, plus "custom". */
+/** Four ready-made signatures built from the project's details and mailbox (sender name and email), plus "custom". */
 export const SIGNATURE_STYLES = [
   { style: 'simple', label: 'Simple' },
   { style: 'accent', label: 'Accent bar' },
@@ -17,8 +17,10 @@ const GREY = '#6b7280';
 /** values are keyed by lower-case variable name, e.g. 'salesperson name'. */
 export function renderSignature(style: SignatureStyle, values: Record<string, string>, custom = ''): { text: string; html: string } {
   const v = (k: string) => (values[k] ?? '').trim();
-  const name = v('salesperson name'), title = v('salesperson title'), email = v('salesperson email');
   const dealer = v('dealership name'), phone = v('dealership phone'), site = v('dealership website');
+  // the mailbox sender name is often the dealership's own name; don't show it twice
+  const rawName = v('salesperson name'), name = rawName.toLowerCase() === dealer.toLowerCase() ? '' : rawName;
+  const title = v('salesperson title'), email = v('salesperson email');
   const cityLine = [v('dealership city'), [v('dealership state or region'), v('dealership postal code')].filter(Boolean).join(' ')].filter(Boolean).join(', ');
   const address = [v('dealership street address'), cityLine].filter(Boolean).join(', ');
   const disclaimer = v('email disclaimer');

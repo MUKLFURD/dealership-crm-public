@@ -141,7 +141,9 @@ export class AiService {
       `${e.direction === 'in' ? 'Customer' : 'Dealership'} (${e.created_at.toISOString().slice(0, 10)}), ${e.subject}:\n${stripQuoted(e.text_body).slice(0, 2000)}`).join('\n\n');
     const policyText = POLICY_FIELDS.filter((f) => s(pol[f])).map((f) => `${POLICY_LABELS[f]}: ${s(pol[f])}`).join('\n');
     const values: Record<string, string> = {
-      'salesperson name': s(salesperson?.name), 'salesperson title': s(salesperson?.title), 'salesperson email': s(salesperson?.email),
+      // Name and email come from the project's mailbox (who the customer sees the email from); the CRM login is only a fallback.
+      'salesperson name': s(mailbox?.from_name) || s(salesperson?.name), 'salesperson title': s(salesperson?.title),
+      'salesperson email': s(mailbox?.email) || s(salesperson?.email),
       'dealership name': s(project.dealership || project.name), 'dealership phone': s(project.phone), 'dealership website': s(project.website),
       'dealership street address': s(project.street), 'dealership city': s(project.city), 'dealership state or region': s(project.region),
       'dealership postal code': s(project.postal_code), 'dealership country': s(project.country), 'email disclaimer': s(project.disclaimer),

@@ -277,7 +277,7 @@ describe('global settings', () => {
     await s.app.inject({ method: 'POST', url: `/api/intake/${p1.intake_token}`, payload: { email: 'a@x.com', first_name: 'Ann', phone: '(305) 555-0144', zip: '33101', vehicle: '2022 Honda Civic' } });
     await settle(s);
     const first = s.provider.calls[0].user;
-    expect(first).toContain('Hi Ann (Florida, ZIP 33101). 2022 Honda Civic EX, $21,500, engine 2.0L I4. Warranty: 90 days powertrain. Trade-in: We take trade-ins of any make. APR from 4.9%. Call (214) 555-0100, 2500 Main St, Dallas. From Ada Admin, Sales Manager.');
+    expect(first).toContain('Hi Ann (Florida, ZIP 33101). 2022 Honda Civic EX, $21,500, engine 2.0L I4. Warranty: 90 days powertrain. Trade-in: We take trade-ins of any make. APR from 4.9%. Call (214) 555-0100, 2500 Main St, Dallas. From Main St Motors, Sales Manager.');
     // empty ones stay as [brackets] for the AI to write around; other brackets are untouched; old names still work
     expect(first).toContain('Shipping: [confirmed shipping policy]. Keep [1] as is. Old Ann.');
     expect(first).toContain('# Confirmed business policies\nTrade-in: We take trade-ins of any make\nAPR: from 4.9%');
@@ -316,8 +316,15 @@ describe('global settings', () => {
     const lead = (await s.call(s.adminAuth, 'GET', `/api/leads?projectId=${p.id}`)).body.leads[0];
     await s.call(s.adminAuth, 'POST', `/api/leads/${lead.id}/emails`, { subject: 'Hi', text: 'Hello' });
     const mail = s.transport.sent.at(-1)!;
-    expect(mail.text).toBe('Hello\n\nAda Admin · GM · One Motors <&>\n(214) 555-0100 · admin@test.com · onemotors.test\n\nPrices exclude tax.');
-    expect(mail.html).toContain('<b>Ada Admin</b> · GM · One Motors &lt;&amp;&gt;');
+    // with a mailbox, name and email come from the project's mailbox, not the CRM login
+    expect(mail.text).toBe('Hello\n\nMain St Motors · GM · One Motors <&>\n(214) 555-0100 · sales@mainst.test · onemotors.test\n\nPrices exclude tax.');
+    expect(mail.html).toContain('<b>Main St Motors</b> · GM · One Motors &lt;&amp;&gt;');
+    const after = (await s.call(s.adminAuth, 'GET', `/api/projects/${p.id}/signature`)).body;
+    for (const o of after.options) { expect(o.html).toContain('sales@mainst.test'); expect(o.html).not.toContain('admin@test.com'); }
+    // a sender name equal to the dealership name is not shown twice
+    await s.call(s.adminAuth, 'PATCH', `/api/projects/${p.id}`, { dealership: 'Main St Motors' });
+    const same = (await s.call(s.adminAuth, 'GET', `/api/projects/${p.id}/signature`)).body.options.find((o: any) => o.style === 'compact');
+    expect(same.html.split('Main St Motors').length - 1).toBe(1);
   });
 
   it('AI link: custom provider needs a https link, key and model, and strips /chat/completions', async () => {
