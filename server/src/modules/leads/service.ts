@@ -2,7 +2,7 @@ import type { Sql } from '../../db.js';
 import type { EventBus } from '../../shared/events.js';
 import type { CoreService, User } from '../core/service.js';
 import { normalizeEmail, normalizePhone } from '../../shared/phone.js';
-import { badRequest, notFound } from '../../shared/errors.js';
+import { badRequest, forbidden, notFound } from '../../shared/errors.js';
 
 export type LeadStatus = 'new' | 'working' | 'deal' | 'sold' | 'lost';
 export const LEAD_STATUSES: LeadStatus[] = ['new', 'working', 'deal', 'sold', 'lost'];
@@ -19,7 +19,10 @@ export interface Lead {
   /** 'YYYY-MM-DD', for sold leads */
   pickup_date: string | null; delivery_date: string | null;
   postal_code: string;
+  /** How the lead came in. */
+  channel: LeadChannel;
 }
+export type LeadChannel = 'request' | 'email' | 'call';
 
 export interface LeadEvent {
   id: number; lead_id: string; kind: string; body: Record<string, unknown>;
@@ -29,6 +32,12 @@ export interface LeadEvent {
 export interface InquiryContact {
   firstName?: string; lastName?: string; email?: string | null; phone?: string | null;
   source?: string; vehicleInterest?: string; message?: string; postalCode?: string;
+}
+
+/** A lead someone adds by hand (from an email or a phone call). */
+export interface ManualLead {
+  channel: 'email' | 'call'; first_name: string; last_name?: string; email?: string | null; phone?: string | null;
+  vehicle_interest?: string; message?: string; postal_code?: string;
 }
 
 /** Leads: the lead record, its timeline, and round-robin assignment. */
@@ -106,7 +115,8 @@ export class LeadsService {
    * Creates a lead from an inquiry, or updates the existing one.
    * A lost lead with a new inquiry goes back to working; a sold lead stays sold.
    */
-  async upsertFromInquiry(projectId: string, inquiryId: string, c: InquiryContact): Promise<{ lead: Lead; created: boolean }> {
+  async upsertFromInquiry(projectId: string, inquiryId: string | null, c: InquiryContact,
+    opts: { channel?: LeadChannel; assignTo?: string; addedBy?: string } = {}): Promise<{ lead: Lead; created: boolean }> {
     const email = normalizeEmail(c.email);
     const phone = normalizePhone(c.phone);
     const existing = await this.findMatch(projectId, email, phone);
@@ -128,21 +138,44 @@ export class LeadsService {
           ? 'New inquiry from a sold customer. Status stays Sold.'
           : 'Repeat inquiry.';
       await this.addEvent(lead.id, 'inquiry', { inquiryId, source: c.source ?? '', message: c.message ?? '',
-        vehicleInterest: c.vehicleInterest ?? '', note });
+        vehicleInterest: c.vehicleInterest ?? '', note, channel: opts.channel ?? 'request' }, opts.addedBy ?? null);
       if (reopen) await this.events.emit('lead.status_changed', { leadId: lead.id, projectId, from: 'lost', to: 'working' });
       await this.events.emit('lead.repeat', { leadId: lead.id, projectId, inquiryId });
       return { lead, created: false };
     }
     const [lead] = await this.sql<Lead[]>`
-      insert into leads (project_id, first_name, last_name, email, phone, source, vehicle_interest, postal_code)
+      insert into leads (project_id, first_name, last_name, email, phone, source, vehicle_interest, postal_code, channel)
       values (${projectId}, ${c.firstName ?? ''}, ${c.lastName ?? ''}, ${email}, ${phone},
-              ${c.source ?? ''}, ${c.vehicleInterest ?? ''}, ${(c.postalCode ?? '').slice(0, 20)})
+              ${c.source ?? ''}, ${c.vehicleInterest ?? ''}, ${(c.postalCode ?? '').slice(0, 20)}, ${opts.channel ?? 'request'})
       returning *`;
     await this.addEvent(lead.id, 'inquiry', { inquiryId, source: c.source ?? '', message: c.message ?? '',
-      vehicleInterest: c.vehicleInterest ?? '', note: 'New lead.' });
-    const assigned = await this.assignNext(lead.id, projectId);
+      vehicleInterest: c.vehicleInterest ?? '', note: opts.addedBy ? 'Added by hand.' : 'New lead.', channel: opts.channel ?? 'request' },
+      opts.addedBy ?? null);
+    const assigned = opts.assignTo
+      ? (await this.sql<Lead[]>`update leads set assigned_to = ${opts.assignTo} where id = ${lead.id} returning *`)[0]
+      : await this.assignNext(lead.id, projectId);
     await this.events.emit('lead.created', { leadId: lead.id, projectId, inquiryId });
     return { lead: assigned ?? lead, created: true };
+  }
+
+  /** Adds a lead by hand. Assigned to the person adding it; an existing lead with the same email or phone gets the new inquiry instead. */
+  async createManual(by: User, projectId: string, m: ManualLead) {
+    if (!(await this.core.canAccessProject(by, projectId))) throw notFound('Project not found');
+    if (!normalizeEmail(m.email ?? null) && !normalizePhone(m.phone ?? null)) throw badRequest('Add an email or a phone number');
+    return this.upsertFromInquiry(projectId, null, {
+      firstName: m.first_name.trim(), lastName: (m.last_name ?? '').trim(), email: m.email, phone: m.phone,
+      source: m.channel === 'call' ? 'Phone call' : 'Email', vehicleInterest: (m.vehicle_interest ?? '').trim(),
+      message: (m.message ?? '').trim(), postalCode: (m.postal_code ?? '').trim(),
+    }, { channel: m.channel, assignTo: by.id, addedBy: by.id });
+  }
+
+  /** Deletes a lead for good, with its timeline, emails and drafts (admins only). */
+  async remove(by: User, id: string) {
+    if (by.role !== 'admin') throw forbidden('Only admins can delete leads');
+    const [lead] = await this.sql<Lead[]>`delete from leads where id = ${id} returning *`;
+    if (!lead) throw notFound('Lead not found');
+    await this.core.audit(by.id, 'lead.delete', id, { name: [lead.first_name, lead.last_name].filter(Boolean).join(' '), email: lead.email, phone: lead.phone });
+    await this.events.emit('lead.deleted', { leadId: id, projectId: lead.project_id });
   }
 
   /** Round robin over the project's rotation members. */

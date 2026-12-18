@@ -28,6 +28,26 @@ export function leadsRoutes(app: FastifyInstance, leads: LeadsService, core: Cor
     return { lead, timeline: await leads.timeline(id), members: await core.members(lead.project_id) };
   });
 
+  // Add a lead by hand, from an email or a phone call.
+  app.post('/api/leads', async (req, reply) => {
+    const user = requireUser(req);
+    const body = parse(z.object({
+      projectId: z.uuid(), channel: z.enum(['email', 'call']),
+      first_name: z.string().trim().min(1, 'First name is required').max(100), last_name: z.string().max(100).optional(),
+      email: z.string().max(200).nullable().optional(), phone: z.string().max(30).nullable().optional(),
+      vehicle_interest: z.string().max(300).optional(), message: z.string().max(5000).optional(), postal_code: z.string().max(20).optional(),
+    }), req.body);
+    const { projectId, ...m } = body;
+    const { lead, created } = await leads.createManual(user, projectId, m);
+    reply.code(created ? 201 : 200);
+    return { lead, created };
+  });
+  app.delete('/api/leads/:id', async (req) => {
+    const user = requireUser(req);
+    const { id } = parse(idParam, req.params);
+    await leads.remove(user, id);
+    return { ok: true };
+  });
   app.patch('/api/leads/:id', async (req) => {
     const user = requireUser(req);
     const { id } = parse(idParam, req.params);

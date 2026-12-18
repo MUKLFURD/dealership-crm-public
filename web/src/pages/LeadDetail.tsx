@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useSession } from '../session';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { when, api, formatPhone, fullName, get, type Email, type Lead, type LeadEvent, type Member, type LeadStatus } from '../api';
 import { STATUSES, statusLabel } from '../components/StatusPill';
 import DraftPanel from '../components/DraftPanel';
@@ -39,6 +39,7 @@ type Tab = 'overview' | 'email' | 'phone';
 
 export default function LeadDetail() {
   const { id } = useParams();
+  const [search] = useSearchParams();
   const { projectId, setProjectId } = useSession();
   const [lead, setLead] = useState<Lead | null>(null);
   const [events, setEvents] = useState<LeadEvent[]>([]);
@@ -78,6 +79,7 @@ export default function LeadDetail() {
       <div className="head">
         <Link to="/leads" className="muted">← Leads</Link>
       </div>
+      {search.get('existing') && <div className="card" style={{ background: '#eff6ff', borderColor: '#bfdbfe' }}>This customer was already a lead with the same email or phone, so the new details were added here instead of creating a second lead.</div>}
       <div className="head">
         <div className="avatar" style={{ width: 44, height: 44, borderRadius: 22, fontSize: 17 }}>{(lead.first_name || '?')[0].toUpperCase()}</div>
         <div>

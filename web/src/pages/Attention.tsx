@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { fullName, formatPhone, get, when, type LeadStatus } from '../api';
+import { api, fullName, formatPhone, get, when, type LeadStatus } from '../api';
 import { useSession } from '../session';
 import { shortDate } from '../components/LeadBoard';
 
@@ -24,18 +24,26 @@ export default function Attention() {
   const { projects } = useSession();
   const [d, setD] = useState<Data | null>(null);
   const [err, setErr] = useState('');
-  useEffect(() => { get<Data>('/api/admin/attention').then(setD, (e) => setErr(e.message)); }, []);
+  const [confirm, setConfirm] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const load = () => get<Data>('/api/admin/attention').then(setD, (e) => setErr(e.message));
+  useEffect(() => { load(); }, []);
+  const remove = async (id: string) => {
+    setBusy(true); setErr('');
+    try { await api('DELETE', `/api/leads/${id}`); setConfirm(null); await load(); window.dispatchEvent(new Event('crm:attention-changed')); }
+    catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
+  };
   const project = (id: string) => projects.find((p) => p.id === id)?.name ?? '';
   const day = (date: string | null) => (!d || !date ? '' : date === d.today ? 'Today' : date === d.tomorrow ? 'Tomorrow' : shortDate(date));
 
-  const table = (rows: Row[], cols: 'pickup' | 'delivery' | 'sold' | 'deal', empty: string) => rows.length === 0
+  const table = (section: string, rows: Row[], cols: 'pickup' | 'delivery' | 'sold' | 'deal', empty: string) => rows.length === 0
     ? <div className="muted">{empty}</div>
     : (
       <table>
         <thead><tr><th>Customer</th><th>Project</th><th>Vehicle</th>
           {cols === 'pickup' && <th>Pick-up</th>}{cols === 'delivery' && <th>Delivery</th>}
           {cols === 'sold' && <><th>Pick-up</th><th>Delivery</th></>}
-          {cols === 'deal' && <><th>Latest activity</th><th>When</th></>}</tr></thead>
+          {cols === 'deal' && <><th>Latest activity</th><th>When</th></>}<th /></tr></thead>
         <tbody>
           {rows.map((l) => (
             <tr key={l.id}>
@@ -46,6 +54,13 @@ export default function Attention() {
               {cols === 'delivery' && <td><b>{day(l.delivery_date)}</b></td>}
               {cols === 'sold' && <><td>{day(l.pickup_date) || <span className="muted">-</span>}</td><td>{day(l.delivery_date) || <span className="muted">-</span>}</td></>}
               {cols === 'deal' && <><td>{l.last_event ? EVENT[l.last_event.kind] ?? l.last_event.kind : '-'}{l.last_event?.kind === 'note' && <div className="muted msg-clip">{l.last_event.body.text}</div>}</td><td className="muted nowrap">{when(l.last_activity_at)}</td></>}
+              <td className="nowrap" style={{ textAlign: 'right' }}>
+                {confirm === `${section}:${l.id}`
+                  ? <span className="row" style={{ justifyContent: 'flex-end' }}><span className="err" style={{ fontSize: 13 }}>Delete for good?</span>
+                      <button className="btn small danger" disabled={busy} onClick={() => remove(l.id)}>Yes, delete</button>
+                      <button className="btn small" disabled={busy} onClick={() => setConfirm(null)}>No</button></span>
+                  : <button className="btn small" title="Delete this lead" onClick={() => setConfirm(`${section}:${l.id}`)}>Delete</button>}
+              </td>
             </tr>
           ))}
         </tbody>
@@ -58,11 +73,11 @@ export default function Attention() {
       {err && <div className="err">{err}</div>}
       {d && (
         <>
-          <div className="card"><h2>Pick-ups today and tomorrow</h2>{table(d.pickups, 'pickup', 'No pick-ups today or tomorrow.')}</div>
-          <div className="card"><h2>Deliveries today and tomorrow</h2>{table(d.deliveries, 'delivery', 'No deliveries today or tomorrow.')}</div>
-          <div className="card"><h2>Sold, no pick-up date yet</h2>{table(d.soldNoDate, 'sold', 'Every sold lead has a pick-up date.')}</div>
-          <div className="card"><h2>Ongoing deals</h2><div className="muted" style={{ marginBottom: 8 }}>Most recent activity first.</div>{table(d.deals, 'deal', 'No ongoing deals.')}</div>
-          <div className="card"><h2>Upcoming pick-ups</h2>{table(d.upcoming, 'sold', 'No pick-ups after tomorrow.')}</div>
+          <div className="card"><h2>Pick-ups today and tomorrow</h2>{table('pickups', d.pickups, 'pickup', 'No pick-ups today or tomorrow.')}</div>
+          <div className="card"><h2>Deliveries today and tomorrow</h2>{table('deliveries', d.deliveries, 'delivery', 'No deliveries today or tomorrow.')}</div>
+          <div className="card"><h2>Sold, no pick-up date yet</h2>{table('soldNoDate', d.soldNoDate, 'sold', 'Every sold lead has a pick-up date.')}</div>
+          <div className="card"><h2>Ongoing deals</h2><div className="muted" style={{ marginBottom: 8 }}>Most recent activity first.</div>{table('deals', d.deals, 'deal', 'No ongoing deals.')}</div>
+          <div className="card"><h2>Upcoming pick-ups</h2>{table('upcoming', d.upcoming, 'sold', 'No pick-ups after tomorrow.')}</div>
           <div className="muted">Today and tomorrow are US Eastern dates.</div>
         </>
       )}

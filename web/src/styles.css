@@ -165,3 +165,6 @@ tr.click:hover td { background: #f9fafb; }
   background-position: right 11px center, right 7px center; background-size: 4px 4px; background-repeat: no-repeat; }
 .pill-select:focus { outline: 2px solid var(--line); }
 .pill-select:disabled { opacity: .6; cursor: wait; }
+.src { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 6px; font-size: 12px; font-weight: 700; cursor: default; }
+.src-request { background: #e0e7ff; color: #3730a3; } .src-email { background: #fef3c7; color: #92400e; } .src-call { background: #d1fae5; color: #065f46; }
+.add-lead { display: flex; flex-direction: column; gap: 12px; }

@@ -6,6 +6,10 @@ import { STATUSES, StatusSelect, statusLabel } from '../components/StatusPill';
 import { useServerNow } from '../components/ClockStrip';
 import { areaInfo } from '../lib/areaCodes';
 import LeadBoard from '../components/LeadBoard';
+import AddLead from '../components/AddLead';
+
+const SRC = { request: ['R', 'Request (web form or lead provider)'], email: ['E', 'Email'], call: ['C', 'Phone call'] } as const;
+const postedDay = (iso: string) => new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 
 export default function Leads() {
   const { projects, user, projectId } = useSession();
@@ -22,6 +26,7 @@ export default function Leads() {
   const switchView = (v: 'list' | 'board') => { localStorage.setItem('crm_leads_view', v); setView(v); };
   const [reload, setReload] = useState(0);
   const [saving, setSaving] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
 
   const changeStatus = async (lead: Lead, to: LeadStatus) => {
     if (lead.status === to) return;
@@ -58,6 +63,7 @@ export default function Leads() {
         <span className="muted">{projects.find((p) => p.id === projectId)?.name}</span>
         <span className="muted">{data ? `${data.total} total` : ''}</span>
         <div className="grow" />
+        <button className="btn primary" onClick={() => setAdding(true)} disabled={adding}>+ Add lead</button>
         <form onSubmit={(e) => { e.preventDefault(); set('q', q.trim()); }}>
           <input placeholder="Search name, email or phone" value={q} onChange={(e) => setQ(e.target.value)} style={{ width: 260 }} />
         </form>
@@ -74,24 +80,26 @@ export default function Leads() {
         <label className="row muted"><input type="checkbox" checked={mine} onChange={(e) => set('mine', e.target.checked ? '1' : '')} style={{ height: 'auto' }} /> Only mine</label>
         <label className="row muted"><input type="checkbox" checked={spam} onChange={(e) => set('spam', e.target.checked ? '1' : '')} style={{ height: 'auto' }} /> Spam</label>
       </div>
+      {adding && <AddLead projectId={projectId} onClose={() => setAdding(false)} />}
       {error && <div className="err">{error}</div>}
       {view === 'board' ? (data && <LeadBoard leads={data.leads} onChanged={() => setReload((n) => n + 1)} />) : (
       <div className="card" style={{ padding: 0, overflow: 'auto' }}>
         {data && data.leads.length === 0 ? (
-          <div className="empty">No leads yet. New inquiries from your website show up here.</div>
+          <div className="empty">No leads yet. New inquiries from your website show up here, or use Add lead for emails and calls.</div>
         ) : (
           <table>
-            <thead><tr><th>Name</th><th>From</th><th>Vehicle</th><th>Message</th><th>Contact</th><th>Status</th><th>Last activity</th></tr></thead>
+            <thead><tr><th title="Source: R = request, E = email, C = call">Src</th><th>Date</th><th>Name</th><th>Message</th><th>Contact</th><th>From</th><th>Status</th><th>Last activity</th></tr></thead>
             <tbody>
               {data?.leads.map((l) => {
                 const area = areaInfo(l.phone);
                 return (
                 <tr key={l.id} className="click" onClick={() => nav(`/leads/${l.id}`)}>
-                  <td style={{ fontWeight: 600 }}>{fullName(l)}</td>
-                  <td>{area ? <><div>{area.state}</div><div className="muted nowrap">{now.toLocaleTimeString('en-US', { timeZone: area.timeZone, hour: 'numeric', minute: '2-digit' })}</div></> : <span className="muted">-</span>}</td>
-                  <td>{l.vehicle_interest || <span className="muted">-</span>}</td>
+                  <td><span className={`src src-${l.channel}`} title={SRC[l.channel]?.[1]}>{SRC[l.channel]?.[0] ?? 'R'}</span></td>
+                  <td className="nowrap">{postedDay(l.created_at)}</td>
+                  <td><div style={{ fontWeight: 600 }}>{fullName(l)}</div>{l.vehicle_interest && <div className="muted" style={{ fontSize: 12 }}>{l.vehicle_interest}</div>}</td>
                   <td>{l.message?.trim() ? <div className="msg-clip" title={l.message}>{l.message}</div> : <span className="muted">-</span>}</td>
                   <td><div>{l.email}</div><div className="muted">{formatPhone(l.phone)}</div></td>
+                  <td>{area ? <><div>{area.state}</div><div className="muted nowrap">{now.toLocaleTimeString('en-US', { timeZone: area.timeZone, hour: 'numeric', minute: '2-digit' })}</div></> : <span className="muted">-</span>}</td>
                   <td><StatusSelect status={l.status} disabled={saving === l.id} onChange={(to) => changeStatus(l, to)} /></td>
                   <td className="muted">{when(l.last_activity_at)}</td>
                 </tr>
