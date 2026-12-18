@@ -41,6 +41,7 @@ describe('open tracking', () => {
     await s.call(s.adminAuth, 'POST', `/api/leads/${lead.id}/emails`, { subject: 'Hi', text: 'Hello <Ann>\nSee you' });
     await s.call(s.adminAuth, 'POST', `/api/leads/${lead.id}/emails`, { subject: 'Again', text: 'Second' });
     const [first, second] = s.transport.sent;
+    expect(first.bcc).toBe('sales@dealer.test'); // a copy in the project's own mailbox
     expect(first.text.startsWith('Hello <Ann>\nSee you\n\n')).toBe(true); // then the signature
     expect(first.html).toContain('Hello &lt;Ann&gt;<br>See you');
     const src = first.html!.match(/src="([^"]+)"/)![1];
@@ -135,5 +136,26 @@ describe('manual leads and deleting', () => {
     expect((await s.call(s.adminAuth, 'GET', `/api/leads/${lead.id}`)).status).toBe(404);
     expect((await s.call(s.adminAuth, 'DELETE', `/api/leads/${lead.id}`)).status).toBe(404);
     expect((await s.call(s.adminAuth, 'GET', `/api/leads?projectId=${p.id}`)).body.total).toBe(0);
+  });
+});
+
+describe('potential stage and mailbox servers', () => {
+  it('has a Potential stage that lists across projects and counts in metrics', async () => {
+    const { p, lead } = await projectWithLead();
+    expect((await s.call(s.adminAuth, 'PATCH', `/api/leads/${lead.id}`, { status: 'potential' })).body.lead.status).toBe('potential');
+    const r = (await s.call(s.adminAuth, 'GET', '/api/leads?status=potential')).body;
+    expect(r.leads.map((l: any) => l.id)).toEqual([lead.id]);
+    const m = (await s.call(s.adminAuth, 'GET', '/api/admin/metrics?days=30')).body.metrics.find((x: any) => x.project_id === p.id);
+    expect(m).toMatchObject({ received: 1, potential: 1 });
+  });
+
+  it('cleans pasted server links like https://smtp.titan.email/ and rejects nonsense', async () => {
+    const p = (await s.call(s.adminAuth, 'POST', '/api/projects', { name: 'Hosts' })).body.project;
+    const ok = await s.call(s.adminAuth, 'PUT', `/api/projects/${p.id}/mailbox`, { ...mailbox, smtp_host: ' https://smtp.titan.email/ ', imap_host: 'imaps://imap.titan.email:993' });
+    expect(ok.status).toBe(200);
+    expect((await s.call(s.adminAuth, 'GET', `/api/projects/${p.id}/mailbox`)).body.mailbox).toMatchObject({ smtp_host: 'smtp.titan.email', imap_host: 'imap.titan.email' });
+    const bad = await s.call(s.adminAuth, 'PUT', `/api/projects/${p.id}/mailbox`, { ...mailbox, smtp_host: 'smtp titan email' });
+    expect(bad.status).toBe(400);
+    expect(JSON.stringify(bad.body)).toContain('smtp.example.com');
   });
 });

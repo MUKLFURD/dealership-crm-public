@@ -20,7 +20,7 @@ export const get = <T = any>(url: string) => api<T>('GET', url);
 export type Role = 'admin' | 'user';
 export interface User { id: string; email: string; name: string; title: string; role: Role; active: boolean }
 export interface ProjectRef { id: string; name: string }
-export type LeadStatus = 'new' | 'working' | 'deal' | 'sold' | 'lost';
+export type LeadStatus = 'new' | 'working' | 'potential' | 'deal' | 'sold' | 'lost';
 export interface Lead {
   id: string; project_id: string; first_name: string; last_name: string; email: string | null; phone: string | null;
   status: LeadStatus; assigned_to: string | null; source: string; vehicle_interest: string; is_spam: boolean;

@@ -138,7 +138,8 @@ export class EmailService {
       ? `<img src="${this.publicUrl.replace(/\/$/, '')}/api/o/${openToken}.gif" width="1" height="1" alt="" style="display:block;border:0;width:1px;height:1px">` : '';
     const html = sig?.html || pixel ? textToHtml(msg.text.trim()) + (sig?.html ? `<br>${sig.html}` : sig?.text.trim() ? `<br>${textToHtml(sig.text.trim())}` : '') + pixel : undefined;
     const { messageId } = await this.transport.send(this.smtp(r), {
-      from, to: lead.email, subject: msg.subject, text, html, inReplyTo, references,
+      // a copy to the project's own mailbox, so every email sent from the CRM is there too
+      from, to: lead.email, bcc: r.email, subject: msg.subject, text, html, inReplyTo, references,
       attachments: files.map((f) => ({ filename: f.filename, content: f.content, contentType: f.contentType })),
     });
     const [email] = await this.sql<Email[]>`insert into emails (project_id, lead_id, direction, message_id, in_reply_to,
@@ -172,6 +173,9 @@ export class EmailService {
       if (dup.length) return null;
     }
     const sender = normalizeEmail(m.fromAddr.split(',')[0]);
+    // our own copies (the Bcc of emails sent from the CRM) are not customer replies
+    const own = (await this.row(projectId))?.email;
+    if (sender && own && sender === normalizeEmail(own)) return null;
     let lead = sender ? await this.leads.findByEmail(projectId, sender) : null;
     if (!lead && m.inReplyTo) {
       const [parent] = await this.sql<{ lead_id: string }[]>`select lead_id from emails

@@ -6,11 +6,16 @@ import type { LeadsService, Lead } from '../leads/service.js';
 import type { User } from '../core/service.js';
 import { idParam, parse, requireUser } from '../../shared/http.js';
 
+/** "https://smtp.titan.email/" -> "smtp.titan.email": people often paste the server as a link. */
+export const cleanHost = (h: string) => h.trim().replace(/^[a-z][a-z0-9+.-]*:\/\//i, '').replace(/\/.*$/, '').replace(/:\d+$/, '');
+const host = z.string().transform(cleanHost).pipe(z.string().min(1, 'Server is required')
+  .regex(/^[a-z0-9.-]+$/i, 'Server should look like smtp.example.com (no spaces or https://)'));
+
 const mailboxBody = z.object({
   from_name: z.string().max(100).default(''), email: z.string().max(200),
-  smtp_host: z.string().min(1), smtp_port: z.number().int().min(1).max(65535), smtp_secure: z.boolean(),
+  smtp_host: host, smtp_port: z.number().int().min(1).max(65535), smtp_secure: z.boolean(),
   smtp_user: z.string().min(1), smtp_pass: z.string().optional(),
-  imap_host: z.string().min(1), imap_port: z.number().int().min(1).max(65535), imap_secure: z.boolean(),
+  imap_host: host, imap_port: z.number().int().min(1).max(65535), imap_secure: z.boolean(),
   imap_user: z.string().min(1), imap_pass: z.string().optional(),
   enabled: z.boolean().default(true),
 });

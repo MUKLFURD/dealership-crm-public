@@ -11,6 +11,7 @@ import Admin from './pages/Admin';
 import ClockStrip from './components/ClockStrip';
 import WeatherWidget from './components/WeatherWidget';
 import Attention, { attentionCount } from './pages/Attention';
+import Potential from './pages/Potential';
 import Helper from './pages/Helper';
 
 export default function App() {
@@ -31,6 +32,12 @@ export default function App() {
   const navigate = useNavigate();
   const location = useLocation();
   const [attention, setAttention] = useState(0);
+  const [potential, setPotential] = useState(0);
+  const signedIn = state !== 'loading' && !!state?.user;
+  useEffect(() => {
+    if (!signedIn) return;
+    get('/api/leads?status=potential&limit=1').then((r) => setPotential(r.total)).catch(() => {});
+  }, [signedIn, location.pathname]);
   const isAdmin = state !== 'loading' && state?.user.role === 'admin';
   useEffect(() => {
     if (!isAdmin) return;
@@ -68,6 +75,7 @@ export default function App() {
           )}
           <nav className="nav">
             <NavLink to="/leads">Leads</NavLink>
+            <NavLink to="/potential">Potential{potential > 0 && <span className="nav-badge nav-badge-soft">{potential}</span>}</NavLink>
             {projectId && <NavLink to={`/projects/${projectId}`}>Project settings</NavLink>}
             <NavLink to="/projects" end>All projects</NavLink>
             <NavLink to="/helper">AI helper</NavLink>
@@ -92,6 +100,7 @@ export default function App() {
             <Route path="/" element={<Navigate to="/leads" replace />} />
             <Route path="/leads" element={<Leads />} />
             <Route path="/leads/:id" element={<LeadDetail />} />
+            <Route path="/potential" element={<Potential />} />
             <Route path="/projects" element={<Projects />} />
             <Route path="/projects/:id" element={<ProjectSettings />} />
             <Route path="/helper" element={<Helper />} />
