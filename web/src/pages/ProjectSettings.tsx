@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { api, get, type Member, type User } from '../api';
 import { useSession } from '../session';
 import TemplateEditor from '../components/TemplateEditor';
@@ -236,8 +236,9 @@ function CarsTab({ id }: { id: string }) {
   return (
     <div className="card">
       <div className="row" style={{ justifyContent: 'space-between' }}>
-        <div><h2 style={{ margin: 0 }}>Cars</h2><div className="muted">The AI only mentions cars marked available, with the prices you enter here. Photos are attached to the first email when a lead asks about that car.</div></div>
-        <button className="btn" onClick={() => setForm({ ...emptyCar })}>Add car</button>
+        <div><h2 style={{ margin: 0 }}>Cars</h2><div className="muted">The AI only mentions cars marked available, with the prices you enter here. Photos are attached to the first email when a lead asks about that car. Every car is also saved in the car library.</div></div>
+        <div className="row"><Link className="btn" style={{ display: 'inline-flex', alignItems: 'center', textDecoration: 'none' }} to={`/library?to=${id}`}>Add from library</Link>
+          <button className="btn" onClick={() => setForm({ ...emptyCar })}>Add car</button></div>
       </div>
       {form && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10, margin: '14px 0', padding: 14, background: '#f9fafb', borderRadius: 10 }}>
@@ -268,7 +269,7 @@ function CarsTab({ id }: { id: string }) {
               <td>{c.mileage?.toLocaleString('en-US') ?? '-'}</td><td>{c.stock_number || '-'}</td>
               <td>{c.available ? <span className="pill s-sold">Available</span> : <span className="pill s-lost">Sold</span>}</td>
               <td style={{ whiteSpace: 'nowrap' }}><button className="btn small" onClick={() => edit(c)}>Edit</button>{' '}
-                <button className="btn small danger" onClick={async () => { if (confirm('Delete this car and its photos?')) { await api('DELETE', `/api/cars/${c.id}`); load(); } }}>Delete</button></td>
+                <button className="btn small danger" onClick={async () => { if (confirm('Delete this car and its photos from this project? It stays in the car library.')) { await api('DELETE', `/api/cars/${c.id}`); load(); } }}>Delete</button></td>
             </tr>,
             <tr key={c.id + '-p'}><td colSpan={6} style={{ paddingTop: 0 }}>
               <CarPhotos carId={c.id} photos={photos.filter((p) => p.car_id === c.id)} onChange={loadPhotos} />

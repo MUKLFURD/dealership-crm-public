@@ -71,6 +71,8 @@ export async function buildApp(deps: AppDeps): Promise<{ app: FastifyInstance; s
   const intake = new IntakeService(sql, events, leads);
   const templates = new TemplatesService(sql, events);
   const inventory = new InventoryService(sql, config.uploadDir);
+  // First start with the car library: save the cars projects already have.
+  await inventory.backfillLibrary().catch((e) => app.log.error({ err: e }, 'car library backfill failed'));
   const email = new EmailService(sql, events, box, leads, deps.transport ?? realTransport, config.publicUrl, config.uploadDir);
   const ai = new AiService(sql, events, box, core, leads, email, templates, inventory, deps.providerFactory);
   const assistant = new AssistantService(sql, box, core, deps.chatModelFactory, deps.assistantWeb, new CrmTools(core, leads, email));

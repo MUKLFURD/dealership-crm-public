@@ -538,6 +538,76 @@ describe('car photos', () => {
     expect((await s.call(s.adminAuth, 'GET', `/api/projects/${p.id}/car-photos`)).body.photos).toHaveLength(0);
   });
 
+  it('saves project cars in the library with details and photos, and assigns them to other projects', async () => {
+    const a = await project('Main St Motors');
+    const b = await project('North Lot');
+    const civic = (await s.call(s.adminAuth, 'POST', `/api/projects/${a.id}/cars`,
+      { year: 2022, make: 'Honda', model: 'Civic', trim: 'EX', price: 21500, stock_number: 'H123', vin: 'VIN1', engine: '2.0L' })).body.car;
+    const up = await upload(civic.id, [{ name: 'front.png', data: await png(60, 40) }, { name: 'side.png', data: await png(60, 40) }]);
+    await s.call(s.adminAuth, 'PATCH', `/api/cars/${civic.id}`, { price: 20900 });
+    await s.call(s.adminAuth, 'DELETE', `/api/car-photos/${up.body.photos[1].id}`);
+
+    let lib = (await s.call(s.adminAuth, 'GET', '/api/library/cars')).body.cars;
+    expect(lib).toHaveLength(1);
+    expect(lib[0]).toMatchObject({ make: 'Honda', model: 'Civic', price: '20900.00', stock_number: 'H123', engine: '2.0L' });
+    expect(lib[0].photos.map((p: any) => p.file_name)).toEqual(['front.jpg']);
+    expect(lib[0].projects.map((p: any) => p.project_name)).toEqual(['Main St Motors']);
+    const libPhoto = await s.app.inject({ method: 'GET', url: `/api/library-photos/${lib[0].photos[0].id}?size=thumb`, headers: { cookie: s.adminAuth.cookie } });
+    expect(libPhoto.statusCode).toBe(200);
+
+    // assign to another project: details and photos come along; assigning twice is skipped
+    const r = await s.call(s.adminAuth, 'POST', '/api/library/assign', { projectId: b.id, carIds: [lib[0].id] });
+    expect(r.body).toMatchObject({ skipped: 0 });
+    expect(r.body.added[0]).toMatchObject({ project_id: b.id, model: 'Civic', price: '20900.00', vin: 'VIN1' });
+    expect((await s.call(s.adminAuth, 'POST', '/api/library/assign', { projectId: b.id, carIds: [lib[0].id] })).body).toMatchObject({ added: [], skipped: 1 });
+    const bPhotos = (await s.call(s.adminAuth, 'GET', `/api/projects/${b.id}/car-photos`)).body.photos;
+    expect(bPhotos).toHaveLength(1);
+    const bPhoto = await s.app.inject({ method: 'GET', url: `/api/car-photos/${bPhotos[0].id}`, headers: { cookie: s.adminAuth.cookie } });
+    expect(bPhoto.statusCode).toBe(200);
+    lib = (await s.call(s.adminAuth, 'GET', '/api/library/cars')).body.cars;
+    expect(lib[0].projects.map((p: any) => p.project_name)).toEqual(['Main St Motors', 'North Lot']);
+
+    // editing in one project doesn't change the other project's copy
+    await s.call(s.adminAuth, 'PATCH', `/api/cars/${r.body.added[0].id}`, { price: 19900 });
+    expect((await s.call(s.adminAuth, 'GET', `/api/projects/${a.id}/cars`)).body.cars[0].price).toBe('20900.00');
+
+    // a user only sees library cars from their own projects, and can only assign into their projects
+    const c = await project('Other');
+    const u = await user('u@test.com', c.id);
+    expect((await s.call(u.auth, 'GET', '/api/library/cars')).body.cars).toHaveLength(0);
+    expect((await s.call(u.auth, 'POST', '/api/library/assign', { projectId: c.id, carIds: [lib[0].id] })).status).toBe(403);
+    expect((await s.call(u.auth, 'POST', '/api/library/assign', { projectId: a.id, carIds: [lib[0].id] })).status).toBe(403);
+    expect((await s.call(u.auth, 'GET', `/api/library-photos/${lib[0].photos[0].id}`)).status).toBe(403);
+
+    // deleting the car from both projects keeps it in the library, photos too
+    await s.call(s.adminAuth, 'DELETE', `/api/cars/${civic.id}`);
+    await s.call(s.adminAuth, 'DELETE', `/api/cars/${r.body.added[0].id}`);
+    lib = (await s.call(s.adminAuth, 'GET', '/api/library/cars')).body.cars;
+    expect(lib[0]).toMatchObject({ model: 'Civic', projects: [] });
+    expect(lib[0].photos).toHaveLength(1);
+    expect((await s.call(s.adminAuth, 'DELETE', `/api/library/cars/${lib[0].id}`)).status).toBe(200);
+    expect((await s.call(s.adminAuth, 'GET', '/api/library/cars')).body.cars).toHaveLength(0);
+  });
+
+  it('saves cars that existed before the library, once', async () => {
+    const p = await project();
+    const civic = (await s.call(s.adminAuth, 'POST', `/api/projects/${p.id}/cars`, { year: 2022, make: 'Honda', model: 'Civic' })).body.car;
+    await upload(civic.id, [{ name: 'a.png', data: await png(30, 30) }]);
+    // pretend it came from before the library
+    await s.sql`update cars set library_car_id = null`;
+    await s.sql`update car_photos set library_photo_id = null`;
+    await s.sql`delete from library_cars`;
+    await s.sql`delete from crm_settings where key = 'library_backfilled'`;
+    const inv = s.services.inventory;
+    expect(await inv.backfillLibrary()).toBe(1);
+    const lib = (await s.call(s.adminAuth, 'GET', '/api/library/cars')).body.cars;
+    expect(lib).toHaveLength(1);
+    expect(lib[0].photos).toHaveLength(1);
+    expect(lib[0].projects[0].car_id).toBe(civic.id);
+    await s.call(s.adminAuth, 'DELETE', `/api/library/cars/${lib[0].id}`);
+    expect(await inv.backfillLibrary()).toBe(0);
+  });
+
   it('matches the asked-about car only when make and model, or model and year, fit', async () => {
     const p = await project();
     await s.call(s.adminAuth, 'POST', `/api/projects/${p.id}/cars`, { year: 2022, make: 'Honda', model: 'Civic' });

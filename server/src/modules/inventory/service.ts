@@ -1,4 +1,4 @@
-import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import sharp from 'sharp';
@@ -7,7 +7,7 @@ import { badRequest, notFound } from '../../shared/errors.js';
 
 export interface CarPhoto {
   id: string; car_id: string; project_id: string; file_name: string; stored_name: string; mime: string;
-  size_bytes: number; width: number | null; height: number | null; position: number;
+  size_bytes: number; width: number | null; height: number | null; position: number; library_photo_id: string | null;
 }
 export const MAX_PHOTOS_PER_CAR = 20;
 
@@ -17,8 +17,18 @@ export interface Car {
   notes: string; available: boolean;
   listing_url: string; interior_color: string; engine: string; transmission: string; drivetrain: string;
   location: string; condition: string; history: string; details: string; warranty: string;
+  library_car_id: string | null;
 }
-export type CarInput = Partial<Omit<Car, 'id' | 'project_id'>>;
+export type CarInput = Partial<Omit<Car, 'id' | 'project_id' | 'library_car_id'>>;
+
+/** A car saved in the CRM-wide library. Same details as a project car, not tied to a project. */
+export type LibraryCar = Omit<Car, 'project_id' | 'library_car_id'> & { created_by: string | null; created_at: string; updated_at: string };
+export interface LibraryPhoto {
+  id: string; library_car_id: string; file_name: string; stored_name: string; mime: string;
+  size_bytes: number; width: number | null; height: number | null; position: number;
+}
+/** One library car with its photos and the projects it's assigned to (only projects the viewer can see). */
+export type LibraryEntry = LibraryCar & { photos: LibraryPhoto[]; projects: { project_id: string; project_name: string; car_id: string }[] };
 
 const FIELDS = ['year', 'make', 'model', 'trim', 'price', 'mileage', 'stock_number', 'vin', 'color', 'notes', 'available',
   'listing_url', 'interior_color', 'engine', 'transmission', 'drivetrain', 'location', 'condition', 'history', 'details', 'warranty'] as const;
@@ -29,6 +39,7 @@ export class InventoryService {
 
   // ---- photos ----
   private dir(projectId: string) { return join(this.uploadDir, 'cars', projectId); }
+  private libDir() { return join(this.uploadDir, 'library'); }
 
   /** Saves a photo shrunk to email size (max 1600px, JPEG), plus a small preview. */
   async addPhoto(car: Car, fileName: string, data: Buffer): Promise<CarPhoto> {
@@ -52,7 +63,7 @@ export class InventoryService {
     const [p] = await this.sql<CarPhoto[]>`insert into car_photos (car_id, project_id, file_name, stored_name, mime, size_bytes, width, height, position)
       values (${car.id}, ${car.project_id}, ${base + '.jpg'}, ${stored}, 'image/jpeg', ${full.data.length}, ${full.info.width}, ${full.info.height}, ${n})
       returning *`;
-    return p;
+    return this.copyPhotoToLibrary(car, p);
   }
 
   photos(carId: string): Promise<CarPhoto[]> {
@@ -94,9 +105,20 @@ export class InventoryService {
     return readFile(join(this.dir(p.project_id), `${p.stored_name}${thumb ? '_t' : ''}.jpg`));
   }
 
-  async deletePhoto(p: CarPhoto) {
+  /**
+   * Deletes a project photo. When someone removes a single photo, its library copy goes too, unless another project
+   * still uses it. Deleting a whole car (fromLibrary false) leaves the library photos alone.
+   */
+  async deletePhoto(p: CarPhoto, fromLibrary = true) {
     await this.sql`delete from car_photos where id = ${p.id}`;
     for (const f of [`${p.stored_name}.jpg`, `${p.stored_name}_t.jpg`]) await unlink(join(this.dir(p.project_id), f)).catch(() => {});
+    if (fromLibrary && p.library_photo_id) {
+      const [{ n }] = await this.sql<{ n: number }[]>`select count(*)::int as n from car_photos where library_photo_id = ${p.library_photo_id}`;
+      if (n === 0) {
+        const lp = await this.getLibraryPhoto(p.library_photo_id);
+        if (lp) await this.deleteLibraryPhoto(lp);
+      }
+    }
   }
 
   /**
@@ -159,24 +181,143 @@ export class InventoryService {
     return c ?? null;
   }
 
-  async create(projectId: string, input: CarInput): Promise<Car> {
-    const row: Record<string, unknown> = { project_id: projectId };
-    for (const f of FIELDS) if (input[f] !== undefined) row[f] = input[f];
-    const [c] = await this.sql<Car[]>`insert into cars ${this.sql(row)} returning *`;
+  /** Adds a car to a project and saves it in the library too. */
+  async create(projectId: string, input: CarInput, createdBy: string | null = null): Promise<Car> {
+    const fields: Record<string, unknown> = {};
+    for (const f of FIELDS) if (input[f] !== undefined) fields[f] = input[f];
+    const [lib] = await this.sql<LibraryCar[]>`insert into library_cars ${this.sql({ ...fields, created_by: createdBy })} returning *`;
+    const [c] = await this.sql<Car[]>`insert into cars ${this.sql({ ...fields, project_id: projectId, library_car_id: lib.id })} returning *`;
     return c;
   }
 
+  /** Edits a project car. Its library entry gets the same changes, so the library keeps the latest details. */
   async update(id: string, input: CarInput): Promise<Car> {
     const row: Record<string, unknown> = { updated_at: new Date() };
     for (const f of FIELDS) if (input[f] !== undefined) row[f] = input[f];
     const [c] = await this.sql<Car[]>`update cars set ${this.sql(row)} where id = ${id} returning *`;
     if (!c) throw notFound('Car not found');
+    if (c.library_car_id) await this.sql`update library_cars set ${this.sql(row)} where id = ${c.library_car_id}`;
     return c;
   }
 
+  /** Removes a car from its project. It stays in the library, photos included. */
   async remove(id: string) {
-    for (const p of await this.photos(id)) await this.deletePhoto(p);
+    for (const p of await this.photos(id)) await this.deletePhoto(p, false);
     await this.sql`delete from cars where id = ${id}`;
+  }
+
+  // ---- library ----
+
+  /** Copies a new project photo into the car's library entry and links the two. */
+  private async copyPhotoToLibrary(car: Car, p: CarPhoto): Promise<CarPhoto> {
+    if (!car.library_car_id) return p;
+    const stored = randomUUID();
+    await mkdir(this.libDir(), { recursive: true });
+    await copyFile(join(this.dir(car.project_id), `${p.stored_name}.jpg`), join(this.libDir(), `${stored}.jpg`));
+    await copyFile(join(this.dir(car.project_id), `${p.stored_name}_t.jpg`), join(this.libDir(), `${stored}_t.jpg`));
+    const [{ n }] = await this.sql<{ n: number }[]>`select count(*)::int as n from library_car_photos where library_car_id = ${car.library_car_id}`;
+    const [lp] = await this.sql<LibraryPhoto[]>`insert into library_car_photos (library_car_id, file_name, stored_name, mime, size_bytes, width, height, position)
+      values (${car.library_car_id}, ${p.file_name}, ${stored}, ${p.mime}, ${p.size_bytes}, ${p.width}, ${p.height}, ${n}) returning *`;
+    const [linked] = await this.sql<CarPhoto[]>`update car_photos set library_photo_id = ${lp.id} where id = ${p.id} returning *`;
+    return linked;
+  }
+
+  /**
+   * The library, newest first. projectIds limits which projects are shown on each car, and (for 'all' = admins)
+   * every car shows; otherwise only cars in those projects or saved by this user.
+   */
+  async library(projectIds: string[] | 'all', userId: string): Promise<LibraryEntry[]> {
+    const all = projectIds === 'all';
+    const ids = all ? [] : projectIds;
+    const cars = await this.sql<LibraryCar[]>`select * from library_cars l
+      ${all ? this.sql`` : this.sql`where l.created_by = ${userId}
+        or exists (select 1 from cars c where c.library_car_id = l.id and c.project_id in ${this.sql(ids.length ? ids : ['00000000-0000-0000-0000-000000000000'])})`}
+      order by l.created_at desc`;
+    if (!cars.length) return [];
+    const libIds = cars.map((c) => c.id);
+    const photos = await this.sql<LibraryPhoto[]>`select * from library_car_photos where library_car_id in ${this.sql(libIds)} order by position, created_at`;
+    const links = await this.sql<{ library_car_id: string; project_id: string; project_name: string; car_id: string }[]>`
+      select c.library_car_id, c.project_id, p.name as project_name, c.id as car_id from cars c join projects p on p.id = c.project_id
+      where c.library_car_id in ${this.sql(libIds)} ${all ? this.sql`` : this.sql`and c.project_id in ${this.sql(ids.length ? ids : ['00000000-0000-0000-0000-000000000000'])}`}
+      order by p.name`;
+    return cars.map((c) => ({
+      ...c,
+      photos: photos.filter((p) => p.library_car_id === c.id),
+      projects: links.filter((l) => l.library_car_id === c.id).map(({ library_car_id: _, ...l }) => l),
+    }));
+  }
+
+  async getLibraryCar(id: string): Promise<LibraryCar | null> {
+    const [c] = await this.sql<LibraryCar[]>`select * from library_cars where id = ${id}`;
+    return c ?? null;
+  }
+
+  async getLibraryPhoto(id: string): Promise<LibraryPhoto | null> {
+    const [p] = await this.sql<LibraryPhoto[]>`select * from library_car_photos where id = ${id}`;
+    return p ?? null;
+  }
+
+  readLibraryPhoto(p: LibraryPhoto, thumb = false): Promise<Buffer> {
+    return readFile(join(this.libDir(), `${p.stored_name}${thumb ? '_t' : ''}.jpg`));
+  }
+
+  private async deleteLibraryPhoto(p: LibraryPhoto) {
+    await this.sql`delete from library_car_photos where id = ${p.id}`;
+    for (const f of [`${p.stored_name}.jpg`, `${p.stored_name}_t.jpg`]) await unlink(join(this.libDir(), f)).catch(() => {});
+  }
+
+  /** Projects a library car is in (all of them, for access checks). */
+  async libraryCarProjects(id: string): Promise<string[]> {
+    return (await this.sql<{ project_id: string }[]>`select distinct project_id from cars where library_car_id = ${id}`).map((r) => r.project_id);
+  }
+
+  /** Takes a car out of the library. Project cars that came from it stay as they are. */
+  async removeFromLibrary(id: string) {
+    const photos = await this.sql<LibraryPhoto[]>`select * from library_car_photos where library_car_id = ${id}`;
+    for (const p of photos) await this.deleteLibraryPhoto(p);
+    await this.sql`delete from library_cars where id = ${id}`;
+  }
+
+  /**
+   * Adds a library car, with all its details and photos, to a project. A car the project already has from the
+   * library is skipped (returns null).
+   */
+  async assign(libraryCarId: string, projectId: string): Promise<Car | null> {
+    const lib = await this.getLibraryCar(libraryCarId);
+    if (!lib) throw notFound('Car not found in the library');
+    const [dupe] = await this.sql`select 1 from cars where project_id = ${projectId} and library_car_id = ${libraryCarId}`;
+    if (dupe) return null;
+    const row: Record<string, unknown> = { project_id: projectId, library_car_id: lib.id };
+    for (const f of FIELDS) row[f] = lib[f];
+    const [car] = await this.sql<Car[]>`insert into cars ${this.sql(row)} returning *`;
+    const photos = await this.sql<LibraryPhoto[]>`select * from library_car_photos where library_car_id = ${lib.id} order by position, created_at`;
+    await mkdir(this.dir(projectId), { recursive: true });
+    for (const [i, lp] of photos.entries()) {
+      const stored = randomUUID();
+      try {
+        await copyFile(join(this.libDir(), `${lp.stored_name}.jpg`), join(this.dir(projectId), `${stored}.jpg`));
+        await copyFile(join(this.libDir(), `${lp.stored_name}_t.jpg`), join(this.dir(projectId), `${stored}_t.jpg`));
+      } catch { continue; }
+      await this.sql`insert into car_photos (car_id, project_id, file_name, stored_name, mime, size_bytes, width, height, position, library_photo_id)
+        values (${car.id}, ${projectId}, ${lp.file_name}, ${stored}, ${lp.mime}, ${lp.size_bytes}, ${lp.width}, ${lp.height}, ${i}, ${lp.id})`;
+    }
+    return car;
+  }
+
+  /** One time, on the first start after the library was added: saves every existing project car in the library. */
+  async backfillLibrary(): Promise<number> {
+    const [done] = await this.sql`select 1 from crm_settings where key = 'library_backfilled'`;
+    if (done) return 0;
+    const cars = await this.sql<Car[]>`select * from cars where library_car_id is null order by updated_at`;
+    for (const car of cars) {
+      const fields: Record<string, unknown> = {};
+      for (const f of FIELDS) fields[f] = car[f];
+      const [lib] = await this.sql<LibraryCar[]>`insert into library_cars ${this.sql(fields)} returning *`;
+      const [linked] = await this.sql<Car[]>`update cars set library_car_id = ${lib.id} where id = ${car.id} returning *`;
+      for (const p of await this.photos(car.id)) await this.copyPhotoToLibrary(linked, p).catch(() => p);
+    }
+    await this.sql`insert into crm_settings (key, value) values ('library_backfilled', 'true') on conflict (key) do nothing`;
+    return cars.length;
   }
 
   /** Every known detail of one car, one per line, for the AI. */
