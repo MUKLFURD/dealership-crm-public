@@ -181,6 +181,32 @@ describe('AI email drafts (gate 1)', () => {
     expect(lead.timeline.map((e: any) => e.kind)).toContain('email_out');
   });
 
+  it('send queue: ready drafts across leads, oldest first, gone once sent or discarded', async () => {
+    const p = await ready();
+    const send = (email: string, first_name: string) => s.app.inject({ method: 'POST', url: `/api/intake/${p.intake_token}`, payload: { first_name, email } });
+    const a = (await send('a@x.com', 'Ann')).json().leadId;
+    await settle(s);
+    const b = (await send('b@x.com', 'Bob')).json().leadId;
+    await send('', 'NoEmail'); // no email address: never in the queue
+    await settle(s);
+    let q = (await s.call(s.adminAuth, 'GET', `/api/drafts/queue?projectId=${p.id}`)).body;
+    expect(q.queue.map((r: any) => r.lead.id)).toEqual([a, b]);
+    expect(q.queue[0].draft).toMatchObject({ status: 'ready', subject: 'About your inquiry' });
+
+    expect((await s.call(s.adminAuth, 'POST', `/api/drafts/${q.queue[0].draft.id}/send`, { body: 'Hi Ann' })).status).toBe(200);
+    q = (await s.call(s.adminAuth, 'GET', '/api/drafts/queue')).body;
+    expect(q.queue.map((r: any) => r.lead.id)).toEqual([b]);
+    expect((await s.call(s.adminAuth, 'GET', '/api/drafts/queue?mine=1')).body.queue.every((r: any) => r.lead.assigned_to === s.admin.id)).toBe(true);
+
+    const other = await project('Other');
+    const u = await user('q@test.com', other.id);
+    expect((await s.call(u.auth, 'GET', '/api/drafts/queue')).body.queue).toHaveLength(0);
+    expect((await s.call(u.auth, 'GET', `/api/drafts/queue?projectId=${p.id}`)).body.queue).toHaveLength(0);
+
+    await s.call(s.adminAuth, 'DELETE', `/api/drafts/${q.queue[0].draft.id}`);
+    expect((await s.call(s.adminAuth, 'GET', '/api/drafts/queue')).body.queue).toHaveLength(0);
+  });
+
   it('a customer reply gets a reply draft, threaded to their email', async () => {
     const p = await ready();
     const id = (await s.app.inject({ method: 'POST', url: `/api/intake/${p.intake_token}`, payload: { name: 'Maria', email: 'maria@x.com' } })).json().leadId;

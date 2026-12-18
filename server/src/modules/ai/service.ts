@@ -244,6 +244,27 @@ export class AiService {
   }
 
   // ---- drafts ----
+  /**
+   * The send queue: the newest ready draft of every lead the user can see that has an email address,
+   * oldest first so nobody waits. mine: only leads assigned to the user.
+   */
+  async queue(user: User, f: { projectId?: string; mine?: boolean }) {
+    const ids = await this.core.projectIdsFor(user);
+    if (ids !== 'all' && ids.length === 0) return [];
+    if (f.projectId && ids !== 'all' && !ids.includes(f.projectId)) return [];
+    const sql = this.sql;
+    const drafts = await sql<Draft[]>`select distinct on (lead_id) * from ai_drafts
+      where status = 'ready'
+      ${f.projectId ? sql`and project_id = ${f.projectId}` : ids === 'all' ? sql`` : sql`and project_id in ${sql(ids)}`}
+      order by lead_id, created_at desc`;
+    const leads = new Map((await this.leads.getMany(drafts.map((d) => d.lead_id))).map((l) => [l.id, l]));
+    return drafts
+      .map((d) => ({ draft: d, lead: leads.get(d.lead_id)! }))
+      .filter((r) => r.lead && r.lead.email && !r.lead.is_spam && (!f.mine || r.lead.assigned_to === user.id))
+      .sort((a, b) => +a.draft.created_at - +b.draft.created_at)
+      .slice(0, 200);
+  }
+
   async listForLead(leadId: string): Promise<Draft[]> {
     return this.sql<Draft[]>`select * from ai_drafts where lead_id = ${leadId} and status <> 'discarded'
       order by created_at desc`;

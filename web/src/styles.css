@@ -193,3 +193,12 @@ tr.click:hover td { background: #f9fafb; }
 .side-open:hover { background: #f9fafb; }
 .shell.side-hidden .main { padding-left: 64px; }
 .brand { white-space: nowrap; } .brand .side-close { margin-right: -6px; padding: 2px 4px; }
+.nav-badge-blue { background: var(--blue-soft); color: var(--blue); }
+.queue { display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 18px; align-items: start; }
+.queue-list { padding: 6px; display: flex; flex-direction: column; gap: 2px; max-height: calc(100vh - 140px); overflow: auto; position: sticky; top: 16px; }
+.queue-item { text-align: left; border: 0; background: none; font: inherit; color: inherit; padding: 8px 10px; border-radius: 8px; cursor: pointer; }
+.queue-item:hover { background: #f9fafb; }
+.queue-item.on { background: var(--blue-soft); }
+.queue-main { display: flex; flex-direction: column; gap: 12px; }
+.queue-msg { background: #f9fafb; border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; white-space: pre-wrap; }
+@media (max-width: 1000px) { .queue { grid-template-columns: 1fr; } .queue-list { position: static; max-height: 220px; } }
