@@ -68,14 +68,20 @@ export class TemplatesService {
     if (t && t.project_id === null) await this.sql`delete from templates where copied_from = ${id} and not customized`;
   }
 
-  /** style: one of the ready-made signatures, or 'custom' (body). A project with none uses 'simple'. */
-  async signature(projectId: string): Promise<{ style: string; body: string }> {
-    const [r] = await this.sql<{ style: string; body: string }[]>`select style, body from project_signatures where project_id = ${projectId}`;
-    return r ?? { style: 'simple', body: '' };
+  /**
+   * style: one of the ready-made signatures, or 'custom' (body). A project with none uses 'simple'.
+   * edits: the project's own lines for any ready-made style (missing = that style's default lines).
+   */
+  async signature(projectId: string): Promise<{ style: string; body: string; edits: Record<string, string> }> {
+    const [r] = await this.sql<{ style: string; body: string; edits: Record<string, string> }[]>`
+      select style, body, edits from project_signatures where project_id = ${projectId}`;
+    return r ?? { style: 'simple', body: '', edits: {} };
   }
 
-  async setSignature(projectId: string, userId: string, sig: { style: string; body: string }) {
-    await this.sql`insert into project_signatures (project_id, style, body, updated_by) values (${projectId}, ${sig.style}, ${sig.body}, ${userId})
-      on conflict (project_id) do update set style = excluded.style, body = excluded.body, updated_by = excluded.updated_by, updated_at = now()`;
+  async setSignature(projectId: string, userId: string, sig: { style: string; body: string; edits: Record<string, string> }) {
+    await this.sql`insert into project_signatures (project_id, style, body, edits, updated_by)
+      values (${projectId}, ${sig.style}, ${sig.body}, ${this.sql.json(sig.edits)}, ${userId})
+      on conflict (project_id) do update set style = excluded.style, body = excluded.body, edits = excluded.edits,
+        updated_by = excluded.updated_by, updated_at = now()`;
   }
 }

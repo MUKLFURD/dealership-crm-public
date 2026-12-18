@@ -9,7 +9,7 @@ import { InventoryService } from '../inventory/service.js';
 import { makeProvider, type LlmProvider, type ProviderName, DEFAULT_MODELS } from './providers.js';
 import { buildUserPrompt, SYSTEM_PROMPT } from './prompt.js';
 import { VARIABLES, fillVariables, varKey } from './variables.js';
-import { renderSignature, SIGNATURE_STYLES, isStyle, type SignatureStyle } from './signatures.js';
+import { renderSignature, SIGNATURE_STYLES, DEFAULT_LINES, isStyle, isReady } from './signatures.js';
 import { areaInfo } from '../../shared/areaCodes.js';
 import { stripQuoted } from './prompt.js';
 import type { Project } from '../core/service.js';
@@ -185,10 +185,11 @@ export class AiService {
     if (!project) throw notFound('Project not found');
     const sig = await this.templates.signature(projectId);
     const values = await this.valuesFor(project, sender, lead);
-    return renderSignature(isStyle(sig.style) ? sig.style : 'simple', values, sig.body);
+    const style = isStyle(sig.style) ? sig.style : 'simple';
+    return renderSignature(style, values, style === 'custom' ? sig.body : sig.edits[style] ?? '');
   }
 
-  /** The 4 ready-made signatures (shown with the viewer's own details) and the current choice. */
+  /** The 4 ready-made signatures (shown with the viewer's own details), their lines, and the current choice. */
   async signatureOptions(projectId: string, viewer: User) {
     const project = await this.core.getProject(projectId);
     if (!project) throw notFound('Project not found');
@@ -196,14 +197,33 @@ export class AiService {
     const values = await this.valuesFor(project, viewer);
     return {
       style: sig.style, body: sig.body,
-      options: SIGNATURE_STYLES.map((o) => ({ ...o, html: renderSignature(o.style, values).html })),
+      options: SIGNATURE_STYLES.map((o) => {
+        const edited = sig.edits[o.style]?.trim() ? sig.edits[o.style] : null;
+        return { ...o, lines: edited ?? DEFAULT_LINES[o.style], default_lines: DEFAULT_LINES[o.style], edited: !!edited,
+          html: renderSignature(o.style, values, edited ?? '').html };
+      }),
       custom_html: renderSignature('custom', values, sig.body).html,
     };
   }
 
-  async saveSignature(projectId: string, user: User, style: string, body: string) {
+  /** Live preview while someone edits the lines of a signature. */
+  async previewSignature(projectId: string, viewer: User, style: string, lines: string) {
     if (!isStyle(style)) throw badRequest('Unknown signature style');
-    await this.templates.setSignature(projectId, user.id, { style: style as SignatureStyle, body });
+    const project = await this.core.getProject(projectId);
+    if (!project) throw notFound('Project not found');
+    return renderSignature(style, await this.valuesFor(project, viewer), lines);
+  }
+
+  /** edits: new lines for any ready-made styles; an empty string or the default lines resets that style. */
+  async saveSignature(projectId: string, user: User, style: string, body: string, edits?: Record<string, string>) {
+    if (!isStyle(style)) throw badRequest('Unknown signature style');
+    const cur = await this.templates.signature(projectId);
+    const next = { ...cur.edits };
+    for (const [k, v] of Object.entries(edits ?? {})) {
+      if (!isReady(k)) throw badRequest('Unknown signature style');
+      if (!v.trim() || v.trim() === DEFAULT_LINES[k]) delete next[k]; else next[k] = v;
+    }
+    await this.templates.setSignature(projectId, user.id, { style, body, edits: next });
     return this.signatureOptions(projectId, user);
   }
 
