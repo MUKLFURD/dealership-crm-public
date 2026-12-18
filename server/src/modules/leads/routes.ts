@@ -25,7 +25,29 @@ export function leadsRoutes(app: FastifyInstance, leads: LeadsService, core: Cor
     const user = requireUser(req);
     const { id } = parse(idParam, req.params);
     const lead = await leads.getForUser(user, id);
-    return { lead, timeline: await leads.timeline(id), members: await core.members(lead.project_id) };
+    return { lead, timeline: await leads.timeline(id), todos: await leads.todos(id), members: await core.members(lead.project_id) };
+  });
+
+  // ---- to-dos on a lead: anyone who can see the lead ----
+  const todoBody = { text: z.string().max(500), due_date: dateStr.nullable().optional() };
+  app.post('/api/leads/:id/todos', async (req, reply) => {
+    const user = requireUser(req);
+    const { id } = parse(idParam, req.params);
+    const body = parse(z.object(todoBody), req.body);
+    reply.code(201);
+    return { todo: await leads.addTodo(user, id, body) };
+  });
+  app.patch('/api/todos/:id', async (req) => {
+    const user = requireUser(req);
+    const { id } = parse(idParam, req.params);
+    const body = parse(z.object({ ...todoBody, text: todoBody.text.optional(), done: z.boolean().optional() }), req.body);
+    return { todo: await leads.updateTodo(user, id, body) };
+  });
+  app.delete('/api/todos/:id', async (req) => {
+    const user = requireUser(req);
+    const { id } = parse(idParam, req.params);
+    await leads.deleteTodo(user, id);
+    return { ok: true };
   });
 
   // Add a lead by hand, from an email or a phone call.

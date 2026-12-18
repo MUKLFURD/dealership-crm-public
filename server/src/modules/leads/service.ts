@@ -24,6 +24,11 @@ export interface Lead {
 }
 export type LeadChannel = 'request' | 'email' | 'call';
 
+export interface LeadTodo {
+  id: string; lead_id: string; text: string; due_date: string | null;
+  done_at: Date | null; done_by: string | null; created_by: string | null; created_at: Date;
+}
+
 export interface LeadEvent {
   id: number; lead_id: string; kind: string; body: Record<string, unknown>;
   user_id: string | null; created_at: Date;
@@ -77,7 +82,9 @@ export class LeadsService {
     // message: what the customer wrote in their latest inquiry, for the list view
     const leads = await sql<(Lead & { message: string | null })[]>`select leads.*,
       (select e.body->>'message' from lead_events e where e.lead_id = leads.id and e.kind = 'inquiry'
-        order by e.created_at desc, e.id desc limit 1) as message
+        order by e.created_at desc, e.id desc limit 1) as message,
+      (select count(*)::int from lead_todos t where t.lead_id = leads.id and t.done_at is null) as open_todos,
+      (select to_char(min(t.due_date), 'YYYY-MM-DD') from lead_todos t where t.lead_id = leads.id and t.done_at is null) as next_due
       from leads ${where}
       order by last_activity_at desc limit ${Math.min(f.limit ?? 50, 200)} offset ${f.offset ?? 0}`;
     const [{ n }] = await sql<{ n: number }[]>`select count(*)::int as n from leads ${where}`;
@@ -293,7 +300,56 @@ export class LeadsService {
         (select json_build_object('kind', e.kind, 'body', e.body, 'at', e.created_at) from lead_events e
           where e.lead_id = leads.id order by e.created_at desc, e.id desc limit 1) as last_event
       from leads where not is_spam and status = 'deal' order by last_activity_at desc limit 200`;
-    return { today, tomorrow, pickups, deliveries, upcoming, soldNoDate, deals };
+    // open to-dos due today or earlier, in every project
+    const todosDue = await sql`select t.id as todo_id, t.text as todo_text, to_char(t.due_date, 'YYYY-MM-DD') as due_date, leads.id,
+        leads.project_id, leads.first_name, leads.last_name, leads.phone, leads.email, leads.vehicle_interest, leads.status,
+        leads.assigned_to, leads.last_activity_at
+      from lead_todos t join leads on leads.id = t.lead_id
+      where t.done_at is null and t.due_date <= ${today}::date and not leads.is_spam
+      order by t.due_date, leads.last_name limit 200`;
+    return { today, tomorrow, pickups, deliveries, upcoming, soldNoDate, deals, todosDue };
+  }
+
+  // ---- to-dos ----
+  private get todoCols() { return this.sql`id, lead_id, text, to_char(due_date, 'YYYY-MM-DD') as due_date, done_at, done_by, created_by, created_at`; }
+
+  /** Open ones first (soonest due first), then done ones (latest first). */
+  async todos(leadId: string): Promise<LeadTodo[]> {
+    return this.sql<LeadTodo[]>`select ${this.todoCols} from lead_todos where lead_id = ${leadId}
+      order by done_at is not null, case when done_at is null then due_date end nulls last, done_at desc, created_at`;
+  }
+
+  async addTodo(by: User, leadId: string, t: { text: string; due_date?: string | null }) {
+    await this.getForUser(by, leadId);
+    const text = t.text.trim();
+    if (!text) throw badRequest('To-do is empty');
+    const [todo] = await this.sql<LeadTodo[]>`insert into lead_todos (lead_id, text, due_date, created_by)
+      values (${leadId}, ${text}, ${t.due_date || null}, ${by.id}) returning ${this.todoCols}`;
+    await this.addEvent(leadId, 'todo_added', { todoId: todo.id, text, due: todo.due_date }, by.id);
+    return todo;
+  }
+
+  async updateTodo(by: User, todoId: string, p: { text?: string; due_date?: string | null; done?: boolean }) {
+    const [cur] = await this.sql<LeadTodo[]>`select ${this.todoCols} from lead_todos where id = ${todoId}`;
+    if (!cur) throw notFound('To-do not found');
+    await this.getForUser(by, cur.lead_id);
+    const text = p.text !== undefined ? p.text.trim() : cur.text;
+    if (!text) throw badRequest('To-do is empty');
+    const due = p.due_date !== undefined ? p.due_date || null : cur.due_date;
+    const doneChanged = p.done !== undefined && p.done !== !!cur.done_at;
+    const [todo] = await this.sql<LeadTodo[]>`update lead_todos set text = ${text}, due_date = ${due},
+        done_at = ${doneChanged ? (p.done ? this.sql`now()` : null) : this.sql`done_at`},
+        done_by = ${doneChanged ? (p.done ? by.id : null) : this.sql`done_by`}
+      where id = ${todoId} returning ${this.todoCols}`;
+    if (doneChanged) await this.addEvent(cur.lead_id, p.done ? 'todo_done' : 'todo_reopened', { todoId, text }, by.id);
+    return todo;
+  }
+
+  async deleteTodo(by: User, todoId: string) {
+    const [cur] = await this.sql<LeadTodo[]>`select ${this.todoCols} from lead_todos where id = ${todoId}`;
+    if (!cur) throw notFound('To-do not found');
+    await this.getForUser(by, cur.lead_id);
+    await this.sql`delete from lead_todos where id = ${todoId}`;
   }
 
   async addNote(by: User, id: string, text: string) {

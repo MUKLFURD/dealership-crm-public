@@ -9,9 +9,10 @@ interface Row {
   vehicle_interest: string; status: LeadStatus; pickup_date: string | null; delivery_date: string | null; last_activity_at: string;
   last_event?: { kind: string; body: Record<string, any>; at: string } | null;
 }
-interface Data { today: string; tomorrow: string; pickups: Row[]; deliveries: Row[]; upcoming: Row[]; soldNoDate: Row[]; deals: Row[] }
+interface TodoRow extends Row { todo_id: string; todo_text: string; due_date: string }
+interface Data { today: string; tomorrow: string; pickups: Row[]; deliveries: Row[]; upcoming: Row[]; soldNoDate: Row[]; deals: Row[]; todosDue: TodoRow[] }
 
-export const attentionCount = (d: Data) => d.pickups.length + d.deliveries.length + d.soldNoDate.length;
+export const attentionCount = (d: Data) => d.pickups.length + d.deliveries.length + d.soldNoDate.length + (d.todosDue?.length ?? 0);
 
 const EVENT: Record<string, string> = {
   email_out: 'Email sent', email_in: 'Customer emailed', email_opened: 'Opened our email', note: 'Note added',
@@ -73,6 +74,20 @@ export default function Attention() {
       {err && <div className="err">{err}</div>}
       {d && (
         <>
+          <div className="card"><h2>To-dos due today or overdue</h2>
+            {!d.todosDue?.length ? <div className="muted">Nothing due.</div> : (
+              <table>
+                <thead><tr><th>To do</th><th>Customer</th><th>Project</th><th>Due</th><th /></tr></thead>
+                <tbody>{d.todosDue.map((t) => (
+                  <tr key={t.todo_id}>
+                    <td style={{ fontWeight: 600 }}>{t.todo_text}</td>
+                    <td><Link to={`/leads/${t.id}`}>{fullName(t)}</Link><div className="muted">{t.phone ? formatPhone(t.phone) : t.email}</div></td>
+                    <td>{project(t.project_id)}</td>
+                    <td className={t.due_date < d.today ? 'err' : ''} style={{ fontWeight: 600 }}>{t.due_date < d.today ? `Overdue (${shortDate(t.due_date)})` : 'Today'}</td>
+                    <td style={{ textAlign: 'right' }}><button className="btn small" onClick={async () => { await api('PATCH', `/api/todos/${t.todo_id}`, { done: true }); await load(); window.dispatchEvent(new Event('crm:attention-changed')); }}>Mark done</button></td>
+                  </tr>))}</tbody>
+              </table>)}
+          </div>
           <div className="card"><h2>Pick-ups today and tomorrow</h2>{table('pickups', d.pickups, 'pickup', 'No pick-ups today or tomorrow.')}</div>
           <div className="card"><h2>Deliveries today and tomorrow</h2>{table('deliveries', d.deliveries, 'delivery', 'No deliveries today or tomorrow.')}</div>
           <div className="card"><h2>Sold, no pick-up date yet</h2>{table('soldNoDate', d.soldNoDate, 'sold', 'Every sold lead has a pick-up date.')}</div>

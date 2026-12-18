@@ -5,6 +5,7 @@ import { when, api, formatPhone, fullName, get, type Email, type Lead, type Lead
 import { STATUSES, statusLabel } from '../components/StatusPill';
 import DraftPanel from '../components/DraftPanel';
 import { EmailThread, EventList } from '../components/Timeline';
+import { LeadTodos, LeadComments, type Todo } from '../components/LeadWork';
 import { areaInfo, timeIn } from '../lib/areaCodes';
 import { useServerNow } from '../components/ClockStrip';
 
@@ -43,16 +44,16 @@ export default function LeadDetail() {
   const { projectId, setProjectId } = useSession();
   const [lead, setLead] = useState<Lead | null>(null);
   const [events, setEvents] = useState<LeadEvent[]>([]);
+  const [todos, setTodos] = useState<Todo[]>([]);
   const [members, setMembers] = useState<Member[]>([]);
   const [emails, setEmails] = useState<Email[]>([]);
   const [tab, setTab] = useState<Tab>('overview');
   const [error, setError] = useState('');
-  const [noteText, setNoteText] = useState('');
   const [edit, setEdit] = useState<Partial<Lead> | null>(null);
 
   const load = useCallback(async () => {
     const [d, e] = await Promise.all([get(`/api/leads/${id}`), get(`/api/leads/${id}/emails`)]);
-    setLead(d.lead); setEvents(d.timeline); setMembers(d.members); setEmails(e.emails);
+    setLead(d.lead); setEvents(d.timeline); setTodos(d.todos ?? []); setMembers(d.members); setEmails(e.emails);
   }, [id]);
   useEffect(() => { load().catch((e) => setError(e.message)); }, [load]);
   useEffect(() => { if (lead && lead.project_id !== projectId) setProjectId(lead.project_id); }, [lead?.project_id]);
@@ -61,13 +62,6 @@ export default function LeadDetail() {
     setError('');
     try { await api('PATCH', `/api/leads/${id}`, p); await load(); return true; }
     catch (e) { setError((e as Error).message); return false; }
-  };
-
-  const addNote = async () => {
-    if (!noteText.trim()) return;
-    await api('POST', `/api/leads/${id}/notes`, { text: noteText });
-    setNoteText('');
-    await load();
   };
 
   if (!lead) return error ? <div className="err">{error}</div> : null;
@@ -126,6 +120,7 @@ export default function LeadDetail() {
         </div>
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+          <LeadTodos leadId={lead.id} todos={todos} members={members} onChanged={load} />
           <div className="card">
             <div className="row" style={{ justifyContent: 'space-between', marginBottom: 12 }}>
               <h2 style={{ margin: 0 }}>Contact</h2>
@@ -171,11 +166,7 @@ export default function LeadDetail() {
               </div>
             </div>
           )}
-          <div className="card">
-            <h2>Add a note</h2>
-            <textarea rows={3} value={noteText} onChange={(e) => setNoteText(e.target.value)} placeholder="Only your team sees notes" />
-            <div className="row" style={{ marginTop: 8 }}><button className="btn" onClick={addNote} disabled={!noteText.trim()}>Save note</button></div>
-          </div>
+          <LeadComments leadId={lead.id} events={events} members={members} onChanged={load} />
         </div>
       </div>
     </>

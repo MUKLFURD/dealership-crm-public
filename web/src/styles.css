@@ -170,3 +170,26 @@ tr.click:hover td { background: #f9fafb; }
 .src-request { background: #e0e7ff; color: #3730a3; } .src-email { background: #fef3c7; color: #92400e; } .src-call { background: #d1fae5; color: #065f46; }
 .add-lead { display: flex; flex-direction: column; gap: 12px; }
 .nav-badge-soft { background: #ffedd5; color: #9a3412; }
+.todo-list { display: flex; flex-direction: column; gap: 2px; margin: 10px 0; }
+.todo { display: flex; align-items: flex-start; gap: 10px; padding: 8px 4px; border-bottom: 1px solid var(--line); }
+.todo:last-child { border-bottom: 0; }
+.todo input[type=checkbox] { height: 18px; width: 18px; margin-top: 2px; flex: none; cursor: pointer; }
+.todo.done .grow > div:first-child { text-decoration: line-through; color: var(--muted); }
+.todo-add { display: flex; gap: 8px; flex-wrap: wrap; }
+.todo-add input:first-child { flex: 1 1 180px; min-width: 0; }
+.todo-count { background: #fef3c7; color: #92400e; border-radius: 999px; font-size: 12px; font-weight: 700; padding: 1px 8px; }
+.due-today { color: #b45309; }
+.icon-btn { border: 0; background: none; color: var(--muted); cursor: pointer; font-size: 13px; padding: 2px 6px; border-radius: 6px; }
+.icon-btn:hover { background: #f3f4f6; color: var(--red); }
+.link-btn { border: 0; background: none; padding: 0; cursor: pointer; font: inherit; font-size: 13px; text-decoration: underline; }
+.comments { display: flex; flex-direction: column; gap: 10px; margin-top: 14px; border-top: 1px solid var(--line); padding-top: 12px; max-height: 420px; overflow: auto; }
+.comment-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.todo-chip { display: inline-block; margin-top: 3px; font-size: 11px; font-weight: 600; border-radius: 6px; padding: 1px 6px; background: #fef3c7; color: #92400e; }
+.todo-chip.late { background: #fee2e2; color: #b91c1c; }
+.shell.side-hidden .side { display: none; }
+.side-close { border: 0; background: none; color: var(--muted); font-size: 18px; line-height: 1; cursor: pointer; padding: 4px 6px; border-radius: 6px; }
+.side-close:hover { background: #f3f4f6; color: var(--text); }
+.side-open { position: fixed; top: 14px; left: 12px; z-index: 20; width: 36px; height: 36px; border-radius: 8px; border: 1px solid var(--line2); background: #fff; cursor: pointer; font-size: 16px; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+.side-open:hover { background: #f9fafb; }
+.shell.side-hidden .main { padding-left: 64px; }
+.brand { white-space: nowrap; } .brand .side-close { margin-right: -6px; padding: 2px 4px; }
