@@ -104,8 +104,8 @@ function SignatureTab({ id }: { id: string }) {
   return (
     <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
       <div><h2 style={{ margin: 0 }}>Signature</h2>
-        <div className="muted">Added under every email sent from this project. The ready-made ones use this project's details (General tab) and the
-          name, title and email of whoever sends the email, so each salesperson gets their own. Shown here with your details.</div></div>
+        <div className="muted">Added under every email sent from this project. The ready-made ones use only this project's details: dealership, phone,
+          website, address and disclaimer (General tab), and the sender name and email from the Mailbox tab. The sender's title is added if set in Admin → Members.</div></div>
       <div className="sig-grid">
         {d.options.map((o) => (
           <label key={o.style} className={`sig-option${style === o.style ? ' on' : ''}`}>

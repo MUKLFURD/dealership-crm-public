@@ -8,9 +8,9 @@ export interface VariableDef { name: string; group: string; description: string 
 const G = { biz: 'Business and salesperson', cust: 'Customer and inquiry', car: 'Vehicle', pol: 'Business policies and financing' };
 
 export const VARIABLES: VariableDef[] = [
-  { name: 'salesperson name', group: G.biz, description: 'The user sending the email' },
+  { name: 'salesperson name', group: G.biz, description: "Sender name from the project's mailbox (else the user sending)" },
   { name: 'salesperson title', group: G.biz, description: 'Their title (Admin, Members)' },
-  { name: 'salesperson email', group: G.biz, description: 'Their email' },
+  { name: 'salesperson email', group: G.biz, description: "The project's mailbox email (else the user's)" },
   { name: 'dealership name', group: G.biz, description: 'Project, General' },
   { name: 'dealership phone', group: G.biz, description: 'Project, General' },
   { name: 'dealership website', group: G.biz, description: 'Project, General' },
