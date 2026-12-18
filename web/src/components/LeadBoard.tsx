@@ -4,7 +4,10 @@ import { api, formatPhone, fullName, when, type Lead, type LeadStatus } from '..
 import { STATUSES, statusLabel } from './StatusPill';
 import { areaInfo } from '../lib/areaCodes';
 
-/** Board view: one column per stage. Drag a card to another column to change its stage. */
+/** Lost leads are left off the board; they stay in the List view. */
+const BOARD_STATUSES = STATUSES.filter((s) => s !== 'lost');
+
+/** Board view: one column per open stage. Drag a card to another column to change its stage. */
 export default function LeadBoard({ leads, onChanged }: { leads: Lead[]; onChanged: () => void }) {
   const nav = useNavigate();
   const [moved, setMoved] = useState<Record<string, LeadStatus>>({});
@@ -26,7 +29,7 @@ export default function LeadBoard({ leads, onChanged }: { leads: Lead[]; onChang
     <>
       {err && <div className="err">{err}</div>}
       <div className="board">
-        {STATUSES.map((st) => {
+        {BOARD_STATUSES.map((st) => {
           const col = leads.filter((l) => statusOf(l) === st);
           return (
             <div key={st} className={`board-col${over === st ? ' over' : ''}`}
