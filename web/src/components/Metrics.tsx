@@ -3,7 +3,7 @@ import { get } from '../api';
 import { useSession } from '../session';
 
 interface Row { project_id: string; received: number; reached: number; answered_phone: number; deal: number; sold: number; lost: number }
-const PERIODS: [string, string][] = [['7', 'Last 7 days'], ['30', 'Last 30 days'], ['90', 'Last 90 days'], ['all', 'All time']];
+const PERIODS: [string, string][] = [['today', 'Today'], ['1', 'Last 24 hours'], ['7', 'Last 7 days'], ['30', 'Last 30 days'], ['90', 'Last 90 days'], ['all', 'All time']];
 const pct = (n: number, of: number) => (of ? ` (${Math.round((n / of) * 100)}%)` : '');
 
 /** Admin numbers per project, for leads received in the chosen period. */

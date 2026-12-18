@@ -125,7 +125,7 @@ export class CrmTools {
     }
     if (name === 'crm_metrics') {
       const days = Number(args.days) > 0 ? Math.min(3650, Math.round(Number(args.days))) : null;
-      const rows = await this.leads.metrics(days);
+      const rows = await this.leads.metrics(days ?? 'all');
       const members = await Promise.all(n.projects.map((p) => this.core.members(p.id)));
       const head = days ? `Leads received in the last ${days} days` : 'Leads received, all time';
       return `${head} (spam left out):\n` + n.projects.map((p, i) => {

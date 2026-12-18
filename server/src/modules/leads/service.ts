@@ -225,8 +225,12 @@ export class LeadsService {
   }
 
   /** Admin numbers per project, for leads received in the last `days` days (all time when null). */
-  async metrics(days: number | null) {
-    const since = days ? new Date(Date.now() - days * 86_400_000) : new Date(0);
+  /** Lead numbers per project. period: 'today' (since midnight US Eastern), a number of days (1 = last 24 hours), or 'all'. */
+  async metrics(period: number | 'today' | 'all') {
+    const since = period === 'all' ? new Date(0)
+      : period === 'today'
+        ? (await this.sql<{ t: Date }[]>`select ((now() at time zone ${BUSINESS_TZ})::date::timestamp at time zone ${BUSINESS_TZ}) as t`)[0].t
+        : new Date(Date.now() - period * 86_400_000);
     return this.sql<{ project_id: string; received: number; reached: number; answered_phone: number; deal: number; sold: number; lost: number }[]>`
       select project_id,
         count(*)::int as received,

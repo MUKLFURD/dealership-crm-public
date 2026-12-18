@@ -75,6 +75,14 @@ describe('admin metrics and needs attention', () => {
     const m = (await s.call(s.adminAuth, 'GET', '/api/admin/metrics?days=30')).body.metrics;
     expect(m.find((x: any) => x.project_id === a.p.id)).toMatchObject({ received: 2, reached: 1, answered_phone: 1, sold: 1 });
     expect(m.find((x: any) => x.project_id === b.p.id)).toMatchObject({ received: 1, reached: 0, deal: 1 });
+    // Today (since midnight US Eastern) and Last 24 hours leave out a lead from 2 days ago
+    await s.sql`update leads set created_at = now() - interval '2 days' where id = ${b.lead.id}`;
+    for (const period of ['today', '1']) {
+      const r = (await s.call(s.adminAuth, 'GET', `/api/admin/metrics?days=${period}`)).body.metrics;
+      expect(r.find((x: any) => x.project_id === a.p.id)).toMatchObject({ received: 2 });
+      expect(r.find((x: any) => x.project_id === b.p.id)).toBeUndefined();
+    }
+    expect((await s.call(s.adminAuth, 'GET', '/api/admin/metrics?days=7')).body.metrics.find((x: any) => x.project_id === b.p.id)).toMatchObject({ received: 1 });
 
     const att = (await s.call(s.adminAuth, 'GET', '/api/admin/attention')).body;
     expect(att.pickups.map((l: any) => l.id)).toEqual([a.lead.id]);
