@@ -97,3 +97,43 @@ describe('admin metrics and needs attention', () => {
     expect((await s.call(u, 'GET', '/api/admin/metrics')).status).toBe(403);
   });
 });
+
+describe('manual leads and deleting', () => {
+  it('adds a lead by hand from an email or call, assigned to the person adding it; repeat contact joins the existing lead', async () => {
+    const { p, lead: webLead } = await projectWithLead();
+    expect(webLead.channel).toBe('request');
+    await s.call(s.adminAuth, 'POST', '/api/users', { email: 'm@test.com', name: 'Mo', password: 'user-password-1', role: 'user', projectIds: [p.id] });
+    const mo = await s.login('m@test.com', 'user-password-1');
+
+    expect((await s.call(mo, 'POST', '/api/leads', { projectId: p.id, channel: 'call', first_name: 'Bo' })).status).toBe(400); // no email or phone
+    expect((await s.call(mo, 'POST', '/api/leads', { projectId: p.id, channel: 'fax', first_name: 'Bo', phone: '2145550199' })).status).toBe(400);
+    const r = await s.call(mo, 'POST', '/api/leads', { projectId: p.id, channel: 'call', first_name: 'Bo', last_name: 'Diaz', phone: '(214) 555-0199', vehicle_interest: 'F-150', message: 'Called about the F-150' });
+    expect(r.status).toBe(201);
+    expect(r.body.lead).toMatchObject({ channel: 'call', first_name: 'Bo', phone: '2145550199', vehicle_interest: 'F-150', assigned_to: (await s.call(mo, 'GET', '/api/me')).body.user.id });
+    await settle(s);
+    const detail = (await s.call(mo, 'GET', `/api/leads/${r.body.lead.id}`)).body;
+    expect(JSON.stringify(detail)).toContain('Called about the F-150');
+
+    // the same email as the web lead adds to it instead of making a second lead
+    const again = await s.call(mo, 'POST', '/api/leads', { projectId: p.id, channel: 'email', first_name: 'Ann', email: 'A@x.com', message: 'Emailed us' });
+    expect(again.status).toBe(200);
+    expect(again.body).toMatchObject({ created: false, lead: { id: webLead.id, channel: 'request' } });
+
+    // not a member of this project
+    const other = (await s.call(s.adminAuth, 'POST', '/api/projects', { name: 'Other' })).body.project;
+    expect((await s.call(mo, 'POST', '/api/leads', { projectId: other.id, channel: 'call', first_name: 'X', phone: '2145550100' })).status).toBe(404);
+  });
+
+  it('admins can delete a lead for good; users cannot', async () => {
+    const { p, lead } = await projectWithLead();
+    await s.call(s.adminAuth, 'POST', `/api/leads/${lead.id}/notes`, { text: 'note' });
+    await s.call(s.adminAuth, 'POST', `/api/leads/${lead.id}/emails`, { subject: 'Hi', text: 'Hello' });
+    await s.call(s.adminAuth, 'POST', '/api/users', { email: 'u2@test.com', name: 'u', password: 'user-password-1', role: 'user', projectIds: [p.id] });
+    const u = await s.login('u2@test.com', 'user-password-1');
+    expect((await s.call(u, 'DELETE', `/api/leads/${lead.id}`)).status).toBe(403);
+    expect((await s.call(s.adminAuth, 'DELETE', `/api/leads/${lead.id}`)).status).toBe(200);
+    expect((await s.call(s.adminAuth, 'GET', `/api/leads/${lead.id}`)).status).toBe(404);
+    expect((await s.call(s.adminAuth, 'DELETE', `/api/leads/${lead.id}`)).status).toBe(404);
+    expect((await s.call(s.adminAuth, 'GET', `/api/leads?projectId=${p.id}`)).body.total).toBe(0);
+  });
+});

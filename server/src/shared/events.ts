@@ -6,8 +6,9 @@ export interface EventMap {
   'project.created': { projectId: string; ownerId: string };
   'project.deleted': { projectId: string };
   'inquiry.received': { inquiryId: string; projectId: string };
-  'lead.created': { leadId: string; projectId: string; inquiryId: string };
-  'lead.repeat': { leadId: string; projectId: string; inquiryId: string };
+  'lead.created': { leadId: string; projectId: string; inquiryId: string | null };
+  'lead.repeat': { leadId: string; projectId: string; inquiryId: string | null };
+  'lead.deleted': { leadId: string; projectId: string };
   'lead.assigned': { leadId: string; projectId: string; userId: string };
   'lead.status_changed': { leadId: string; projectId: string; from: string; to: string };
   'lead.spam_changed': { leadId: string; projectId: string; isSpam: boolean };

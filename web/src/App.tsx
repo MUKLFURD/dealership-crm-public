@@ -37,7 +37,8 @@ export default function App() {
     const load = () => get('/api/admin/attention').then((d) => setAttention(attentionCount(d))).catch(() => {});
     load();
     const t = setInterval(load, 5 * 60_000);
-    return () => clearInterval(t);
+    window.addEventListener('crm:attention-changed', load);
+    return () => { clearInterval(t); window.removeEventListener('crm:attention-changed', load); };
   }, [isAdmin, location.pathname]);
   /** Picking a project in the sidebar shows that project's version of the page you're on. */
   const switchProject = (id: string) => {

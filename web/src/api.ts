@@ -28,6 +28,8 @@ export interface Lead {
   answered_phone_at: string | null; email_opened_at: string | null;
   /** 'YYYY-MM-DD' */
   pickup_date: string | null; delivery_date: string | null;
+  /** How the lead came in. */
+  channel: 'request' | 'email' | 'call';
   postal_code: string;
   /** Latest inquiry message; only in the leads list. */
   message?: string | null;
