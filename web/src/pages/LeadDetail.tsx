@@ -120,7 +120,6 @@ export default function LeadDetail() {
         </div>
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
-          <LeadTodos leadId={lead.id} todos={todos} members={members} onChanged={load} />
           <div className="card">
             <div className="row" style={{ justifyContent: 'space-between', marginBottom: 12 }}>
               <h2 style={{ margin: 0 }}>Contact</h2>
@@ -167,6 +166,7 @@ export default function LeadDetail() {
             </div>
           )}
           <LeadComments leadId={lead.id} events={events} members={members} onChanged={load} />
+          <LeadTodos leadId={lead.id} todos={todos} members={members} onChanged={load} />
         </div>
       </div>
     </>

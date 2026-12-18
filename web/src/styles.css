@@ -232,3 +232,19 @@ tr.click:hover td { background: #f9fafb; }
 .attach-stack { display: inline-flex; }
 .attach-stack img { width: 28px; height: 28px; object-fit: cover; border-radius: 6px; border: 2px solid #fff; box-shadow: 0 0 0 1px var(--line); }
 .attach-stack img + img { margin-left: -12px; }
+
+/* Contact as a table */
+.ckv { gap: 0; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.ckv .k, .ckv .v { padding: 7px 10px; border-bottom: 1px solid var(--line); min-height: 36px; }
+.ckv .k { background: #f9fafb; text-align: left; font-size: 13px; align-self: stretch; display: flex; align-items: center; border-right: 1px solid var(--line); }
+.ckv .v { align-self: stretch; }
+.ckv > :nth-last-child(-n+2) { border-bottom: 0; }
+
+/* Sidebar month calendar */
+.cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 1px; text-align: center; font-size: 11px; margin-top: 4px; }
+.cal-h { color: var(--muted, #6b7280); font-weight: 600; padding-bottom: 2px; }
+.cal-d { padding: 2px 0; border-radius: 5px; font-variant-numeric: tabular-nums; }
+.cal-d.wknd { color: #9ca3af; }
+.cal-d.today { background: var(--blue, #2563eb); color: #fff; font-weight: 700; }
+.ckv .k { padding: 7px 8px; }
+.ckv .v .t { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
