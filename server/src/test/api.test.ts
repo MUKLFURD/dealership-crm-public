@@ -459,6 +459,34 @@ describe('car photos', () => {
   }
   const png = async (w: number, h: number) => (await sharpLib())({ create: { width: w, height: h, channels: 3, background: '#3366cc' } }).png().toBuffer();
 
+  it('first emails get car photos by default: model alone, or the project\'s only car; none after the first email', async () => {
+    const p = await project();
+    await s.call(s.adminAuth, 'PUT', `/api/projects/${p.id}/mailbox`, mailbox);
+    await s.call(s.adminAuth, 'PUT', '/api/admin/ai', { provider: 'claude', apiKey: 'sk-test' });
+    const civic = (await s.call(s.adminAuth, 'POST', `/api/projects/${p.id}/cars`, { year: 2022, make: 'Honda', model: 'Civic' })).body.car;
+    const up = await upload(civic.id, [{ name: 'a.png', data: await png(50, 40) }]);
+    const photoId = up.body.photos[0].id;
+    const lead = async (email: string, vehicle: string) => {
+      const id = (await s.app.inject({ method: 'POST', url: `/api/intake/${p.intake_token}`, payload: { email, vehicle } })).json().leadId;
+      await settle(s);
+      return id;
+    };
+    // only car in the project: attached even when the lead names no car
+    const a = await lead('a@x.com', '');
+    expect((await s.call(s.adminAuth, 'GET', `/api/leads/${a}/drafts`)).body.drafts[0].photo_ids).toEqual([photoId]);
+    expect((await s.call(s.adminAuth, 'GET', `/api/leads/${a}/drafts`)).body.first_photo_ids).toEqual([photoId]);
+    // with two cars, "the civic" alone still finds it; an unknown car gets none
+    await s.call(s.adminAuth, 'POST', `/api/projects/${p.id}/cars`, { year: 2021, make: 'Toyota', model: 'Camry' });
+    const b = await lead('b@x.com', 'the civic');
+    expect((await s.call(s.adminAuth, 'GET', `/api/leads/${b}/drafts`)).body.drafts[0].photo_ids).toEqual([photoId]);
+    const c = await lead('c@x.com', 'Ford F-150');
+    expect((await s.call(s.adminAuth, 'GET', `/api/leads/${c}/drafts`)).body.drafts[0].photo_ids).toEqual([]);
+    // after the first email, a typed email starts with no photos
+    const d = (await s.call(s.adminAuth, 'GET', `/api/leads/${b}/drafts`)).body.drafts[0];
+    await s.call(s.adminAuth, 'POST', `/api/drafts/${d.id}/send`);
+    expect((await s.call(s.adminAuth, 'GET', `/api/leads/${b}/drafts`)).body.first_photo_ids).toEqual([]);
+  });
+
   it('uploads, shrinks, previews, attaches to the first email draft, and stays in its project', async () => {
     const p = await project();
     await s.call(s.adminAuth, 'PUT', `/api/projects/${p.id}/mailbox`, mailbox);

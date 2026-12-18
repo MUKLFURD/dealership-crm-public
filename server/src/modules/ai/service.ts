@@ -350,8 +350,14 @@ export class AiService {
   }
 
   /** Photos of the car the lead asked about, up to the email size limit. */
+  /** Photos for a first email typed by hand; none once the lead has been emailed. */
+  async firstEmailPhotos(lead: Lead): Promise<string[]> {
+    if ((await this.email.forLead(lead.id)).some((e) => e.direction === 'out')) return [];
+    return this.photosFor(lead);
+  }
+
   private async photosFor(lead: Lead): Promise<string[]> {
-    const car = await this.inventory.matchCar(lead.project_id, lead.vehicle_interest);
+    const car = await this.inventory.carForPhotos(lead.project_id, lead.vehicle_interest);
     if (!car) return [];
     const ids: string[] = [];
     let bytes = 0;

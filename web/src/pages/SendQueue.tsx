@@ -22,6 +22,7 @@ export default function SendQueue() {
   const [mine, setMine] = useState(user.role !== 'admin');
   const [i, setI] = useState(0);
   const [emails, setEmails] = useState<Email[]>([]);
+  const [showAll, setShowAll] = useState(false);
   const [message, setMessage] = useState('');
   const [err, setErr] = useState('');
   const [sentCount, setSentCount] = useState(0);
@@ -38,14 +39,14 @@ export default function SendQueue() {
   // the conversation and what they wrote in the inquiry
   useEffect(() => {
     if (!cur) return;
-    setEmails([]); setMessage(''); setErr('');
+    setEmails([]); setMessage(''); setErr(''); setShowAll(false);
     get(`/api/leads/${cur.lead.id}/emails`).then((r) => setEmails(r.emails)).catch(() => {});
     get(`/api/leads/${cur.lead.id}`).then((r) => {
       const m = [...(r.timeline as LeadEvent[])].reverse().find((e) => e.kind === 'inquiry' && String(e.body.message ?? '').trim());
       setMessage(m ? String(m.body.message) : '');
     }).catch(() => {});
   }, [curKey]);
-  useEffect(() => { convo.current?.scrollTo({ top: convo.current.scrollHeight }); }, [emails]);
+  useEffect(() => { convo.current?.scrollTo({ top: convo.current.scrollHeight }); }, [emails, showAll]);
 
   const drop = () => {
     setItems((r) => { const n = r!.filter((_, k) => k !== i); setI((x) => Math.min(x, Math.max(0, n.length - 1))); return n; });
@@ -98,11 +99,16 @@ export default function SendQueue() {
               <span className="muted">{i + 1} of {items!.length}</span>
               <Link className="btn small" to={`/leads/${cur.lead.id}`}>Open lead</Link>
             </div>
-            {message && <div className="queue-msg"><div className="muted" style={{ fontSize: 12, marginBottom: 2 }}>Their inquiry</div>{message}</div>}
+            {cur.section === 'first' && message && <div className="queue-msg"><div className="muted" style={{ fontSize: 12, marginBottom: 2 }}>Their inquiry</div>{message}</div>}
             {cur.section === 'reply' && (
               <div>
-                <div className="muted" style={{ fontSize: 12, marginBottom: 4 }}>Conversation, latest at the bottom</div>
-                <div className="queue-convo" ref={convo}><EmailThread emails={emails} oldestFirst /></div>
+                <div className="row" style={{ marginBottom: 4 }}>
+                  <span className="muted" style={{ fontSize: 12 }}>{showAll ? 'Conversation, latest at the bottom' : 'Their latest email'}</span>
+                  {emails.length > 1 && <button className="link" style={{ fontSize: 12 }} onClick={() => setShowAll(!showAll)}>{showAll ? 'Show only the latest' : `Show earlier emails (${emails.length - 1})`}</button>}
+                </div>
+                <div className="queue-convo" ref={convo}>
+                  <EmailThread emails={showAll ? emails : emails.filter((e) => e.id === cur.lastIn?.id)} oldestFirst />
+                </div>
               </div>
             )}
             <div className="queue-compose-head">
@@ -110,7 +116,7 @@ export default function SendQueue() {
             </div>
             <EmailComposer key={curKey} lead={cur.lead} draft={cur.draft}
               replyTo={cur.lastIn ? { id: cur.lastIn.id, subject: cur.lastIn.subject } : null}
-              sendLabel="Send & next"
+              sendLabel="Send & next" compact
               onSent={() => { setSentCount((c) => c + 1); drop(); }}
               onDiscard={() => { if (cur.section === 'first') drop(); }}
               extra={<button className="btn" onClick={skip} disabled={items!.length < 2}>Skip</button>} />

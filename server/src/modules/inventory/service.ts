@@ -122,6 +122,23 @@ export class InventoryService {
     return best?.car ?? null;
   }
 
+  /**
+   * The car whose photos go with a first email: the one the lead asked about, else the only car in stock with the
+   * model they named ("the Civic"), else the project's only car. Looser than matchCar, which also feeds the AI facts.
+   */
+  async carForPhotos(projectId: string, text: string): Promise<Car | null> {
+    const match = await this.matchCar(projectId, text);
+    if (match) return match;
+    const cars = await this.list(projectId, true);
+    const words = new Set(text.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean));
+    const byModel = cars.filter((c) => {
+      const parts = c.model.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+      return parts.length > 0 && parts.every((x) => words.has(x));
+    });
+    if (byModel.length === 1) return byModel[0];
+    return cars.length === 1 ? cars[0] : null;
+  }
+
   list(projectId: string, onlyAvailable = false): Promise<Car[]> {
     return this.sql<Car[]>`select * from cars where project_id = ${projectId}
       ${onlyAvailable ? this.sql`and available` : this.sql``} order by make, model, year desc`;
