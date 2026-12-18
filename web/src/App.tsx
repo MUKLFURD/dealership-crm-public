@@ -42,7 +42,10 @@ export default function App() {
   useEffect(() => {
     if (!signedIn) return;
     get('/api/leads?status=potential&limit=1').then((r) => setPotential(r.total)).catch(() => {});
-    get(`/api/drafts/queue${isAdminNow ? '' : '?mine=1'}`).then((r) => setQueued(r.total)).catch(() => {});
+    const q = () => get(`/api/drafts/queue${isAdminNow ? '' : '?mine=1'}`).then((r) => setQueued(r.total)).catch(() => {});
+    q();
+    window.addEventListener('crm:queue-changed', q);
+    return () => window.removeEventListener('crm:queue-changed', q);
   }, [signedIn, location.pathname]);
   const isAdmin = state !== 'loading' && state?.user.role === 'admin';
   useEffect(() => {

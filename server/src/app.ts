@@ -71,7 +71,7 @@ export async function buildApp(deps: AppDeps): Promise<{ app: FastifyInstance; s
   const intake = new IntakeService(sql, events, leads);
   const templates = new TemplatesService(sql, events);
   const inventory = new InventoryService(sql, config.uploadDir);
-  const email = new EmailService(sql, events, box, leads, deps.transport ?? realTransport, config.publicUrl);
+  const email = new EmailService(sql, events, box, leads, deps.transport ?? realTransport, config.publicUrl, config.uploadDir);
   const ai = new AiService(sql, events, box, core, leads, email, templates, inventory, deps.providerFactory);
   const assistant = new AssistantService(sql, box, core, deps.chatModelFactory, deps.assistantWeb, new CrmTools(core, leads, email));
   const weather = new WeatherService(sql, async (id) => (await core.getProject(id))?.address ?? '', deps.weatherFetch);

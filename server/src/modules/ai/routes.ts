@@ -98,8 +98,8 @@ export function aiRoutes(app: FastifyInstance, ai: AiService, core: CoreService,
   app.get('/api/drafts/queue', async (req) => {
     const user = requireUser(req);
     const q = parse(z.object({ projectId: z.uuid().optional(), mine: z.enum(['1', '0']).optional() }), req.query);
-    const rows = await ai.queue(user, { projectId: q.projectId, mine: q.mine === '1' });
-    return { queue: rows.map((r) => ({ draft: r.draft, lead: r.lead })), total: rows.length };
+    const items = await ai.queue(user, { projectId: q.projectId, mine: q.mine === '1' });
+    return { queue: items, total: items.length };
   });
 
   app.get('/api/leads/:id/drafts', async (req) => {
@@ -112,8 +112,16 @@ export function aiRoutes(app: FastifyInstance, ai: AiService, core: CoreService,
   app.post('/api/leads/:id/drafts', async (req) => {
     const user = requireUser(req);
     const { id } = parse(idParam, req.params);
-    const body = parse(z.object({ kind: z.enum(['first', 'reply']).optional(), instructions: z.string().max(2000).optional() }), req.body ?? {});
+    const body = parse(z.object({ kind: z.enum(['first', 'reply']).optional(), instructions: z.string().max(2000).optional(),
+      current: z.object({ subject: z.string().max(300), body: z.string().max(50000) }).optional() }), req.body ?? {});
     return { draft: await ai.requestDraft(user, id, body) };
+  });
+  /** A template filled in for this lead, to insert into an email. */
+  app.post('/api/leads/:id/fill-template', async (req) => {
+    const user = requireUser(req);
+    const { id } = parse(idParam, req.params);
+    const { templateId } = parse(z.object({ templateId: z.uuid() }), req.body);
+    return ai.fillTemplate(user, id, templateId);
   });
   app.patch('/api/drafts/:id', async (req) => {
     const user = requireUser(req);
@@ -125,7 +133,9 @@ export function aiRoutes(app: FastifyInstance, ai: AiService, core: CoreService,
   app.post('/api/drafts/:id/send', async (req) => {
     const user = requireUser(req);
     const { id } = parse(idParam, req.params);
-    const body = parse(z.object({ subject: z.string().max(300).optional(), body: z.string().max(50000).optional() }), req.body ?? {});
+    const body = parse(z.object({ subject: z.string().max(300).optional(), body: z.string().max(50000).optional(),
+      html: z.string().max(200000).optional(), photoIds: z.array(z.uuid()).max(30).optional(),
+      uploadIds: z.array(z.uuid()).max(30).optional() }), req.body ?? {});
     return { email: await ai.send(user, id, body) };
   });
   app.delete('/api/drafts/:id', async (req) => {

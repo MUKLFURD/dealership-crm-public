@@ -40,11 +40,12 @@ export function EventList({ events, members }: { events: LeadEvent[]; members: M
   );
 }
 
-export function EmailThread({ emails }: { emails: Email[] }) {
+export function EmailThread({ emails, oldestFirst = false }: { emails: Email[]; oldestFirst?: boolean }) {
   if (!emails.length) return <div className="muted">No emails yet.</div>;
+  const list = [...emails].sort((a, b) => (a.created_at < b.created_at ? -1 : 1));
   return (
     <div className="timeline">
-      {[...emails].reverse().map((m) => (
+      {(oldestFirst ? list : list.reverse()).map((m) => (
         <div key={m.id} className={`mail ${m.direction}`}>
           <div className="row" style={{ justifyContent: 'space-between' }}>
             <strong style={{ fontSize: 14 }}>{m.subject || '(no subject)'}</strong>
@@ -54,7 +55,9 @@ export function EmailThread({ emails }: { emails: Email[] }) {
           <pre>{m.text_body}</pre>
           {m.attachments && m.attachments.length > 0 && (
             <div className="photos" style={{ marginTop: 8 }}>
-              {m.attachments.map((a, i) => a.photoId
+              {m.attachments.map((a, i) => a.uploadId
+                ? <div key={i} className="photo" title={a.filename}><img src={`/api/uploads/${a.uploadId}`} alt={a.filename} onError={(e) => { (e.target as HTMLImageElement).style.display = 'none'; }} /></div>
+                : a.photoId
                 ? <div key={i} className="photo" title={a.filename}><img src={`/api/car-photos/${a.photoId}?size=thumb`} alt={a.filename} onError={(e) => { (e.target as HTMLImageElement).style.display = 'none'; }} /></div>
                 : <span key={i} className="muted">{a.filename}</span>)}
             </div>

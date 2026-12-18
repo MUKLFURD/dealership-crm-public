@@ -4,6 +4,7 @@ import type { SecretBox } from '../../shared/crypto.js';
 import type { CoreService, User } from '../core/service.js';
 import type { LeadsService, Lead } from '../leads/service.js';
 import { MAX_ATTACHMENT_BYTES, type EmailService } from '../email/service.js';
+import { htmlToText } from '../email/html.js';
 import type { TemplatesService } from '../templates/service.js';
 import { InventoryService } from '../inventory/service.js';
 import { makeProvider, type LlmProvider, type ProviderName, DEFAULT_MODELS } from './providers.js';
@@ -22,6 +23,10 @@ export interface Draft {
   instructions: string; provider: string; model: string; error: string | null; edited: boolean;
   sent_email_id: string | null; created_by: string | null; created_at: Date; updated_at: Date;
   photo_ids: string[]; prompt: string;
+}
+export interface QueueItem {
+  section: 'first' | 'reply'; lead: Lead; draft: Draft | null;
+  lastIn: { id: string; subject: string; created_at: Date } | null; since: Date;
 }
 export interface Guide { guide: string; auto_first_draft: boolean; auto_reply_draft: boolean }
 
@@ -245,24 +250,50 @@ export class AiService {
 
   // ---- drafts ----
   /**
-   * The send queue: the newest ready draft of every lead the user can see that has an email address,
-   * oldest first so nobody waits. mine: only leads assigned to the user.
+   * The send queue, in two parts:
+   * - first: new leads with a ready first-email draft;
+   * - reply: leads whose latest email is from the customer, with the AI's suggested reply when there is one.
+   * Leads without an email address and spam are left out. Oldest first so nobody waits. mine: only leads assigned to the user.
    */
-  async queue(user: User, f: { projectId?: string; mine?: boolean }) {
+  async queue(user: User, f: { projectId?: string; mine?: boolean }): Promise<QueueItem[]> {
     const ids = await this.core.projectIdsFor(user);
     if (ids !== 'all' && ids.length === 0) return [];
     if (f.projectId && ids !== 'all' && !ids.includes(f.projectId)) return [];
+    const scope: string[] | 'all' = f.projectId ? [f.projectId] : ids;
     const sql = this.sql;
-    const drafts = await sql<Draft[]>`select distinct on (lead_id) * from ai_drafts
-      where status = 'ready'
-      ${f.projectId ? sql`and project_id = ${f.projectId}` : ids === 'all' ? sql`` : sql`and project_id in ${sql(ids)}`}
-      order by lead_id, created_at desc`;
-    const leads = new Map((await this.leads.getMany(drafts.map((d) => d.lead_id))).map((l) => [l.id, l]));
-    return drafts
-      .map((d) => ({ draft: d, lead: leads.get(d.lead_id)! }))
+    const [drafts, waiting] = await Promise.all([
+      sql<Draft[]>`select distinct on (lead_id) * from ai_drafts
+        where status = 'ready' ${scope === 'all' ? sql`` : sql`and project_id in ${sql(scope)}`}
+        order by lead_id, created_at desc`,
+      this.email.awaitingReply(scope),
+    ]);
+    const draftBy = new Map(drafts.map((d) => [d.lead_id, d]));
+    const leads = new Map((await this.leads.getMany([...new Set([...drafts.map((d) => d.lead_id), ...waiting.map((w) => w.lead_id)])])).map((l) => [l.id, l]));
+    const items: QueueItem[] = [];
+    for (const w of waiting) {
+      const d = draftBy.get(w.lead_id);
+      items.push({ section: 'reply', lead: leads.get(w.lead_id)!, draft: d && d.reply_to_email_id === w.email_id ? d : null,
+        lastIn: { id: w.email_id, subject: w.subject, created_at: w.created_at }, since: w.created_at });
+    }
+    const waitingIds = new Set(waiting.map((w) => w.lead_id));
+    for (const d of drafts) {
+      if (d.kind === 'first' && !waitingIds.has(d.lead_id)) items.push({ section: 'first', lead: leads.get(d.lead_id)!, draft: d, lastIn: null, since: d.created_at });
+    }
+    return items
       .filter((r) => r.lead && r.lead.email && !r.lead.is_spam && (!f.mine || r.lead.assigned_to === user.id))
-      .sort((a, b) => +a.draft.created_at - +b.draft.created_at)
-      .slice(0, 200);
+      .sort((a, b) => (a.section === b.section ? +a.since - +b.since : a.section === 'first' ? -1 : 1))
+      .slice(0, 300);
+  }
+
+  /** A template with this lead's [variables] filled in; ones with no value stay in brackets for the user to fill. */
+  async fillTemplate(user: User, leadId: string, templateId: string) {
+    const lead = await this.leads.getForUser(user, leadId);
+    const t = await this.templates.get(templateId);
+    if (!t || t.project_id !== lead.project_id) throw notFound('Template not found');
+    const project = await this.core.getProject(lead.project_id);
+    if (!project) throw notFound('Project not found');
+    const vars = await this.valuesFor(project, user, lead);
+    return { subject: fillVariables(t.subject, vars), body: fillVariables(t.body, vars) };
   }
 
   async listForLead(leadId: string): Promise<Draft[]> {
@@ -295,7 +326,7 @@ export class AiService {
   }
 
   /** A user asks for a draft (or a new version). Waits for the AI and returns the finished draft. */
-  async requestDraft(user: User, leadId: string, opts: { kind?: 'first' | 'reply'; instructions?: string }) {
+  async requestDraft(user: User, leadId: string, opts: { kind?: 'first' | 'reply'; instructions?: string; current?: { subject: string; body: string } }) {
     const lead = await this.leads.getForUser(user, leadId);
     if (!lead.email) throw badRequest('This lead has no email address');
     await this.provider(); // fail fast if no key
@@ -304,7 +335,7 @@ export class AiService {
     const kind = opts.kind ?? (lastIn ? 'reply' : 'first');
     const replyTo = kind === 'reply' ? lastIn?.id ?? null : null;
     const draft = await this.createRow(lead, kind, replyTo, opts.instructions ?? '', user.id);
-    await this.fill(draft.id, lead, kind, replyTo, opts.instructions ?? '', user);
+    await this.fill(draft.id, lead, kind, replyTo, opts.instructions ?? '', user, opts.current ?? null);
     return (await this.get(draft.id))!;
   }
 
@@ -333,11 +364,11 @@ export class AiService {
   }
 
   private async fill(draftId: string, lead: Lead, kind: 'first' | 'reply', replyToEmailId: string | null,
-    instructions: string, user: User | null) {
+    instructions: string, user: User | null, current: { subject: string; body: string } | null = null) {
     try {
       const provider = await this.provider();
       const [row] = await this.sql<{ photo_ids: string[] }[]>`select photo_ids from ai_drafts where id = ${draftId}`;
-      const user_prompt = await this.buildPrompt(lead, kind, replyToEmailId, instructions, user, row?.photo_ids ?? []);
+      const user_prompt = await this.buildPrompt(lead, kind, replyToEmailId, instructions, user, row?.photo_ids ?? [], current);
       await this.sql`update ai_drafts set prompt = ${user_prompt} where id = ${draftId}`;
       const out = await provider.draft({ system: SYSTEM_PROMPT, user: user_prompt });
       await this.sql`update ai_drafts set status = 'ready', subject = ${out.subject}, body = ${out.body},
@@ -348,7 +379,8 @@ export class AiService {
     }
   }
 
-  async buildPrompt(lead: Lead, kind: 'first' | 'reply', replyToEmailId: string | null, instructions: string, user: User | null, photoIds: string[] = []) {
+  async buildPrompt(lead: Lead, kind: 'first' | 'reply', replyToEmailId: string | null, instructions: string, user: User | null,
+    photoIds: string[] = [], current: { subject: string; body: string } | null = null) {
     const project = await this.core.getProject(lead.project_id);
     if (!project) throw notFound('Project not found');
     const [guide, templates, cars, timeline, emails, global] = await Promise.all([
@@ -379,6 +411,7 @@ export class AiService {
       emails: emails.filter((e) => e.id !== replyToEmailId).map((e) => ({ direction: e.direction, at: e.created_at, subject: e.subject, text: e.text_body })),
       replyTo: replyTo ? { subject: replyTo.subject, text: replyTo.text_body } : null,
       instructions,
+      current,
       salesperson: assigned?.name,
       attachedPhotos: await this.photoNote(photoIds),
     });
@@ -414,11 +447,12 @@ export class AiService {
   }
 
   /** The only way a draft leaves the CRM: a person presses Send. The project signature is added here. */
-  async send(user: User, id: string, patch: { subject?: string; body?: string } = {}) {
+  async send(user: User, id: string, patch: { subject?: string; body?: string; html?: string; photoIds?: string[]; uploadIds?: string[] } = {}) {
     const { draft, lead } = await this.getForUser(user, id);
     if (draft.status !== 'ready') throw badRequest(draft.status === 'sent' ? 'Already sent' : 'Draft is not ready');
     const subject = (patch.subject ?? draft.subject).trim();
-    const body = (patch.body ?? draft.body).trim();
+    const html = patch.html?.trim() ? patch.html : null;
+    const body = html ? htmlToText(html) : (patch.body ?? draft.body).trim();
     if (!subject || !body) throw badRequest('Subject and body are required');
     // Claim the draft first so a double click cannot send twice.
     const claimed = await this.sql`update ai_drafts set status = 'generating', updated_at = now()
@@ -426,9 +460,12 @@ export class AiService {
     if (!claimed.length) throw badRequest('This draft is already being sent');
     try {
       const signature = await this.signatureFor(lead.project_id, user, lead);
-      const attachments = await this.inventory.attachments(lead.project_id, draft.photo_ids);
-      const email = await this.email.sendToLead(lead, user.id, { subject, text: body, signature, replyToEmailId: draft.reply_to_email_id, attachments });
-      const edited = draft.edited || subject !== draft.subject || body !== draft.body;
+      const attachments = [
+        ...await this.inventory.attachments(lead.project_id, patch.photoIds ?? draft.photo_ids),
+        ...await this.email.uploadAttachments(lead.id, patch.uploadIds ?? []),
+      ];
+      const email = await this.email.sendToLead(lead, user.id, { subject, text: body, html, signature, replyToEmailId: draft.reply_to_email_id, attachments });
+      const edited = draft.edited || subject !== draft.subject || body !== draft.body.trim();
       await this.sql`update ai_drafts set status = 'sent', subject = ${subject}, body = ${body}, edited = ${edited},
         sent_email_id = ${email.id}, updated_at = now() where id = ${id}`;
       return email;
