@@ -71,7 +71,7 @@ const SIZES = [{ v: '2', label: 'Small' }, { v: '3', label: 'Normal' }, { v: '4'
  * ask the AI to write or change it, car photos and pictures from the computer, the signature, and Send.
  * Nothing is sent until the user clicks Send.
  */
-export default function EmailComposer({ lead, draft, replyTo, sendLabel = 'Send', onSent, onDiscard, onDraft, extra }: {
+export default function EmailComposer({ lead, draft, replyTo, sendLabel = 'Send', onSent, onDiscard, onDraft, extra, compact = false }: {
   lead: Lead;
   /** The AI draft being edited, or null for an email typed from scratch. */
   draft: Draft | null;
@@ -84,6 +84,8 @@ export default function EmailComposer({ lead, draft, replyTo, sendLabel = 'Send'
   onDraft?: (d: Draft) => void;
   /** More buttons next to Send. */
   extra?: ReactNode;
+  /** Send queue: no signature preview, no car photo picker (the photos a first email has stay, removable), paper clip next to Send. */
+  compact?: boolean;
 }) {
   const reSubject = replyTo ? (/^re:/i.test(replyTo.subject) ? replyTo.subject : `Re: ${replyTo.subject}`) : '';
   const [draftId, setDraftId] = useState<string | null>(draft?.status === 'ready' ? draft.id : null);
@@ -108,7 +110,11 @@ export default function EmailComposer({ lead, draft, replyTo, sendLabel = 'Send'
   useEffect(() => {
     loadVariables().then((v) => setKnown(v.map((x) => x.name.toLowerCase())));
     get(`/api/projects/${lead.project_id}/templates`).then((r) => setTemplates(r.templates)).catch(() => {});
-    get(`/api/leads/${lead.id}/drafts`).then((r) => setSignature(r.signature_html || r.signature || '')).catch(() => {});
+    get(`/api/leads/${lead.id}/drafts`).then((r) => {
+      setSignature(r.signature_html || r.signature || '');
+      // a first email typed by hand starts with the car's photos too
+      if (!draft && !replyTo && r.first_photo_ids?.length) setPhotoIds((cur) => (cur.length ? cur : r.first_photo_ids));
+    }).catch(() => {});
   }, [lead.id, lead.project_id]);
 
   // remember where the cursor is in the editor, so a template goes in there
@@ -207,6 +213,12 @@ export default function EmailComposer({ lead, draft, replyTo, sendLabel = 'Send'
     <button type="button" className="tb" title={title} onMouseDown={(e) => { e.preventDefault(); run(); }}>{label}</button>
   );
   const hasText = !!text.trim();
+  const uploadThumbs = uploads.map((u) => (
+    <div key={u.id} className="photo" title={u.file_name}>
+      <a href={`/api/uploads/${u.id}`} target="_blank" rel="noreferrer"><img src={`/api/uploads/${u.id}`} alt={u.file_name} /></a>
+      <button className="photo-x" onClick={() => setUploads((x) => x.filter((y) => y.id !== u.id))} aria-label="Remove picture" title="Remove from this email">×</button>
+    </div>
+  ));
 
   return (
     <div className="composer">
@@ -246,29 +258,40 @@ export default function EmailComposer({ lead, draft, replyTo, sendLabel = 'Send'
         <button className="btn" onClick={askAi} disabled={!!busy}>{busy === 'ai' ? 'Writing…' : hasText ? 'Change with AI' : 'Write with AI'}</button>
       </div>
 
-      <PhotoPicker projectId={lead.project_id} selected={photoIds} onChange={setPhotoIds} />
-      <div className="row">
-        <input ref={fileInput} type="file" accept="image/*" multiple hidden onChange={(e) => addFiles(e.target.files)} />
-        <button className="btn small" onClick={() => fileInput.current?.click()} disabled={!!busy}>{busy === 'upload' ? 'Uploading…' : 'Upload pictures'}</button>
-        <span className="muted" style={{ fontSize: 12 }}>From your computer, for this email only</span>
-      </div>
-      {uploads.length > 0 && (
+      {compact ? (photoIds.length > 0 || uploads.length > 0) && (
         <div className="photos">
-          {uploads.map((u) => (
-            <div key={u.id} className="photo" title={u.file_name}>
-              <a href={`/api/uploads/${u.id}`} target="_blank" rel="noreferrer"><img src={`/api/uploads/${u.id}`} alt={u.file_name} /></a>
-              <button className="photo-x" onClick={() => setUploads((x) => x.filter((y) => y.id !== u.id))} aria-label="Remove picture" title="Remove from this email">×</button>
+          {photoIds.map((id) => (
+            <div key={id} className="photo" title="Car photo">
+              <a href={photoUrl(id)} target="_blank" rel="noreferrer"><img src={thumbUrl(id)} alt="Car photo" /></a>
+              <button className="photo-x" onClick={() => setPhotoIds((x) => x.filter((y) => y !== id))} aria-label="Remove photo" title="Remove from this email">×</button>
             </div>
           ))}
+          {uploadThumbs}
         </div>
+      ) : (
+        <>
+          <PhotoPicker projectId={lead.project_id} selected={photoIds} onChange={setPhotoIds} />
+          <div className="row">
+            <button className="btn small" onClick={() => fileInput.current?.click()} disabled={!!busy}>{busy === 'upload' ? 'Uploading…' : 'Upload pictures'}</button>
+            <span className="muted" style={{ fontSize: 12 }}>From your computer, for this email only</span>
+          </div>
+          {uploads.length > 0 && <div className="photos">{uploadThumbs}</div>}
+        </>
       )}
+      <input ref={fileInput} type="file" accept="image/*" multiple hidden onChange={(e) => addFiles(e.target.files)} />
 
-      {signature.trim()
+      {compact ? null : signature.trim()
         ? <div><div className="muted" style={{ fontSize: 12 }}>Signature</div><div className="sig-preview" dangerouslySetInnerHTML={{ __html: signature }} /></div>
         : <div className="muted">No signature yet. Add one in the project settings.</div>}
       {err && <div className="err">{err}</div>}
       <div className="row">
         <button className="btn primary" onClick={send} disabled={!!busy}>{busy === 'send' ? 'Sending…' : sendLabel}</button>
+        {compact && (
+          <button className="btn clip" onClick={() => fileInput.current?.click()} disabled={!!busy} title="Attach pictures from your computer" aria-label="Attach pictures">
+            {busy === 'upload' ? '…' : <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" /></svg>}
+            {uploads.length > 0 && <span className="clip-n">{uploads.length}</span>}
+          </button>
+        )}
         {extra}
         <div className="grow" />
         <span className="muted" style={{ fontSize: 12 }}>Ctrl+Enter sends</span>

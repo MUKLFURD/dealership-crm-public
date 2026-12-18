@@ -107,7 +107,9 @@ export function aiRoutes(app: FastifyInstance, ai: AiService, core: CoreService,
     const { id } = parse(idParam, req.params);
     const lead = await leads.getForUser(user, id);
     const sig = await ai.signatureFor(lead.project_id, user, lead);
-    return { drafts: await ai.listForLead(id), signature: sig.text, signature_html: sig.html };
+    // photos a first email starts with when typed by hand (AI drafts pick them the same way)
+    return { drafts: await ai.listForLead(id), signature: sig.text, signature_html: sig.html,
+      first_photo_ids: await ai.firstEmailPhotos(lead) };
   });
   app.post('/api/leads/:id/drafts', async (req) => {
     const user = requireUser(req);
