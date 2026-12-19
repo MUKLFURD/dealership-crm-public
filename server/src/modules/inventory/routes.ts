@@ -3,7 +3,8 @@ import { z } from 'zod';
 import { MAX_PHOTOS_PER_CAR, type InventoryService } from './service.js';
 import type { CoreService } from '../core/service.js';
 import { idParam, parse, requireUser } from '../../shared/http.js';
-import { badRequest, notFound } from '../../shared/errors.js';
+import { badRequest, forbidden, notFound } from '../../shared/errors.js';
+import type { User } from '../core/service.js';
 
 const carBody = z.object({
   year: z.number().int().min(1900).max(2100).nullable().optional(),
@@ -28,7 +29,7 @@ export function inventoryRoutes(app: FastifyInstance, inventory: InventoryServic
     const user = requireUser(req);
     const { id } = parse(idParam, req.params);
     await core.assertProjectAccess(user, id);
-    return { car: await inventory.create(id, parse(carBody, req.body) as any) };
+    return { car: await inventory.create(id, parse(carBody, req.body) as any, user.id) };
   });
   const access = async (req: any) => {
     const user = requireUser(req);
@@ -85,5 +86,57 @@ export function inventoryRoutes(app: FastifyInstance, inventory: InventoryServic
     const p = await photoAccess(req);
     await inventory.deletePhoto(p);
     return { ok: true };
+  });
+
+  // ---- car library ----
+  /** A user sees a library car if they're an admin, saved it, or it's in one of their projects. */
+  const libraryAccess = async (user: User, libraryCarId: string) => {
+    const car = await inventory.getLibraryCar(libraryCarId);
+    if (!car) throw notFound('Car not found in the library');
+    if (user.role === 'admin' || car.created_by === user.id) return car;
+    const mine = await core.projectIdsFor(user);
+    const inProjects = await inventory.libraryCarProjects(car.id);
+    if (mine !== 'all' && !inProjects.some((p) => mine.includes(p))) throw forbidden('You cannot see this car');
+    return car;
+  };
+
+  app.get('/api/library/cars', async (req) => {
+    const user = requireUser(req);
+    return { cars: await inventory.library(await core.projectIdsFor(user), user.id) };
+  });
+
+  const assignBody = z.object({ projectId: z.uuid(), carIds: z.array(z.uuid()).min(1).max(200) });
+  app.post('/api/library/assign', async (req) => {
+    const user = requireUser(req);
+    const { projectId, carIds } = parse(assignBody, req.body);
+    await core.assertProjectAccess(user, projectId);
+    for (const id of carIds) await libraryAccess(user, id);
+    const added = [];
+    let skipped = 0;
+    for (const id of new Set(carIds)) {
+      const car = await inventory.assign(id, projectId);
+      if (car) added.push(car); else skipped++;
+    }
+    return { added, skipped };
+  });
+
+  app.delete('/api/library/cars/:id', async (req) => {
+    const user = requireUser(req);
+    const { id } = parse(idParam, req.params);
+    const car = await libraryAccess(user, id);
+    if (user.role !== 'admin' && car.created_by !== user.id) throw forbidden('Only an admin or the person who saved this car can remove it');
+    await inventory.removeFromLibrary(id);
+    return { ok: true };
+  });
+
+  app.get('/api/library-photos/:id', async (req, reply) => {
+    const user = requireUser(req);
+    const { id } = parse(idParam, req.params);
+    const p = await inventory.getLibraryPhoto(id);
+    if (!p) throw notFound('Photo not found');
+    await libraryAccess(user, p.library_car_id);
+    const thumb = (req.query as { size?: string }).size === 'thumb';
+    reply.header('cache-control', 'private, max-age=86400').type('image/jpeg');
+    return reply.send(await inventory.readLibraryPhoto(p, thumb));
   });
 }
