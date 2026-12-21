@@ -5,6 +5,8 @@ import { thumbUrl, photoUrl } from './CarPhotos';
 
 interface Upload { id: string; file_name: string; size_bytes: number }
 interface TemplateRef { id: string; name: string }
+/** One car's photos that can go on this email. "asked": the car the lead asked about. */
+interface PhotoSet { car_id: string; label: string; available: boolean; asked: boolean; photo_ids: string[] }
 
 const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 /** Plain text (AI drafts, templates) to editor HTML. */
@@ -14,7 +16,8 @@ const SIZES = [{ v: '2', label: 'Small' }, { v: '3', label: 'Normal' }, { v: '4'
 
 /**
  * The email editor, the same on a lead and in the Send queue: subject, formatted text, insert a template at the cursor,
- * ask the AI to write or change it, the car photos a first email starts with (removable), pictures from the computer
+ * ask the AI to write or change it, the car photos a first email starts with (removable, or swapped for another
+ * car's photos when the wrong car was picked), pictures from the computer
  * (paper clip), Send and Discard. The signature is not shown; the server adds it when sending.
  * Nothing is sent until the user clicks Send.
  */
@@ -36,6 +39,7 @@ export default function EmailComposer({ lead, draft, replyTo, sendLabel = 'Send'
   const [photoIds, setPhotoIds] = useState<string[]>(draft?.photo_ids ?? []);
   const [uploads, setUploads] = useState<Upload[]>([]);
   const [showAttach, setShowAttach] = useState(false);
+  const [photoSets, setPhotoSets] = useState<PhotoSet[]>([]);
   const [templates, setTemplates] = useState<TemplateRef[]>([]);
   const [known, setKnown] = useState<string[]>([]);
   const [instructions, setInstructions] = useState('');
@@ -54,6 +58,7 @@ export default function EmailComposer({ lead, draft, replyTo, sendLabel = 'Send'
     loadVariables().then((v) => setKnown(v.map((x) => x.name.toLowerCase())));
     get(`/api/projects/${lead.project_id}/templates`).then((r) => setTemplates(r.templates)).catch(() => {});
     get(`/api/leads/${lead.id}/drafts`).then((r) => {
+      setPhotoSets(r.photo_sets ?? []);
       // a first email typed by hand starts with the car's photos too
       // (also an older first-email draft that was written before its car had photos)
       const firstEmail = !replyTo && (!draft || (draft.kind === 'first' && !draft.photo_ids?.length));
@@ -101,6 +106,8 @@ export default function EmailComposer({ lead, draft, replyTo, sendLabel = 'Send'
       const r = await api<{ draft: Draft }>('POST', `/api/leads/${lead.id}/drafts`, {
         instructions: instructions.trim() || undefined,
         current: current ? { subject, body: current } : undefined,
+        // keep the pictures on this email (and tell the AI which car they show)
+        photoIds: draftId || current || photoIds.length ? photoIds : undefined,
       });
       if (r.draft.status !== 'ready') throw new Error(r.draft.error ?? 'The AI could not write a draft');
       setDraftId(r.draft.id);
@@ -137,6 +144,16 @@ export default function EmailComposer({ lead, draft, replyTo, sendLabel = 'Send'
       onSent();
     } catch (e) { setErr((e as Error).message); setBusy(''); }
   };
+
+  // Swap the car photos on this email for another car's (or none). Pictures from the computer stay.
+  const pickCar = (carId: string) => {
+    const ids = photoSets.find((x) => x.car_id === carId)?.photo_ids ?? [];
+    setPhotoIds(ids);
+    if (ids.length) setShowAttach(true);
+    if (draftId) api('PATCH', `/api/drafts/${draftId}`, { photo_ids: ids }).catch(() => {});
+  };
+  const shownCar = photoSets.find((x) => photoIds.length > 0 && photoIds.every((id) => x.photo_ids.includes(id)))
+    ?? photoSets.find((x) => photoIds.some((id) => x.photo_ids.includes(id)));
 
   const discard = async () => {
     if (draftId) await api('DELETE', `/api/drafts/${draftId}`).catch(() => {});
@@ -202,6 +219,21 @@ export default function EmailComposer({ lead, draft, replyTo, sendLabel = 'Send'
         <button className="btn" onClick={askAi} disabled={!!busy}>{busy === 'ai' ? 'Writing…' : hasText ? 'Change with AI' : 'Write with AI'}</button>
       </div>
 
+      {photoSets.length > 0 && (
+        <div className="row car-pick">
+          <label className="muted" htmlFor={`car-pick-${lead.id}`}>Car photos</label>
+          <select id={`car-pick-${lead.id}`} value={shownCar?.car_id ?? ''} onChange={(e) => pickCar(e.target.value)} disabled={!!busy}
+            title="Attach the photos of the car this customer asked about">
+            <option value="">{photoIds.length && !shownCar ? 'Chosen photos' : 'No car photos'}</option>
+            {photoSets.map((x) => (
+              <option key={x.car_id} value={x.car_id}>
+                {x.label} ({x.photo_ids.length} photo{x.photo_ids.length === 1 ? '' : 's'}){x.asked ? ' · asked about' : ''}{x.available ? '' : ' · not for sale'}
+              </option>
+            ))}
+          </select>
+          {shownCar && !shownCar.asked && photoSets.some((x) => x.asked) && <span className="err-inline">Not the car they asked about</span>}
+        </div>
+      )}
       {(photoIds.length > 0 || uploads.length > 0) && (
         <div className="attach">
           <button type="button" className="attach-chip" onClick={() => setShowAttach(!showAttach)} title={showAttach ? 'Hide' : 'See or remove pictures'}>

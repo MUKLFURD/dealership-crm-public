@@ -391,7 +391,8 @@ export class AiService {
   }
 
   /** A user asks for a draft (or a new version). Waits for the AI and returns the finished draft. */
-  async requestDraft(user: User, leadId: string, opts: { kind?: 'first' | 'reply'; instructions?: string; current?: { subject: string; body: string } }) {
+  async requestDraft(user: User, leadId: string, opts: { kind?: 'first' | 'reply'; instructions?: string;
+    current?: { subject: string; body: string }; photoIds?: string[] }) {
     const lead = await this.leads.getForUser(user, leadId);
     if (!lead.email) throw badRequest('This lead has no email address');
     await this.provider(); // fail fast if no key
@@ -399,39 +400,80 @@ export class AiService {
     const lastIn = [...emails].reverse().find((e) => e.direction === 'in') ?? null;
     const kind = opts.kind ?? (lastIn ? 'reply' : 'first');
     const replyTo = kind === 'reply' ? lastIn?.id ?? null : null;
-    const draft = await this.createRow(lead, kind, replyTo, opts.instructions ?? '', user.id);
+    const draft = await this.createRow(lead, kind, replyTo, opts.instructions ?? '', user.id, opts.photoIds);
     await this.fill(draft.id, lead, kind, replyTo, opts.instructions ?? '', user, opts.current ?? null);
     return (await this.get(draft.id))!;
   }
 
-  private async createRow(lead: Lead, kind: 'first' | 'reply', replyTo: string | null, instructions: string, userId: string | null) {
+  /** photoIds: the pictures already on the email the user is working on (kept as they are); otherwise picked here. */
+  private async createRow(lead: Lead, kind: 'first' | 'reply', replyTo: string | null, instructions: string, userId: string | null,
+    chosen?: string[]) {
     // A new draft replaces older unedited ones for the same lead.
     await this.sql`update ai_drafts set status = 'discarded', updated_at = now()
       where lead_id = ${lead.id} and status in ('ready', 'failed') and not edited`;
-    const photoIds = kind === 'first' ? await this.photosFor(lead) : [];
+    const photoIds = chosen ? await this.projectPhotos(lead, chosen) : kind === 'first' ? await this.photosFor(lead) : [];
     const [d] = await this.sql<Draft[]>`insert into ai_drafts (project_id, lead_id, kind, reply_to_email_id, instructions, created_by, photo_ids)
       values (${lead.project_id}, ${lead.id}, ${kind}, ${replyTo}, ${instructions}, ${userId}, ${photoIds}::uuid[]) returning *`;
     return d;
   }
 
-  /** Photos of the car the lead asked about, up to the email size limit. */
   /** Photos for a first email typed by hand; none once the lead has been emailed. */
   async firstEmailPhotos(lead: Lead): Promise<string[]> {
     if ((await this.email.forLead(lead.id)).some((e) => e.direction === 'out')) return [];
     return this.photosFor(lead);
   }
 
+  /** Photos of the car the lead asked about, up to the email size limit. */
   private async photosFor(lead: Lead): Promise<string[]> {
-    const car = await this.inventory.carForPhotos(lead.project_id, lead.vehicle_interest);
-    if (!car) return [];
+    const car = await this.carAskedAbout(lead);
+    return car ? this.carPhotoSet(car.id) : [];
+  }
+
+  /**
+   * The car the lead asked about, for photos. The vehicle they picked on the form comes first. When that is blank,
+   * their latest inquiry or email is read for a clear match (make and model, or model and year), so a trade-in
+   * mentioned in passing is not mistaken for the car they want.
+   */
+  private async carAskedAbout(lead: Lead) {
+    const interest = lead.vehicle_interest.trim();
+    if (interest) return this.inventory.carForPhotos(lead.project_id, interest);
+    const said = [
+      ...(await this.leads.timeline(lead.id)).filter((e) => e.kind === 'inquiry')
+        .map((e) => String(e.body.vehicleInterest ?? '') + '\n' + String(e.body.message ?? '')).reverse(),
+      ...(await this.email.forLead(lead.id)).filter((e) => e.direction === 'in').map((e) => `${e.subject}\n${e.text_body}`).reverse(),
+    ];
+    for (const text of said) {
+      const car = text.trim() ? await this.inventory.matchCar(lead.project_id, text) : null;
+      if (car) return car;
+    }
+    return this.inventory.carForPhotos(lead.project_id, '');
+  }
+
+  /** One car's photos, in order, as many as fit in one email. */
+  private async carPhotoSet(carId: string): Promise<string[]> {
     const ids: string[] = [];
     let bytes = 0;
-    for (const p of await this.inventory.photos(car.id)) {
+    for (const p of await this.inventory.photos(carId)) {
       if (bytes + p.size_bytes > MAX_ATTACHMENT_BYTES) break;
       bytes += p.size_bytes;
       ids.push(p.id);
     }
     return ids;
+  }
+
+  /**
+   * Every car in the lead's project that has photos, so the user can attach another car's photos when the draft
+   * picked the wrong one. The car the lead asked about (if any) is marked and listed first.
+   */
+  async photoSets(lead: Lead): Promise<{ car_id: string; label: string; available: boolean; asked: boolean; photo_ids: string[] }[]> {
+    const [cars, asked] = await Promise.all([this.inventory.list(lead.project_id), this.carAskedAbout(lead)]);
+    const sets = [];
+    for (const c of cars) {
+      const photo_ids = await this.carPhotoSet(c.id);
+      if (photo_ids.length) sets.push({ car_id: c.id, label: [c.year, c.make, c.model, c.trim].filter(Boolean).join(' ') || 'Car',
+        available: c.available, asked: c.id === asked?.id, photo_ids });
+    }
+    return sets.sort((a, b) => Number(b.asked) - Number(a.asked) || Number(b.available) - Number(a.available));
   }
 
   private async fill(draftId: string, lead: Lead, kind: 'first' | 'reply', replyToEmailId: string | null,
@@ -505,14 +547,17 @@ export class AiService {
     return car ? `${photos.length} photo${photos.length > 1 ? 's' : ''} of the ${InventoryService.describe(car)}` : `${photos.length} car photo(s)`;
   }
 
+  /** The given photos that belong to the lead's project, in the same order. */
+  private async projectPhotos(lead: Lead, ids: string[]): Promise<string[]> {
+    const ok = new Set((await this.inventory.getPhotos(ids)).filter((p) => p.project_id === lead.project_id).map((p) => p.id));
+    return ids.filter((x) => ok.has(x));
+  }
+
   async edit(user: User, id: string, patch: { subject?: string; body?: string; photo_ids?: string[] }) {
     const { draft, lead } = await this.getForUser(user, id);
     if (draft.status !== 'ready' && draft.status !== 'failed') throw badRequest('This draft can no longer be edited');
     let photoIds = draft.photo_ids;
-    if (patch.photo_ids) {
-      const ok = new Set((await this.inventory.getPhotos(patch.photo_ids)).filter((p) => p.project_id === lead.project_id).map((p) => p.id));
-      photoIds = patch.photo_ids.filter((x) => ok.has(x));
-    }
+    if (patch.photo_ids) photoIds = await this.projectPhotos(lead, patch.photo_ids);
     const textChanged = patch.subject !== undefined || patch.body !== undefined;
     const [d] = await this.sql<Draft[]>`update ai_drafts set subject = ${patch.subject ?? draft.subject},
       body = ${patch.body ?? draft.body}, photo_ids = ${photoIds}::uuid[],
