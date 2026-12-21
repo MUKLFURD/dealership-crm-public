@@ -573,6 +573,50 @@ describe('car photos', () => {
     expect((await s.call(s.adminAuth, 'GET', `/api/leads/${b}/drafts`)).body.first_photo_ids).toEqual([]);
   });
 
+  it('never sends another car\'s photos: near-miss models and the only car are not the car they asked about', async () => {
+    const p = await project();
+    await s.call(s.adminAuth, 'PUT', `/api/projects/${p.id}/mailbox`, mailbox);
+    await s.call(s.adminAuth, 'PUT', '/api/admin/ai', { provider: 'claude', apiKey: 'sk-test' });
+    const car = async (c: object) => {
+      const made = (await s.call(s.adminAuth, 'POST', `/api/projects/${p.id}/cars`, c)).body.car;
+      const up = await upload(made.id, [{ name: 'a.png', data: await png(30, 20) }]);
+      return { id: made.id as string, photos: up.body.photos.map((x: any) => x.id) as string[] };
+    };
+    const lead = async (email: string, vehicle: string, message = '') => {
+      const id = (await s.app.inject({ method: 'POST', url: `/api/intake/${p.intake_token}`, payload: { email, vehicle, message } })).json().leadId;
+      await settle(s);
+      return id;
+    };
+    const photosOf = async (id: string) => (await s.call(s.adminAuth, 'GET', `/api/leads/${id}/drafts`)).body.drafts[0].photo_ids;
+    const f150 = await car({ year: 2020, make: 'Ford', model: 'F-150' });
+    // the project's only car, but they asked for another one
+    expect(await photosOf(await lead('a@x.com', 'Ford F-250'))).toEqual([]);
+    expect(await photosOf(await lead('b@x.com', 'f150'))).toEqual(f150.photos);
+    const grand = await car({ year: 2021, make: 'Jeep', model: 'Grand Cherokee' });
+    expect(await photosOf(await lead('c@x.com', 'Jeep Cherokee'))).toEqual([]);
+    expect(await photosOf(await lead('d@x.com', 'grand cherokee'))).toEqual(grand.photos);
+    // nothing in the vehicle field: what they wrote decides, not the first car in the list
+    await s.call(s.adminAuth, 'PATCH', `/api/cars/${f150.id}`, { available: false });
+    const e = await lead('e@x.com', '', 'Hi, is the 2021 Jeep Grand Cherokee still there? Trading in my F-150.');
+    expect(await photosOf(e)).toEqual(grand.photos);
+
+    // the user can see every car's photos and swap the set on the draft
+    const r = (await s.call(s.adminAuth, 'GET', `/api/leads/${e}/drafts`)).body;
+    expect(r.photo_sets.map((x: any) => [x.car_id, x.asked, x.available])).toEqual([[grand.id, true, true], [f150.id, false, false]]);
+    expect(r.photo_sets[1].photo_ids).toEqual(f150.photos);
+    await s.call(s.adminAuth, 'PATCH', `/api/drafts/${r.drafts[0].id}`, { photo_ids: f150.photos });
+    // asking the AI again keeps the chosen photos and tells it which car they show
+    s.provider.calls.length = 0;
+    const again = (await s.call(s.adminAuth, 'POST', `/api/leads/${e}/drafts`, { photoIds: f150.photos })).body.draft;
+    expect(again.photo_ids).toEqual(f150.photos);
+    expect(s.provider.calls[0].user).toContain('1 photo of the 2020 Ford F-150');
+    // photos from another project are dropped
+    const other = await project('Other photos');
+    const oc = (await s.call(s.adminAuth, 'POST', `/api/projects/${other.id}/cars`, { make: 'Kia', model: 'Soul' })).body.car;
+    const op = (await upload(oc.id, [{ name: 'k.png', data: await png(10, 10) }])).body.photos[0].id;
+    expect((await s.call(s.adminAuth, 'POST', `/api/leads/${e}/drafts`, { photoIds: [op, ...grand.photos] })).body.draft.photo_ids).toEqual(grand.photos);
+  });
+
   it('uploads, shrinks, previews, attaches to the first email draft, and stays in its project', async () => {
     const p = await project();
     await s.call(s.adminAuth, 'PUT', `/api/projects/${p.id}/mailbox`, mailbox);

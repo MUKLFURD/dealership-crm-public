@@ -122,17 +122,31 @@ export class InventoryService {
   }
 
   /**
+   * The words of what the customer typed, lowercased. Neighbouring words are also joined, so "F 150" and "CR V"
+   * can meet a car saved as F-150 or CR-V (which split into "f", "150").
+   */
+  static words(text: string): Set<string> {
+    const list = text.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+    const words = new Set(list);
+    for (let i = 1; i < list.length; i++) words.add(list[i - 1] + list[i]);
+    return words;
+  }
+
+  /** True when every part of a car field (e.g. "Grand Cherokee", "F-150") is among the words, or written as one word ("f150"). */
+  static named(words: Set<string>, v: string | number | null): boolean {
+    if (v == null || v === '') return false;
+    const parts = String(v).toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+    return parts.length > 0 && (parts.every((p) => words.has(p)) || words.has(parts.join('')));
+  }
+
+  /**
    * The available car that best matches what the customer typed (e.g. "2022 Honda Civic EX").
    * Needs make and model, or model and year, to match; otherwise null.
    */
   async matchCar(projectId: string, text: string): Promise<Car | null> {
-    const words = new Set(text.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean));
+    const words = InventoryService.words(text);
     if (!words.size) return null;
-    const has = (v: string | number | null) => {
-      if (v == null || v === '') return false;
-      const parts = String(v).toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
-      return parts.length > 0 && parts.every((p) => words.has(p));
-    };
+    const has = (v: string | number | null) => InventoryService.named(words, v);
     let best: { car: Car; score: number } | null = null;
     for (const c of await this.list(projectId, true)) {
       if (c.stock_number && words.has(c.stock_number.toLowerCase())) return c;
@@ -147,25 +161,28 @@ export class InventoryService {
   /**
    * The car whose photos go with a first email. Looser than matchCar (which also feeds the AI facts):
    * 1. the car the lead asked about (matchCar);
-   * 2. else the car whose model they named that shares the most words (make, year, trim) with what they wrote,
-   *    preferring cars still for sale;
-   * 3. else the project's only car.
+   * 2. else the car whose whole model they named ("the civic", "F150"), with the most other words in common
+   *    (make, year, trim), preferring cars still for sale. A car that only shares part of its model name
+   *    (Grand Cherokee for "Cherokee", F-150 for "F-250", Model 3 for "Model Y") is not the car they asked about;
+   * 3. else, only when they named no car at all, the project's only car for sale (or only car).
+   * A car they named that the project doesn't have gets no photos: better none than another car's.
    */
   async carForPhotos(projectId: string, text: string): Promise<Car | null> {
     const match = await this.matchCar(projectId, text);
     if (match) return match;
     const cars = await this.list(projectId);
-    const words = new Set(text.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean));
-    const toks = (v: string | number | null) => (v == null ? [] : String(v).toLowerCase().split(/[^a-z0-9]+/).filter(Boolean));
+    const words = InventoryService.words(text);
+    const has = (v: string | number | null) => InventoryService.named(words, v);
     let best: { car: Car; score: number } | null = null;
     let tie = false;
     for (const c of cars) {
-      const model = toks(c.model);
-      if (!model.length || !model.some((w) => words.has(w))) continue;
-      const score = [...model, ...toks(c.make), ...toks(c.year), ...toks(c.trim)].filter((w) => words.has(w)).length + (c.available ? 0.5 : 0);
+      if (c.stock_number && words.has(c.stock_number.toLowerCase())) return c;
+      if (!has(c.model)) continue;
+      const score = (has(c.make) ? 1 : 0) + (has(c.year) ? 1 : 0) + (has(c.trim) ? 1 : 0) + (c.available ? 0.5 : 0);
       if (!best || score > best.score) { best = { car: c, score }; tie = false; } else if (score === best.score) tie = true;
     }
-    if (best && !tie) return best.car;
+    if (best) return tie ? null : best.car;
+    if (text.trim()) return null;
     const forSale = cars.filter((c) => c.available);
     if (forSale.length === 1) return forSale[0];
     return cars.length === 1 ? cars[0] : null;

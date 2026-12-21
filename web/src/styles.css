@@ -238,6 +238,9 @@ tr.click:hover td { background: #f9fafb; }
 .btn.clip { position: relative; padding: 0 10px; display: inline-flex; align-items: center; }
 .clip-n { position: absolute; top: -6px; right: -6px; background: var(--blue, #2563eb); color: #fff; font-size: 10px; border-radius: 9px; min-width: 16px; height: 16px; display: inline-flex; align-items: center; justify-content: center; padding: 0 4px; }
 .attach { display: flex; flex-direction: column; gap: 8px; }
+.car-pick { align-items: center; gap: 8px; font-size: 13px; }
+.car-pick select { max-width: 100%; min-width: 0; flex: 0 1 auto; }
+.err-inline { color: #b91c1c; font-size: 12px; }
 .attach-chip { align-self: flex-start; display: inline-flex; align-items: center; gap: 10px; border: 1px solid var(--line); background: #f9fafb; border-radius: 999px; padding: 4px 12px 4px 6px; font: inherit; font-size: 13px; cursor: pointer; color: inherit; }
 .attach-chip:hover { background: #f3f4f6; }
 .attach-stack { display: inline-flex; }

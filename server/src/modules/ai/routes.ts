@@ -118,13 +118,14 @@ export function aiRoutes(app: FastifyInstance, ai: AiService, core: CoreService,
     const sig = await ai.signatureFor(lead.project_id, user, lead);
     // photos a first email starts with when typed by hand (AI drafts pick them the same way)
     return { drafts: await ai.listForLead(id), signature: sig.text, signature_html: sig.html,
-      first_photo_ids: await ai.firstEmailPhotos(lead) };
+      first_photo_ids: await ai.firstEmailPhotos(lead), photo_sets: await ai.photoSets(lead) };
   });
   app.post('/api/leads/:id/drafts', async (req) => {
     const user = requireUser(req);
     const { id } = parse(idParam, req.params);
     const body = parse(z.object({ kind: z.enum(['first', 'reply']).optional(), instructions: z.string().max(2000).optional(),
-      current: z.object({ subject: z.string().max(300), body: z.string().max(50000) }).optional() }), req.body ?? {});
+      current: z.object({ subject: z.string().max(300), body: z.string().max(50000) }).optional(),
+      photoIds: z.array(z.uuid()).max(30).optional() }), req.body ?? {});
     return { draft: await ai.requestDraft(user, id, body) };
   });
   /** A template filled in for this lead, to insert into an email. */
