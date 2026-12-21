@@ -62,9 +62,12 @@ describe('notes typed in the leads list', () => {
     const byEmail = (e: string) => all.find((l: any) => l.email === e).id;
     await s.call(s.adminAuth, 'PATCH', `/api/leads/${byEmail('b@x.com')}`, { status: 'sold' });
     await s.call(s.adminAuth, 'PATCH', `/api/leads/${byEmail('c@x.com')}`, { status: 'lost' });
-    const open = (await s.call(s.adminAuth, 'GET', `/api/leads?projectId=${p.id}&open=true`)).body;
-    expect(open.leads.map((l: any) => l.email)).toEqual(['a@x.com']);
-    expect(open.total).toBe(1);
+    // In work: everything but lost, in a fixed order (newest lead first) that edits don't change
+    const open = (await s.call(s.adminAuth, 'GET', `/api/leads?projectId=${p.id}&open=true&order=created`)).body;
+    expect(open.leads.map((l: any) => l.email)).toEqual(['b@x.com', 'a@x.com']);
+    expect(open.total).toBe(2);
+    await s.call(s.adminAuth, 'PATCH', `/api/leads/${lead.id}`, { comment: 'still here' });
+    expect((await s.call(s.adminAuth, 'GET', `/api/leads?projectId=${p.id}&open=true&order=created`)).body.leads.map((l: any) => l.email)).toEqual(['b@x.com', 'a@x.com']);
     expect((await s.call(s.adminAuth, 'GET', `/api/leads?projectId=${p.id}&status=lost`)).body.leads.map((l: any) => l.email)).toEqual(['c@x.com']);
     const renamed = await s.call(s.adminAuth, 'PATCH', `/api/leads/${lead.id}`, { first_name: 'Anna', last_name: 'Berg' });
     expect(renamed.body.lead).toMatchObject({ first_name: 'Anna', last_name: 'Berg' });
@@ -75,8 +78,8 @@ describe('notes typed in the leads list', () => {
     await s.app.inject({ method: 'POST', url: `/api/intake/${p.intake_token}`, payload: { email: 'b@x.com', first_name: 'Bo' } });
     await settle(s);
     await s.call(s.adminAuth, 'PATCH', `/api/leads/${lead.id}`, { status: 'sold', comment: 'Bought the F-150', day1_note: 'Called' });
-    const list = async () => (await s.call(s.adminAuth, 'GET', `/api/leads?projectId=${p.id}&open=true`)).body.leads;
-    expect((await list()).map((l: any) => l.email)).toEqual(['b@x.com']);
+    const list = async () => (await s.call(s.adminAuth, 'GET', `/api/leads?projectId=${p.id}&open=true&order=created`)).body.leads;
+    expect((await list()).map((l: any) => l.email)).toEqual(['b@x.com', 'a@x.com']);
     await s.app.inject({ method: 'POST', url: `/api/intake/${p.intake_token}`, payload: { email: 'a@x.com', first_name: 'Ann', message: 'Back for a second car' } });
     await settle(s);
     const back = await list();
@@ -84,13 +87,14 @@ describe('notes typed in the leads list', () => {
     expect(back[0]).toMatchObject({ status: 'sold', comment: 'Bought the F-150', day1_note: 'Called', message: 'Back for a second car' });
     expect(back[0].returned_at).toBeTruthy();
     await s.call(s.adminAuth, 'PATCH', `/api/leads/${lead.id}`, { returning: false });
-    expect((await list()).map((l: any) => l.email)).toEqual(['b@x.com']);
+    expect((await list()).map((l: any) => l.email)).toEqual(['b@x.com', 'a@x.com']);
     // a new request again, then an email to them clears the mark
     await s.app.inject({ method: 'POST', url: `/api/intake/${p.intake_token}`, payload: { email: 'a@x.com', first_name: 'Ann' } });
     await settle(s);
     expect((await list())[0].returned_at).toBeTruthy();
     await s.call(s.adminAuth, 'POST', `/api/leads/${lead.id}/emails`, { subject: 'Hi', text: 'Hello' });
-    expect((await list()).map((l: any) => l.email)).toEqual(['b@x.com']);
+    expect((await list()).map((l: any) => l.email)).toEqual(['b@x.com', 'a@x.com']);
+    expect((await list())[1].returned_at).toBeNull();
   });
 
   it('lists the newest comment from the lead page', async () => {
