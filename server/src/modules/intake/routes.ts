@@ -4,6 +4,7 @@ import type { IntakeService } from './service.js';
 import type { CoreService } from '../core/service.js';
 import { idParam, parse, requireUser } from '../../shared/http.js';
 import { notFound } from '../../shared/errors.js';
+import { periodSchema } from '../../shared/period.js';
 
 const BODY_LIMIT = 2 * 1024 * 1024;
 
@@ -38,8 +39,10 @@ export function intakeRoutes(app: FastifyInstance, intake: IntakeService, core: 
     const user = requireUser(req);
     const { id } = parse(idParam, req.params);
     await core.assertProjectAccess(user, id);
-    const q = parse(z.object({ view: z.enum(['review', 'all']).default('review'), days: z.coerce.number().int().min(1).max(365).optional() }), req.query);
-    return { inquiries: await intake.list(id, { review: q.view === 'review', days: q.days ?? (q.view === 'all' ? 30 : undefined) }) };
+    // days: the shared date filter (today, 1, 3, 7, 30, 90 or all); the log defaults to 30 days
+    const q = parse(z.object({ view: z.enum(['review', 'all']).default('review'), days: periodSchema.optional() }), req.query);
+    const period = q.days ?? (q.view === 'all' ? '30' : undefined);
+    return { inquiries: await intake.list(id, { review: q.view === 'review', period }) };
   });
 
   const inquiryFor = async (req: Parameters<typeof requireUser>[0]) => {

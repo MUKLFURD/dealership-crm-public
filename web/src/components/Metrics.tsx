@@ -1,15 +1,15 @@
 import { useEffect, useState } from 'react';
 import { get } from '../api';
 import { useSession } from '../session';
+import { PeriodSelect, usePeriod } from '../lib/period';
 
 interface Row { project_id: string; received: number; reached: number; answered_phone: number; potential: number; deal: number; sold: number; lost: number }
-const PERIODS: [string, string][] = [['today', 'Today'], ['1', 'Last 24 hours'], ['3', 'Last 72 hours'], ['7', 'Last 7 days'], ['30', 'Last 30 days'], ['90', 'Last 90 days'], ['all', 'All time']];
 const pct = (n: number, of: number) => (of ? ` (${Math.round((n / of) * 100)}%)` : '');
 
 /** Admin numbers per project, for leads received in the chosen period. */
 export default function Metrics() {
   const { projects } = useSession();
-  const [days, setDays] = useState('30');
+  const [days] = usePeriod();
   const [rows, setRows] = useState<Row[] | null>(null);
   useEffect(() => { setRows(null); get(`/api/admin/metrics?days=${days}`).then((r) => setRows(r.metrics)); }, [days]);
   const all = projects.map((p) => rows?.find((r) => r.project_id === p.id) ?? { project_id: p.id, received: 0, reached: 0, answered_phone: 0, potential: 0, deal: 0, sold: 0, lost: 0 });
@@ -27,7 +27,7 @@ export default function Metrics() {
       <div className="row" style={{ justifyContent: 'space-between' }}>
         <div><h2 style={{ margin: 0 }}>Metrics</h2>
           <div className="muted">Leads received in the period, per project. Reached means they opened our first email. Spam is not counted.</div></div>
-        <select value={days} onChange={(e) => setDays(e.target.value)}>{PERIODS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
+        <PeriodSelect />
       </div>
       <div style={{ overflow: 'auto' }}>
         <table>

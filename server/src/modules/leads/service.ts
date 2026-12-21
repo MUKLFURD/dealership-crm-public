@@ -3,14 +3,13 @@ import type { EventBus } from '../../shared/events.js';
 import type { CoreService, User } from '../core/service.js';
 import { normalizeEmail, normalizePhone } from '../../shared/phone.js';
 import { badRequest, forbidden, notFound } from '../../shared/errors.js';
+import { BUSINESS_TZ, periodSince, type Period } from '../../shared/period.js';
 
 export type LeadStatus = 'new' | 'working' | 'potential' | 'deal' | 'sold' | 'lost';
 export const LEAD_STATUSES: LeadStatus[] = ['new', 'working', 'potential', 'deal', 'sold', 'lost'];
 /** Most leads one list call returns: the leads page asks for all of a project's leads at once. */
 export const LIST_MAX = 5000;
 const OPEN_STATUSES: LeadStatus[] = ['new', 'working', 'potential', 'deal'];
-/** "Today" and "tomorrow" for pick-ups and deliveries are US Eastern dates. */
-const BUSINESS_TZ = 'America/New_York';
 
 export interface Lead {
   id: string; project_id: string; first_name: string; last_name: string;
@@ -308,13 +307,9 @@ export class LeadsService {
     if (l) await this.addEvent(leadId, 'email_opened', { emailId });
   }
 
-  /** Admin numbers per project, for leads received in the last `days` days (all time when null). */
-  /** Lead numbers per project. period: 'today' (since midnight US Eastern), a number of days (1 = last 24 hours), or 'all'. */
-  async metrics(period: number | 'today' | 'all') {
-    const since = period === 'all' ? new Date(0)
-      : period === 'today'
-        ? (await this.sql<{ t: Date }[]>`select ((now() at time zone ${BUSINESS_TZ})::date::timestamp at time zone ${BUSINESS_TZ}) as t`)[0].t
-        : new Date(Date.now() - period * 86_400_000);
+  /** Lead numbers per project, for leads received in the period (the shared date filter). */
+  async metrics(period: Period | number) {
+    const since = await periodSince(this.sql, period);
     return this.sql<{ project_id: string; received: number; reached: number; answered_phone: number; potential: number; deal: number; sold: number; lost: number }[]>`
       select project_id,
         count(*)::int as received,

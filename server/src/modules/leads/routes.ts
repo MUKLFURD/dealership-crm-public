@@ -5,6 +5,7 @@ import { LEAD_STATUSES, LIST_MAX } from './service.js';
 import type { CoreService } from '../core/service.js';
 import { idParam, parse, requireAdmin, requireUser } from '../../shared/http.js';
 import { badRequest } from '../../shared/errors.js';
+import { periodSchema } from '../../shared/period.js';
 
 const statusEnum = z.enum(LEAD_STATUSES as [string, ...string[]]);
 
@@ -90,8 +91,8 @@ export function leadsRoutes(app: FastifyInstance, leads: LeadsService, core: Cor
   // ---- admin: numbers and what needs attention, across all projects ----
   app.get('/api/admin/metrics', async (req) => {
     requireAdmin(req);
-    const { days } = parse(z.object({ days: z.enum(['today', '1', '3', '7', '30', '90', 'all']).default('30') }), req.query);
-    return { metrics: await leads.metrics(days === 'all' || days === 'today' ? days : Number(days)) };
+    const { days } = parse(z.object({ days: periodSchema.default('30') }), req.query);
+    return { metrics: await leads.metrics(days) };
   });
   app.get('/api/admin/attention', async (req) => {
     requireAdmin(req);

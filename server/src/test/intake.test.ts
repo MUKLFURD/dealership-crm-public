@@ -77,6 +77,14 @@ describe('no inquiry is lost', () => {
     expect(review[0].raw_body).toContain('<name>Ken</name>');
     // the log has every inquiry
     expect((await s.call(s.adminAuth, 'GET', `/api/projects/${p.id}/inquiries?view=all`)).body.inquiries).toHaveLength(6);
+    // the log follows the shared date filter: one inquiry from 2 days ago is in "Last 72 hours" but not "Today" or "Last 24 hours"
+    await s.sql`update inquiries set received_at = now() - interval '2 days' where id = ${review[0].id}`;
+    const log = async (days: string) => (await s.call(s.adminAuth, 'GET', `/api/projects/${p.id}/inquiries?view=all&days=${days}`)).body.inquiries.length;
+    expect(await log('today')).toBe(5);
+    expect(await log('1')).toBe(5);
+    expect(await log('3')).toBe(6);
+    expect(await log('all')).toBe(6);
+    expect((await s.call(s.adminAuth, 'GET', `/api/projects/${p.id}/inquiries?view=all&days=5`)).status).toBe(400);
   });
 
   it('makes a lead with only a name or a short phone, keeping the phone as sent', async () => {
