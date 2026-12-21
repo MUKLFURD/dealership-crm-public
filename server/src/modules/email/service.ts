@@ -10,6 +10,7 @@ import type { LeadsService, Lead } from '../leads/service.js';
 import type { MailTransport, IncomingMail } from './transport.js';
 import { badRequest, notFound, HttpError } from '../../shared/errors.js';
 import { normalizeEmail } from '../../shared/phone.js';
+import { looksLikeAdf, stripNul } from '../intake/parse.js';
 
 export interface MailboxInput {
   from_name: string; email: string;
@@ -50,7 +51,14 @@ export class EmailService {
     private publicUrl = '',
     /** Where pictures uploaded for one email are kept (UPLOAD_DIR/mail/<project>/). */
     private uploadDir = 'uploads',
+    private log: (msg: string, err?: unknown) => void = (m, e) => console.error(m, e ?? ''),
   ) {}
+
+  /**
+   * Turns a lead-provider email (ADF) into a lead and returns its id. Set by the app to the intake module,
+   * so these leads are also in the project's inquiry log.
+   */
+  leadFromProviderEmail: ((projectId: string, adf: string) => Promise<string | null>) | null = null;
 
   // ---- pictures uploaded for one email ----
   private mailDir(projectId: string) { return join(this.uploadDir, 'mail', projectId); }
@@ -246,7 +254,8 @@ export class EmailService {
   }
 
   /** Stores one incoming message. Matches it to a lead by sender address, or by the thread it replies to. */
-  async ingest(projectId: string, m: IncomingMail): Promise<Email | null> {
+  async ingest(projectId: string, mIn: IncomingMail): Promise<Email | null> {
+    const m = stripNul(mIn);
     if (m.messageId) {
       const dup = await this.sql`select 1 from emails where project_id = ${projectId} and message_id = ${m.messageId}`;
       if (dup.length) return null;
@@ -261,10 +270,17 @@ export class EmailService {
         where project_id = ${projectId} and message_id = ${m.inReplyTo} and lead_id is not null`;
       if (parent) lead = await this.leads.get(parent.lead_id);
     }
+    // A lead from a lead provider (AutoTrader, Cars.com... send ADF): make the lead, as the website form would.
+    // The email itself is not the customer writing, so it stays off the lead's conversation (the inquiry shows instead).
+    let fromProvider = false;
+    if (!lead) {
+      const adf = [m.text, (m.html ?? '').replace(/&lt;/g, '<').replace(/&gt;/g, '>')].find((t) => looksLikeAdf(t));
+      if (adf && this.leadFromProviderEmail) fromProvider = !!(await this.leadFromProviderEmail(projectId, adf));
+    }
     const [email] = await this.sql<Email[]>`insert into emails (project_id, lead_id, direction, message_id, in_reply_to,
-        refs, from_addr, to_addrs, subject, text_body, html_body, created_at)
+        refs, from_addr, to_addrs, subject, text_body, html_body, created_at, reviewed_at)
       values (${projectId}, ${lead?.id ?? null}, 'in', ${m.messageId}, ${m.inReplyTo}, ${m.references},
-        ${m.fromAddr}, ${m.toAddrs}, ${m.subject}, ${m.text}, ${m.html}, ${m.date})
+        ${m.fromAddr}, ${m.toAddrs}, ${m.subject}, ${m.text}, ${m.html}, ${m.date}, ${fromProvider ? new Date() : null})
       on conflict do nothing returning *`;
     if (!email) return null;
     if (lead) {
@@ -274,22 +290,84 @@ export class EmailService {
     return email;
   }
 
-  /** Checks one project's inbox for new mail. */
+  /**
+   * Checks one project's inbox for new mail.
+   * Mail is saved in order; if one message cannot be saved, the next check starts again from it, so none is skipped.
+   */
   async poll(projectId: string): Promise<number> {
     const r = await this.row(projectId);
     if (!r || !r.enabled) return 0;
+    let res: Awaited<ReturnType<MailTransport['fetchNew']>>;
     try {
-      const res = await this.transport.fetchNew(this.imap(r), r.imap_uid_validity, Number(r.imap_last_uid));
-      let n = 0;
-      for (const m of res.messages) if (await this.ingest(projectId, m)) n++;
-      await this.sql`update project_mailboxes set imap_uid_validity = ${res.uidValidity}, imap_last_uid = ${res.latestUid},
-        last_checked_at = now(), last_error = null where project_id = ${projectId}`;
-      return n;
+      // if the server renumbered its mail, look again at everything since the last good check
+      const since = r.last_checked_at ? new Date(r.last_checked_at.getTime() - 24 * 3600_000) : null;
+      res = await this.transport.fetchNew(this.imap(r), r.imap_uid_validity, Number(r.imap_last_uid), since);
     } catch (e) {
       await this.sql`update project_mailboxes set last_checked_at = now(), last_error = ${(e as Error).message}
         where project_id = ${projectId}`;
       return 0;
     }
+    let n = 0;
+    let done = Number(r.imap_uid_validity === res.uidValidity ? r.imap_last_uid : 0);
+    let error: string | null = null;
+    for (const m of [...res.messages].sort((a, b) => a.uid - b.uid)) {
+      try {
+        if (await this.ingest(projectId, m)) n++;
+      } catch (e) {
+        this.log(`Could not save email uid ${m.uid} for project ${projectId}`, e);
+        try {
+          // keep at least who sent it and the subject, so it is never skipped without a trace
+          await this.sql`insert into emails (project_id, direction, message_id, from_addr, to_addrs, subject, text_body, created_at)
+            values (${projectId}, 'in', ${m.messageId}, ${stripNul(m.fromAddr)}, ${stripNul(m.toAddrs)}, ${stripNul(m.subject)},
+              ${'(This email could not be read in full: ' + (e as Error).message + ')'}, ${m.date})
+            on conflict do nothing`;
+        } catch (e2) {
+          error = `An email could not be saved and will be tried again: ${(e2 as Error).message}`;
+          break;
+        }
+      }
+      done = Math.max(done, m.uid);
+    }
+    const latest = error ? done : Math.max(done, res.latestUid);
+    await this.sql`update project_mailboxes set imap_uid_validity = ${res.uidValidity}, imap_last_uid = ${latest},
+      last_checked_at = ${error ? this.sql`last_checked_at` : this.sql`now()`}, last_error = ${error} where project_id = ${projectId}`;
+    return n;
+  }
+
+  /**
+   * Emails from people who are not leads: a new customer writing in, or a lead provider's email.
+   * Kept for 90 days, newest first, until someone makes a lead or says it is not one.
+   */
+  async unmatched(projectId: string) {
+    return this.sql<Pick<Email, 'id' | 'from_addr' | 'to_addrs' | 'subject' | 'text_body' | 'created_at'>[]>`
+      select id, from_addr, to_addrs, subject, left(text_body, 4000) as text_body, created_at from emails
+      where project_id = ${projectId} and direction = 'in' and lead_id is null and reviewed_at is null
+        and created_at > now() - interval '90 days'
+      order by created_at desc limit 500`;
+  }
+
+  async unmatchedCount(projectId: string): Promise<number> {
+    const [{ n }] = await this.sql<{ n: number }[]>`select count(*)::int as n from emails
+      where project_id = ${projectId} and direction = 'in' and lead_id is null and reviewed_at is null
+        and created_at > now() - interval '90 days'`;
+    return n;
+  }
+
+  /** Puts an email (and any other unmatched ones from the same sender) on a lead's timeline. */
+  async attachToLead(e: Email, lead: Lead) {
+    const sender = normalizeEmail(e.from_addr.split(',')[0]);
+    const rows = await this.sql<Email[]>`update emails set lead_id = ${lead.id}
+      where project_id = ${e.project_id} and direction = 'in' and lead_id is null
+        and (id = ${e.id} ${sender ? this.sql`or lower(split_part(from_addr, ',', 1)) = ${sender}` : this.sql``})
+      returning *`;
+    for (const r of rows.sort((a, b) => +a.created_at - +b.created_at)) {
+      await this.leads.addEvent(lead.id, 'email_in', { emailId: r.id, subject: r.subject });
+    }
+    return rows.length;
+  }
+
+  async markReviewed(id: string) {
+    await this.sql`update emails set reviewed_at = now() where id = ${id} and lead_id is null`;
   }
 
   async pollAll(): Promise<void> {

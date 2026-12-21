@@ -55,6 +55,16 @@ export interface ManualLead {
   vehicle_interest?: string; message?: string; postal_code?: string;
 }
 
+/**
+ * True when two first names can be the same person: either is blank, they match, or one starts the other ("Jo" / "Joanna").
+ */
+export function sameFirstName(a: string, b: string): boolean {
+  const x = a.toLowerCase().replace(/[^a-z]/g, '');
+  const y = b.toLowerCase().replace(/[^a-z]/g, '');
+  if (!x || !y) return true;
+  return x === y || x.startsWith(y) || y.startsWith(x);
+}
+
 /** Leads: the lead record, its timeline, and round-robin assignment. */
 export class LeadsService {
   constructor(private sql: Sql, private events: EventBus, private core: CoreService) {}
@@ -128,6 +138,15 @@ export class LeadsService {
     return l ?? null;
   }
 
+  /** Every lead in the project with the same email or phone, newest first. */
+  async findMatches(projectId: string, email: string | null, phone: string | null): Promise<Lead[]> {
+    if (!email && !phone) return [];
+    return this.sql<Lead[]>`
+      select * from leads where project_id = ${projectId}
+        and (${email}::text is not null and email = ${email} or ${phone}::text is not null and phone = ${phone})
+      order by created_at desc limit 50`;
+  }
+
   async findByEmail(projectId: string, emailIn: string): Promise<Lead | null> {
     const email = normalizeEmail(emailIn);
     return email ? this.findMatch(projectId, email, null) : null;
@@ -141,7 +160,20 @@ export class LeadsService {
     opts: { channel?: LeadChannel; assignTo?: string; addedBy?: string } = {}): Promise<{ lead: Lead; created: boolean }> {
     const email = normalizeEmail(c.email);
     const phone = normalizePhone(c.phone);
-    const existing = await this.findMatch(projectId, email, phone);
+    // details that came in a shape the CRM cannot store (a 7-digit phone, "ann at x dot com") are kept on the timeline
+    const asSent = [
+      c.phone?.trim() && !phone ? `Phone as sent: ${c.phone.trim()}.` : '',
+      c.email?.trim() && !email ? `Email as sent: ${c.email.trim()}.` : '',
+    ].filter(Boolean).join(' ');
+    const withAsSent = (note: string) => (asSent ? `${note} ${asSent}` : note);
+    // Same email or phone but a different first name: two people sharing a family email or phone.
+    // Keep them as two leads instead of hiding the second one inside the first.
+    const matches = await this.findMatches(projectId, email, phone);
+    const first = c.firstName ?? '';
+    const norm = (n: string) => n.toLowerCase().replace(/[^a-z]/g, '');
+    const existing = matches.find((l) => norm(l.first_name) && norm(l.first_name) === norm(first))
+      ?? matches.find((l) => sameFirstName(l.first_name, first)) ?? null;
+    const sharedWith = existing ? null : matches[0] ?? null;
     if (existing) {
       const reopen = existing.status === 'lost';
       const [lead] = await this.sql<Lead[]>`
@@ -160,7 +192,7 @@ export class LeadsService {
           ? 'New inquiry from a sold customer. Status stays Sold.'
           : 'Repeat inquiry.';
       await this.addEvent(lead.id, 'inquiry', { inquiryId, source: c.source ?? '', message: c.message ?? '',
-        vehicleInterest: c.vehicleInterest ?? '', note, channel: opts.channel ?? 'request' }, opts.addedBy ?? null);
+        vehicleInterest: c.vehicleInterest ?? '', note: withAsSent(note), channel: opts.channel ?? 'request' }, opts.addedBy ?? null);
       if (reopen) await this.events.emit('lead.status_changed', { leadId: lead.id, projectId, from: 'lost', to: 'working' });
       await this.events.emit('lead.repeat', { leadId: lead.id, projectId, inquiryId });
       return { lead, created: false };
@@ -171,7 +203,11 @@ export class LeadsService {
               ${c.source ?? ''}, ${c.vehicleInterest ?? ''}, ${(c.postalCode ?? '').slice(0, 20)}, ${opts.channel ?? 'request'})
       returning *`;
     await this.addEvent(lead.id, 'inquiry', { inquiryId, source: c.source ?? '', message: c.message ?? '',
-      vehicleInterest: c.vehicleInterest ?? '', note: opts.addedBy ? 'Added by hand.' : 'New lead.', channel: opts.channel ?? 'request' },
+      vehicleInterest: c.vehicleInterest ?? '',
+      note: withAsSent([opts.addedBy ? 'Added by hand.' : 'New lead.',
+        sharedWith ? `Same ${sharedWith.email && sharedWith.email === email ? 'email' : 'phone'} as ${[sharedWith.first_name, sharedWith.last_name].filter(Boolean).join(' ') || 'another lead'}, kept as a separate lead.` : '',
+      ].filter(Boolean).join(' ')),
+      channel: opts.channel ?? 'request', ...(sharedWith ? { sharedWithLeadId: sharedWith.id } : {}) },
       opts.addedBy ?? null);
     const assigned = opts.assignTo
       ? (await this.sql<Lead[]>`update leads set assigned_to = ${opts.assignTo} where id = ${lead.id} returning *`)[0]
