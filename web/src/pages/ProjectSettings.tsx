@@ -237,9 +237,12 @@ function PoliciesTab({ id }: { id: string }) {
 
 interface Car { id: string; year: number | null; make: string; model: string; trim: string; price: string | null; mileage: number | null; stock_number: string; vin: string; color: string; notes: string; available: boolean;
   listing_url: string; interior_color: string; engine: string; transmission: string; drivetrain: string; location: string;
-  condition: string; history: string; details: string; warranty: string }
+  condition: string; history: string; details: string; warranty: string;
+  power_steering: boolean; power_brakes: boolean; disc_brakes: boolean; air_conditioning: boolean }
+const EQUIPMENT = [['power_steering', 'Power steering'], ['power_brakes', 'Power brakes'], ['disc_brakes', 'Disc brakes'], ['air_conditioning', 'A/C']] as const;
 const emptyCar = { year: '', make: '', model: '', trim: '', price: '', mileage: '', stock_number: '', vin: '', color: '', notes: '', available: true,
-  listing_url: '', interior_color: '', engine: '', transmission: '', drivetrain: '', location: '', condition: '', history: '', details: '', warranty: '' };
+  listing_url: '', interior_color: '', engine: '', transmission: '', drivetrain: '', location: '', condition: '', history: '', details: '', warranty: '',
+  power_steering: false, power_brakes: false, disc_brakes: false, air_conditioning: false };
 const CAR_TEXT = ['vin', 'listing_url', 'interior_color', 'engine', 'transmission', 'drivetrain', 'location', 'condition', 'history', 'details', 'warranty'] as const;
 
 function CarsTab({ id }: { id: string }) {
@@ -256,7 +259,7 @@ function CarsTab({ id }: { id: string }) {
     setErr('');
     const body = { year: num(String(form.year)), make: form.make, model: form.model, trim: form.trim, price: num(String(form.price)),
       mileage: num(String(form.mileage)), stock_number: form.stock_number, color: form.color, notes: form.notes, available: form.available,
-      ...Object.fromEntries(CAR_TEXT.map((k) => [k, form[k]])) };
+      ...Object.fromEntries(CAR_TEXT.map((k) => [k, form[k]])), ...Object.fromEntries(EQUIPMENT.map(([k]) => [k, form[k]])) };
     try {
       if (form.id) await api('PATCH', `/api/cars/${form.id}`, body); else await api('POST', `/api/projects/${id}/cars`, body);
       setForm(null); await load();
@@ -264,7 +267,8 @@ function CarsTab({ id }: { id: string }) {
   };
   const edit = (c: Car) => setForm({ id: c.id, year: c.year?.toString() ?? '', make: c.make, model: c.model, trim: c.trim, price: c.price ?? '',
     mileage: c.mileage?.toString() ?? '', stock_number: c.stock_number, color: c.color, notes: c.notes, available: c.available,
-    ...Object.fromEntries(CAR_TEXT.map((k) => [k, c[k] ?? ''])) as Record<(typeof CAR_TEXT)[number], string> });
+    ...Object.fromEntries(CAR_TEXT.map((k) => [k, c[k] ?? ''])) as Record<(typeof CAR_TEXT)[number], string>,
+    ...Object.fromEntries(EQUIPMENT.map(([k]) => [k, !!c[k]])) as Record<(typeof EQUIPMENT)[number][0], boolean> });
   const field = (k: keyof typeof emptyCar, label: string) => (
     <label className="f">{label}<input value={String(form![k])} onChange={(e) => setForm({ ...form!, [k]: e.target.value })} /></label>
   );
@@ -282,6 +286,13 @@ function CarsTab({ id }: { id: string }) {
             {field('color', 'Exterior color')}{field('interior_color', 'Interior color')}{field('engine', 'Engine')}{field('transmission', 'Transmission')}
             {field('drivetrain', 'Drivetrain')}{field('location', 'Vehicle location')}</div>
           {field('listing_url', 'Listing URL')}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 13, color: '#374151' }}>Equipment
+            <div className="row" style={{ gap: 18, flexWrap: 'wrap' }}>
+              {EQUIPMENT.map(([k, label]) => (
+                <label key={k} className="row" style={{ gap: 6, fontWeight: 400 }}><input type="checkbox" style={{ height: 'auto' }} checked={form[k]} onChange={(e) => setForm({ ...form, [k]: e.target.checked })} /> {label}</label>
+              ))}
+            </div>
+          </div>
           <div className="grid2">
             {(['condition', 'history', 'details', 'warranty'] as const).map((k) => (
               <label key={k} className="f">{{ condition: 'Verified condition', history: 'Verified vehicle history', details: 'Verified vehicle details', warranty: 'Confirmed warranty information' }[k]}

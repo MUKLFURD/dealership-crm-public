@@ -9,3 +9,4 @@ Car library: every car added to a project is also saved in `library_cars` (CRM-w
 Editing a project car updates its library entry; adding a photo copies it in; deleting one photo removes the library copy unless another project still uses it.
 Deleting a car from a project keeps it in the library. `POST /api/library/assign` copies library cars (details + photos) into a project, skipping ones already there.
 Admins see the whole library; users see cars in their projects or saved by them. Cars that existed before the library are saved once on first start (`backfillLibrary`).
+Equipment checkboxes (power steering, power brakes, disc brakes, A/C) are booleans on `cars` and `library_cars`; checked ones go to the AI as one "Equipment:" line.

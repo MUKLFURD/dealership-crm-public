@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { setup, settle } from './helpers.js';
+import { InventoryService } from '../modules/inventory/service.js';
 
 let s: Awaited<ReturnType<typeof setup>>;
 beforeEach(async () => { s = await setup(); });
@@ -667,14 +668,16 @@ describe('car photos', () => {
     const a = await project('Main St Motors');
     const b = await project('North Lot');
     const civic = (await s.call(s.adminAuth, 'POST', `/api/projects/${a.id}/cars`,
-      { year: 2022, make: 'Honda', model: 'Civic', trim: 'EX', price: 21500, stock_number: 'H123', vin: 'VIN1', engine: '2.0L' })).body.car;
+      { year: 2022, make: 'Honda', model: 'Civic', trim: 'EX', price: 21500, stock_number: 'H123', vin: 'VIN1', engine: '2.0L', power_steering: true, air_conditioning: true })).body.car;
+    expect(civic).toMatchObject({ power_steering: true, power_brakes: false, disc_brakes: false, air_conditioning: true });
     const up = await upload(civic.id, [{ name: 'front.png', data: await png(60, 40) }, { name: 'side.png', data: await png(60, 40) }]);
-    await s.call(s.adminAuth, 'PATCH', `/api/cars/${civic.id}`, { price: 20900 });
+    await s.call(s.adminAuth, 'PATCH', `/api/cars/${civic.id}`, { price: 20900, disc_brakes: true });
     await s.call(s.adminAuth, 'DELETE', `/api/car-photos/${up.body.photos[1].id}`);
 
     let lib = (await s.call(s.adminAuth, 'GET', '/api/library/cars')).body.cars;
     expect(lib).toHaveLength(1);
-    expect(lib[0]).toMatchObject({ make: 'Honda', model: 'Civic', price: '20900.00', stock_number: 'H123', engine: '2.0L' });
+    expect(lib[0]).toMatchObject({ make: 'Honda', model: 'Civic', price: '20900.00', stock_number: 'H123', engine: '2.0L', disc_brakes: true, air_conditioning: true });
+    expect(InventoryService.fullDetails(lib[0])).toContain('Equipment: Power steering, Disc brakes, A/C');
     expect(lib[0].photos.map((p: any) => p.file_name)).toEqual(['front.jpg']);
     expect(lib[0].projects.map((p: any) => p.project_name)).toEqual(['Main St Motors']);
     const libPhoto = await s.app.inject({ method: 'GET', url: `/api/library-photos/${lib[0].photos[0].id}?size=thumb`, headers: { cookie: s.adminAuth.cookie } });
@@ -683,7 +686,7 @@ describe('car photos', () => {
     // assign to another project: details and photos come along; assigning twice is skipped
     const r = await s.call(s.adminAuth, 'POST', '/api/library/assign', { projectId: b.id, carIds: [lib[0].id] });
     expect(r.body).toMatchObject({ skipped: 0 });
-    expect(r.body.added[0]).toMatchObject({ project_id: b.id, model: 'Civic', price: '20900.00', vin: 'VIN1' });
+    expect(r.body.added[0]).toMatchObject({ project_id: b.id, model: 'Civic', price: '20900.00', vin: 'VIN1', power_steering: true, power_brakes: false });
     expect((await s.call(s.adminAuth, 'POST', '/api/library/assign', { projectId: b.id, carIds: [lib[0].id] })).body).toMatchObject({ added: [], skipped: 1 });
     const bPhotos = (await s.call(s.adminAuth, 'GET', `/api/projects/${b.id}/car-photos`)).body.photos;
     expect(bPhotos).toHaveLength(1);

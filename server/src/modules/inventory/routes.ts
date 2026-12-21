@@ -16,6 +16,8 @@ const carBody = z.object({
   transmission: z.string().max(100).optional(), drivetrain: z.string().max(60).optional(), location: z.string().max(200).optional(),
   condition: z.string().max(3000).optional(), history: z.string().max(3000).optional(), details: z.string().max(3000).optional(),
   warranty: z.string().max(3000).optional(),
+  power_steering: z.boolean().optional(), power_brakes: z.boolean().optional(), disc_brakes: z.boolean().optional(),
+  air_conditioning: z.boolean().optional(),
 });
 
 export function inventoryRoutes(app: FastifyInstance, inventory: InventoryService, core: CoreService) {

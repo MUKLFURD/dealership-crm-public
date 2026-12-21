@@ -17,6 +17,7 @@ export interface Car {
   notes: string; available: boolean;
   listing_url: string; interior_color: string; engine: string; transmission: string; drivetrain: string;
   location: string; condition: string; history: string; details: string; warranty: string;
+  power_steering: boolean; power_brakes: boolean; disc_brakes: boolean; air_conditioning: boolean;
   library_car_id: string | null;
 }
 export type CarInput = Partial<Omit<Car, 'id' | 'project_id' | 'library_car_id'>>;
@@ -31,7 +32,13 @@ export interface LibraryPhoto {
 export type LibraryEntry = LibraryCar & { photos: LibraryPhoto[]; projects: { project_id: string; project_name: string; car_id: string }[] };
 
 const FIELDS = ['year', 'make', 'model', 'trim', 'price', 'mileage', 'stock_number', 'vin', 'color', 'notes', 'available',
-  'listing_url', 'interior_color', 'engine', 'transmission', 'drivetrain', 'location', 'condition', 'history', 'details', 'warranty'] as const;
+  'listing_url', 'interior_color', 'engine', 'transmission', 'drivetrain', 'location', 'condition', 'history', 'details', 'warranty',
+  'power_steering', 'power_brakes', 'disc_brakes', 'air_conditioning'] as const;
+
+/** Equipment checkboxes on a car, with the names shown to people and the AI. */
+export const EQUIPMENT: [keyof Car, string][] = [
+  ['power_steering', 'Power steering'], ['power_brakes', 'Power brakes'], ['disc_brakes', 'Disc brakes'], ['air_conditioning', 'A/C'],
+];
 
 /** Inventory: the cars (and later products) a project sells. The AI uses these when drafting. */
 export class InventoryService {
@@ -344,7 +351,8 @@ export class InventoryService {
       ['Price', c.price ? `$${Number(c.price).toLocaleString('en-US')}` : ''], ['Mileage', c.mileage != null ? `${c.mileage.toLocaleString('en-US')} miles` : ''],
       ['Exterior color', c.color], ['Interior color', c.interior_color], ['Engine', c.engine], ['Transmission', c.transmission],
       ['Drivetrain', c.drivetrain], ['Stock number', c.stock_number], ['VIN', c.vin], ['Listing', c.listing_url], ['Location', c.location],
-      ['Condition', c.condition], ['History', c.history], ['Details', c.details], ['Warranty', c.warranty], ['Notes', c.notes],
+      ['Condition', c.condition], ['History', c.history], ['Details', c.details], ['Warranty', c.warranty],
+      ['Equipment', EQUIPMENT.filter(([k]) => c[k]).map(([, label]) => label).join(', ')], ['Notes', c.notes],
     ];
     return rows.filter(([, v]) => v != null && String(v).trim() !== '').map(([k, v]) => `${k}: ${v}`).join('\n');
   }
