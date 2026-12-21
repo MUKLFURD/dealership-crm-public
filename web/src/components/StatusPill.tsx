@@ -12,7 +12,7 @@ export function StatusSelect({ status, onChange, disabled }: { status: LeadStatu
     <select className={`pill pill-select s-${status}`} value={status} disabled={disabled} title="Change stage"
       onClick={(e) => e.stopPropagation()} onMouseDown={(e) => e.stopPropagation()}
       onChange={(e) => onChange(e.target.value as LeadStatus)}>
-      {STATUSES.map((s) => <option key={s} value={s}>{LABEL[s]}</option>)}
+      {STATUSES.map((s) => <option key={s} value={s} className={`opt-${s}`}>{LABEL[s]}</option>)}
     </select>
   );
 }

@@ -81,12 +81,12 @@ export default function LeadDetail() {
       <div className="head">
         <div className="avatar" style={{ width: 44, height: 44, borderRadius: 22, fontSize: 17 }}>{(lead.first_name || '?')[0].toUpperCase()}</div>
         <div>
-          <h1>{fullName(lead)}</h1>
+          <LeadName lead={lead} save={(first_name, last_name) => patch({ first_name, last_name })} />
           <div className="muted">{lead.vehicle_interest || 'No vehicle yet'}{lead.source ? ` · ${lead.source}` : ''}</div>
         </div>
         <div className="grow" />
-        <select value={lead.status} onChange={(e) => patch({ status: e.target.value as LeadStatus })}>
-          {STATUSES.map((s) => <option key={s} value={s}>{statusLabel(s)}</option>)}
+        <select className={`stage-select s-${lead.status}`} value={lead.status} onChange={(e) => patch({ status: e.target.value as LeadStatus })}>
+          {STATUSES.map((s) => <option key={s} value={s} className={`opt-${s}`}>{statusLabel(s)}</option>)}
         </select>
         <select value={lead.assigned_to ?? ''} onChange={(e) => patch({ assigned_to: e.target.value || null })}>
           <option value="">Unassigned</option>
@@ -175,5 +175,33 @@ export default function LeadDetail() {
         </div>
       </div>
     </>
+  );
+}
+
+/** The lead's name; click it to change the first and last name. Enter saves, Escape cancels. */
+function LeadName({ lead, save }: { lead: Lead; save: (first: string, last: string) => Promise<boolean> }) {
+  const [editing, setEditing] = useState(false);
+  const [first, setFirst] = useState('');
+  const [last, setLast] = useState('');
+  const [busy, setBusy] = useState(false);
+  const start = () => { setFirst(lead.first_name); setLast(lead.last_name); setEditing(true); };
+  const done = async () => {
+    if (!first.trim()) return;
+    if (first.trim() === lead.first_name && last.trim() === lead.last_name) { setEditing(false); return; }
+    setBusy(true);
+    if (await save(first.trim(), last.trim())) setEditing(false);
+    setBusy(false);
+  };
+  if (!editing) {
+    return <h1><button type="button" className="name-edit" onClick={start} title="Click to change the name">{fullName(lead)}</button></h1>;
+  }
+  const keys = (e: React.KeyboardEvent) => { if (e.key === 'Enter') { e.preventDefault(); done(); } if (e.key === 'Escape') setEditing(false); };
+  return (
+    <form className="row" onSubmit={(e) => { e.preventDefault(); done(); }}>
+      <input autoFocus aria-label="First name" placeholder="First name" value={first} onChange={(e) => setFirst(e.target.value)} onKeyDown={keys} style={{ width: 150 }} />
+      <input aria-label="Last name" placeholder="Last name" value={last} onChange={(e) => setLast(e.target.value)} onKeyDown={keys} style={{ width: 170 }} />
+      <button className="btn primary small" disabled={busy || !first.trim()}>Save</button>
+      <button type="button" className="btn small" onClick={() => setEditing(false)}>Cancel</button>
+    </form>
   );
 }
