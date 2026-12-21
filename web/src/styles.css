@@ -391,3 +391,7 @@ tr.click:hover td.cell-ed { background: #fdf8ea; }
 .name-edit { all: unset; cursor: text; border-radius: 6px; padding: 0 4px; margin: 0 -4px; }
 .name-edit:hover { background: #eef1f5; }
 .name-edit:focus-visible { outline: 2px solid var(--blue); }
+.conv.embedded { border: 0; border-radius: 0; background: none; }
+.conv.embedded .conv-bar { border: 1px solid var(--line); border-radius: 10px; }
+.conv.embedded .conv-title, .conv.embedded .msgs { padding-left: 0; padding-right: 0; }
+.conv.embedded .msgs { padding-bottom: 0; }
