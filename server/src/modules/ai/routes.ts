@@ -55,7 +55,7 @@ export function aiRoutes(app: FastifyInstance, ai: AiService, core: CoreService,
     return { policies: await ai.savePolicies(id, body) };
   });
 
-  // Signature: one of 4 ready-made styles (each with editable lines), or custom text.
+  // Signature: one of 4 ready-made styles (each with editable lines), or custom text or HTML.
   app.get('/api/projects/:id/signature', async (req) => {
     const user = requireUser(req);
     const { id } = parse(idParam, req.params);
@@ -66,16 +66,18 @@ export function aiRoutes(app: FastifyInstance, ai: AiService, core: CoreService,
     const user = requireUser(req);
     const { id } = parse(idParam, req.params);
     await core.assertProjectAccess(user, id);
-    const { style, body, edits } = parse(z.object({ style: z.string().max(20), body: z.string().max(5000).default(''),
-      edits: z.record(z.string(), z.string().max(5000)).optional() }), req.body);
-    return ai.saveSignature(id, user, style, body, edits);
+    const { style, body, edits, html_body, custom_format } = parse(z.object({ style: z.string().max(20), body: z.string().max(5000).default(''),
+      edits: z.record(z.string(), z.string().max(5000)).optional(), html_body: z.string().max(50000).optional(),
+      custom_format: z.enum(['text', 'html']).optional() }), req.body);
+    return ai.saveSignature(id, user, style, body, edits, { html_body, custom_format });
   });
   app.post('/api/projects/:id/signature/preview', async (req) => {
     const user = requireUser(req);
     const { id } = parse(idParam, req.params);
     await core.assertProjectAccess(user, id);
-    const { style, lines } = parse(z.object({ style: z.string().max(20), lines: z.string().max(5000).default('') }), req.body);
-    return ai.previewSignature(id, user, style, lines);
+    const { style, lines, format } = parse(z.object({ style: z.string().max(20), lines: z.string().max(50000).default(''),
+      format: z.enum(['text', 'html']).default('text') }), req.body);
+    return ai.previewSignature(id, user, style, lines, format);
   });
 
   app.get('/api/projects/:id/ai-guide', async (req) => {
