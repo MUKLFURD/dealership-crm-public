@@ -298,3 +298,15 @@ tr.click:hover td.cell-ed { background: #fdf8ea; }
 .contact-c .ell { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .lead-grid-t td.sent-c { text-align: center; vertical-align: middle; cursor: default; }
 .sent-box { width: 18px; height: 18px; accent-color: #16a34a; cursor: pointer; margin: 0; }
+
+/* Wide tables: the sideways scrollbar floats at the bottom of the screen (HScroll) */
+.hscroll-box { overflow-x: auto; }
+.hscroll-box.has-bar { scrollbar-width: none; }
+.hscroll-box.has-bar::-webkit-scrollbar { display: none; }
+.hscroll-bar { position: sticky; bottom: 0; z-index: 5; overflow-x: auto; overflow-y: hidden; height: 16px; margin-top: 2px; background: rgba(246, 247, 249, .92); }
+.hscroll-bar { scrollbar-width: auto; scrollbar-color: #9ca3af #e5e7eb; }
+.hscroll-bar::-webkit-scrollbar { height: 12px; }
+.hscroll-bar::-webkit-scrollbar-track { background: #e5e7eb; border-radius: 6px; }
+.hscroll-bar::-webkit-scrollbar-thumb { background: #9ca3af; border-radius: 6px; }
+.hscroll-bar::-webkit-scrollbar-thumb:hover { background: #6b7280; }
+.lead-grid-t .pill-select { max-width: 100%; }
