@@ -161,4 +161,30 @@ describe('no inquiry is lost', () => {
     const un = (await s.call(s.adminAuth, 'GET', `/api/projects/${p.id}/unmatched-emails`)).body.emails;
     expect(un).toHaveLength(3);
   });
+
+  it('keeps each project separate: the same person on two projects is two leads, with their own emails', async () => {
+    const a = await project('Main St Motors');
+    const b = await project('North Lot');
+    const send = (token: string) => post(token, JSON.stringify({ first_name: 'Rae', email: 'rae@x.com', phone: '3055550177' }), 'application/json').then((r) => r.json());
+    const la = await send(a.intake_token);
+    const lb = await send(b.intake_token);
+    expect(la.created).toBe(true);
+    expect(lb.created).toBe(true);
+    expect(la.leadId).not.toBe(lb.leadId);
+    expect((await send(a.intake_token)).leadId).toBe(la.leadId);
+
+    await s.call(s.adminAuth, 'PUT', `/api/projects/${a.id}/mailbox`, mailbox);
+    await s.call(s.adminAuth, 'PUT', `/api/projects/${b.id}/mailbox`, { ...mailbox, email: 'sales@northlot.test', imap_user: 'north' });
+    await s.call(s.adminAuth, 'POST', `/api/leads/${lb.leadId}/emails`, { subject: 'Hi', text: 'Hello' });
+    expect(s.transport.sent.at(-1)!.from).toContain('sales@northlot.test');
+
+    // a reply read from project B's mailbox goes to B's lead only
+    await s.services.email.poll(b.id);
+    s.transport.inbox.push({ uid: 1, messageId: '<rae1@x>', inReplyTo: null, references: '', fromAddr: 'rae@x.com',
+      toAddrs: 'sales@northlot.test', subject: 'Re: Hi', text: 'Thanks', html: null, date: new Date() });
+    await s.services.email.poll(b.id);
+    const emails = async (id: string) => (await s.call(s.adminAuth, 'GET', `/api/leads/${id}/emails`)).body.emails.length;
+    expect(await emails(lb.leadId)).toBe(2);
+    expect(await emails(la.leadId)).toBe(0);
+  });
 });
