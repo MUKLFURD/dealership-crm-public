@@ -422,3 +422,8 @@ tr.click:hover td.cell-ed { background: #fdf8ea; }
 .link-btn { all: unset; cursor: pointer; color: var(--blue); font-size: 12px; font-weight: 600; padding: 0 5px; }
 .link-btn:hover { text-decoration: underline; }
 .link-btn:focus-visible { outline: 2px solid var(--blue); border-radius: 4px; }
+
+/* The selected row in the leads list: a blue frame over its stage colour */
+.lead-grid-t tr.row-sel td { box-shadow: inset 0 2px 0 var(--blue), inset 0 -2px 0 var(--blue); filter: brightness(.95); }
+.lead-grid-t tr.row-sel td:first-child { box-shadow: inset 0 2px 0 var(--blue), inset 0 -2px 0 var(--blue), inset 4px 0 0 var(--blue); }
+.lead-grid-t tr.row-sel td:last-child { box-shadow: inset 0 2px 0 var(--blue), inset 0 -2px 0 var(--blue), inset -2px 0 0 var(--blue); }
