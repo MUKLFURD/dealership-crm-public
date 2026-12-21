@@ -8,7 +8,11 @@ export interface ToolDef { name: string; description: string; parameters: Record
 /** Runs one tool call and returns the text the AI gets back. Never throws: errors come back as text. */
 export type ToolRunner = (name: string, args: Record<string, unknown>) => Promise<string>;
 
-export interface ChatRequest { system: string; history: ChatTurn[]; tools: ToolDef[]; runTool: ToolRunner }
+export interface ChatRequest {
+  system: string; history: ChatTurn[]; tools: ToolDef[]; runTool: ToolRunner;
+  /** Aborted when the person presses Stop: the AI request in flight is cancelled and no more tools run. */
+  signal?: AbortSignal;
+}
 export interface ChatResult { text: string; toolsRejected?: boolean; imagesRejected?: boolean }
 
 const NO_IMAGES_NOTE = (n: number) => `\n\n(The person attached ${n} picture${n > 1 ? 's' : ''}, but you can't see pictures. Say so briefly if it matters.)`;
@@ -61,8 +65,9 @@ export class OpenAiChat implements ChatModel {
         res = await this.client.chat.completions.create({
           model: this.model, messages,
           ...(useTools ? { tools, tool_choice: lastRound ? 'none' as const : 'auto' as const } : {}),
-        });
+        }, { signal: req.signal });
       } catch (e) {
+        req.signal?.throwIfAborted();
         const status = (e as { status?: number }).status;
         const next = attempts.findIndex(([i, t]) => i === useImages && t === useTools) + 1;
         if (round > 0 || next >= attempts.length || (status !== 400 && status !== 404 && status !== 422)) throw e;
@@ -85,6 +90,7 @@ export class OpenAiChat implements ChatModel {
       for (const c of calls) {
         let args: Record<string, unknown> = {};
         try { args = JSON.parse(c.function.arguments || '{}'); } catch { /* the tool reports the missing input */ }
+        req.signal?.throwIfAborted();
         messages.push({ role: 'tool', tool_call_id: c.id, content: await req.runTool(c.function.name, args) });
       }
     }
@@ -114,7 +120,7 @@ export class ClaudeChat implements ChatModel {
         system: [{ type: 'text', text: req.system, cache_control: { type: 'ephemeral' } }],
         messages,
         ...(tools.length ? { tools, tool_choice: lastRound ? { type: 'none' as const } : { type: 'auto' as const } } : {}),
-      });
+      }, { signal: req.signal });
       if (res.stop_reason === 'refusal') throw new ChatRefusedError('The AI declined to answer');
       const text = res.content.filter((b) => b.type === 'text').map((b) => (b as Anthropic.TextBlock).text).join('').trim();
       const uses = res.content.filter((b) => b.type === 'tool_use') as Anthropic.ToolUseBlock[];
@@ -125,6 +131,7 @@ export class ClaudeChat implements ChatModel {
       messages.push({ role: 'assistant', content: res.content });
       const results: Anthropic.ToolResultBlockParam[] = [];
       for (const u of uses) {
+        req.signal?.throwIfAborted();
         results.push({ type: 'tool_result', tool_use_id: u.id, content: await req.runTool(u.name, (u.input ?? {}) as Record<string, unknown>) });
       }
       messages.push({ role: 'user', content: results });

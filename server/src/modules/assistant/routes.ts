@@ -36,12 +36,21 @@ export function assistantRoutes(app: FastifyInstance, assistant: AssistantServic
   app.post('/api/assistant/chats/:id/messages', { bodyLimit: 30 * 1024 * 1024 }, async (req) => {
     const user = requireUser(req);
     const { id } = parse(idParam, req.params);
-    const { content, images } = parse(z.object({
+    const { content, images, token } = parse(z.object({
       content: z.string().max(20000),
       images: z.array(z.string().max(Math.ceil(MAX_IMAGE_BYTES * 4 / 3) + 100)).max(MAX_IMAGES).optional(),
+      /** Any id the page picks, so Stop can name this message. */
+      token: z.string().max(100).optional(),
     }), req.body);
     const uploads = (images ?? []).map((b64) => ({ mime: '', data: Buffer.from(b64.replace(/^data:[^,]*,/, ''), 'base64') }));
-    return assistant.send(user, id, content, uploads);
+    return assistant.send(user, id, content, uploads, token);
+  });
+  // The Stop button: cancels the answer being worked on and takes the message back out of the chat.
+  app.post('/api/assistant/chats/:id/stop', async (req) => {
+    const user = requireUser(req);
+    const { id } = parse(idParam, req.params);
+    const { token } = parse(z.object({ token: z.string().max(100).optional() }), req.body ?? {});
+    return assistant.stop(user.id, id, token);
   });
   app.get('/api/assistant/images/:id', async (req, reply) => {
     const user = requireUser(req);
