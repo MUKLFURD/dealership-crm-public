@@ -287,7 +287,7 @@ tr.click:hover td { background: #f9fafb; }
 .lead-grid-t th:last-child, .lead-grid-t td:last-child { border-right: 0; }
 .lead-grid-t th { position: relative; user-select: none; border-bottom: 1px solid var(--line2); padding: 7px 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; background: #fff; }
 .lead-grid-t th.ed { background: #fffbeb; color: #92400e; }
-.lead-grid-t td { padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.lead-grid-t td { overflow: hidden; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
 .lead-grid-t tbody tr:last-child td { border-bottom: 0; }
 .col-grip { position: absolute; top: 0; right: -4px; width: 8px; height: 100%; cursor: col-resize; z-index: 1; }
 .col-grip:hover, body.col-resizing .col-grip:active { background: var(--blue); opacity: .5; }
@@ -317,4 +317,6 @@ tr.click:hover td.cell-ed { background: #fdf8ea; }
 .hscroll-bar::-webkit-scrollbar-track { background: #e5e7eb; border-radius: 6px; }
 .hscroll-bar::-webkit-scrollbar-thumb { background: #9ca3af; border-radius: 6px; }
 .hscroll-bar::-webkit-scrollbar-thumb:hover { background: #6b7280; }
-.lead-grid-t .pill-select { max-width: 100%; }
+.lead-grid-t .pill-select { max-width: 100%; text-overflow: ellipsis; }
+.lead-grid-t td.nowrap { white-space: normal; overflow-wrap: normal; }
+.lead-grid-t td.sent-c { overflow: hidden; }
