@@ -417,3 +417,8 @@ tr.click:hover td.cell-ed { background: #fdf8ea; }
 /* contacts book */
 .contacts-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px; align-items: start; }
 .contact-card .ckv { grid-template-columns: 70px minmax(0, 1fr); }
+
+.last-c-meta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 0 5px; font-size: 12px; }
+.link-btn { all: unset; cursor: pointer; color: var(--blue); font-size: 12px; font-weight: 600; padding: 0 5px; }
+.link-btn:hover { text-decoration: underline; }
+.link-btn:focus-visible { outline: 2px solid var(--blue); border-radius: 4px; }

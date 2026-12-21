@@ -115,7 +115,7 @@ export class LeadsService {
       (select count(*)::int from lead_todos t where t.lead_id = leads.id and t.done_at is null) as open_todos,
       (select to_char(min(t.due_date), 'YYYY-MM-DD') from lead_todos t where t.lead_id = leads.id and t.done_at is null) as next_due,
       -- newest comment written on the lead page, for the list's Last comment column
-      (select jsonb_build_object('text', e.body->>'text', 'at', e.created_at, 'by', u.name)
+      (select jsonb_build_object('id', e.id, 'text', e.body->>'text', 'at', e.created_at, 'by', u.name)
         from lead_events e left join users u on u.id = e.user_id
         where e.lead_id = leads.id and e.kind = 'note' order by e.created_at desc, e.id desc limit 1) as last_comment
       from leads ${where}
@@ -406,6 +406,17 @@ export class LeadsService {
     await this.getForUser(by, id);
     if (!text.trim()) throw badRequest('Note is empty');
     return this.addEvent(id, 'note', { text: text.trim() }, by.id);
+  }
+
+  /** Changes a comment's text; the comment keeps its author and time, and is marked as edited. */
+  async editNote(by: User, leadId: string, noteId: number, text: string) {
+    await this.getForUser(by, leadId);
+    if (!text.trim()) throw badRequest('Comment is empty');
+    const [e] = await this.sql<LeadEvent[]>`
+      update lead_events set body = body || ${this.sql.json({ text: text.trim(), editedAt: new Date().toISOString(), editedBy: by.id } as any)}
+      where id = ${noteId} and lead_id = ${leadId} and kind = 'note' returning *`;
+    if (!e) throw notFound('Comment not found');
+    return e;
   }
 
   /** Before a user is deleted: their open leads stay in the project, with nobody's name on them. */

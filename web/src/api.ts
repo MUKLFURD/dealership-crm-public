@@ -44,7 +44,7 @@ export interface Lead {
   /** Set when an existing lead sent a new request; shown on top of the list, marked, until dismissed or emailed. */
   returned_at?: string | null;
   /** Newest comment from the lead page; only in the leads list. */
-  last_comment?: { text: string; at: string; by: string | null } | null;
+  last_comment?: { id: number; text: string; at: string; by: string | null } | null;
   /** "Sent" tick: set when the first email goes out, or by hand. */
   email_sent_at: string | null;
   /** The email conversation, marked like in a mail client. */

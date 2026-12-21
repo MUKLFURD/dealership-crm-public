@@ -4,8 +4,8 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
  * Text typed straight into a leads-list cell, like a spreadsheet.
  * Saves when the cell loses focus; Enter saves, Shift+Enter adds a line, Escape undoes the edit.
  */
-export default function NoteCell({ value, label, placeholder, save, className = '' }: {
-  value: string; label: string; placeholder: string; save: (value: string) => Promise<void>; className?: string;
+export default function NoteCell({ value, label, placeholder, save, className = '', autoFocus }: {
+  value: string; label: string; placeholder: string; save: (value: string) => Promise<void>; className?: string; autoFocus?: boolean;
 }) {
   const [text, setText] = useState(value);
   const [state, setState] = useState<'idle' | 'saving' | 'error'>('idle');
@@ -23,6 +23,7 @@ export default function NoteCell({ value, label, placeholder, save, className = 
   }, [text]);
 
   useEffect(() => { if (!focused.current) setText(value); }, [value]);
+  useEffect(() => { if (autoFocus) requestAnimationFrame(() => box.current?.focus()); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const commit = async () => {
     focused.current = false;
