@@ -10,6 +10,7 @@ import AddLead from '../components/AddLead';
 import { TodoChip } from '../components/LeadWork';
 import NoteCell from '../components/NoteCell';
 import HScroll from '../components/HScroll';
+import CopyText from '../components/CopyText';
 
 const SRC = { request: ['R', 'Request (web form or lead provider)'], email: ['E', 'Email'], call: ['C', 'Phone call'] } as const;
 const postedDay = (iso: string) => new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
@@ -163,7 +164,7 @@ export default function Leads() {
                   <td><div style={{ fontWeight: 600 }}>{fullName(l)}</div>{l.vehicle_interest && <div className="muted" style={{ fontSize: 12 }}>{l.vehicle_interest}</div>}{(l.open_todos ?? 0) > 0 && <TodoChip n={l.open_todos!} due={l.next_due ?? null} />}</td>
                   <td className="cell-ed"><NoteCell value={l.message ?? ''} label={`Message from ${fullName(l)}`} placeholder="-" className="msg"
                     save={(v) => saveField(l, { message_edit: v }, { message: v, message_edit: v })} /></td>
-                  <td className="contact-c"><div className="ell" title={l.email ?? ''}>{l.email}</div><div className="muted">{formatPhone(l.phone)}</div></td>
+                  <td className="contact-c"><div className="ell" title={l.email ?? ''}><CopyText text={l.email ?? ''} /></div><div className="muted"><CopyText text={formatPhone(l.phone)} /></div></td>
                   <td>{area ? <><div>{area.state}</div><div className="muted">{now.toLocaleTimeString('en-US', { timeZone: area.timeZone, hour: 'numeric', minute: '2-digit' })}</div></> : <span className="muted">-</span>}</td>
                   <td><StatusSelect status={l.status} disabled={saving === l.id} onChange={(to) => changeStatus(l, to)} /></td>
                   <td className="muted">{when(l.last_activity_at)}</td>

@@ -320,3 +320,8 @@ tr.click:hover td.cell-ed { background: #fdf8ea; }
 .lead-grid-t .pill-select { max-width: 100%; text-overflow: ellipsis; }
 .lead-grid-t td.nowrap { white-space: normal; overflow-wrap: normal; }
 .lead-grid-t td.sent-c { overflow: hidden; }
+
+/* click-to-copy values (email, phone) */
+.copy-text { cursor: copy; border-radius: 4px; }
+.copy-text:hover { color: var(--blue); text-decoration: underline dotted; text-underline-offset: 3px; }
+.copy-text.copied { color: var(--green); font-weight: 600; }
