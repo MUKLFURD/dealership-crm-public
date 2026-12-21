@@ -87,7 +87,7 @@ export class LeadsService {
   }
 
   async list(user: User, f: { projectId?: string; status?: LeadStatus; assignedTo?: string; q?: string;
-    spam?: boolean; limit?: number; offset?: number }) {
+    spam?: boolean; /** only leads still in work (not sold or lost) */ open?: boolean; limit?: number; offset?: number }) {
     const ids = await this.core.projectIdsFor(user);
     if (ids !== 'all' && ids.length === 0) return { leads: [], total: 0 };
     if (f.projectId && ids !== 'all' && !ids.includes(f.projectId)) return { leads: [], total: 0 };
@@ -98,6 +98,7 @@ export class LeadsService {
       where true
       ${f.projectId ? sql`and project_id = ${f.projectId}` : ids === 'all' ? sql`` : sql`and project_id in ${sql(ids)}`}
       ${f.status ? sql`and status = ${f.status}` : sql``}
+      ${f.open ? sql`and status in ${sql(OPEN_STATUSES)}` : sql``}
       ${f.assignedTo ? sql`and assigned_to = ${f.assignedTo}` : sql``}
       and is_spam = ${f.spam ?? false}
       ${q ? sql`and (

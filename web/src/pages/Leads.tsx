@@ -65,6 +65,8 @@ export default function Leads() {
   const now = useServerNow();
   const [q, setQ] = useState(params.get('q') ?? '');
   const status = params.get('status') ?? '';
+  /** Which leads the list shows: still in work (default), sold, lost, or all. Search looks through all of them. */
+  const group = (['sold', 'lost', 'all'].includes(params.get('show') ?? '') ? params.get('show') : 'open') as 'open' | 'sold' | 'lost' | 'all';
   const mine = params.get('mine') === '1';
   const spam = params.get('spam') === '1';
   const [view, setView] = useState<'list' | 'board'>(() => (localStorage.getItem('crm_leads_view') === 'board' ? 'board' : 'list'));
@@ -104,13 +106,16 @@ export default function Leads() {
     if (!projectId) return;
     const p = new URLSearchParams();
     p.set('projectId', projectId);
-    if (status && view === 'list') p.set('status', status);
+    if (view === 'list' && !params.get('q')) {
+      if (group === 'sold' || group === 'lost') p.set('status', group);
+      else if (group === 'open') { if (status) p.set('status', status); else p.set('open', 'true'); }
+    }
     p.set('limit', '5000'); // every lead on one page
     if (mine) p.set('assignedTo', user.id);
     if (spam) p.set('spam', 'true');
     if (params.get('q')) p.set('q', params.get('q')!);
     get(`/api/leads?${p}`).then(setData, (e) => setError(e.message));
-  }, [projectId, status, mine, spam, params, user.id, view, reload]);
+  }, [projectId, status, group, mine, spam, params, user.id, view, reload]);
 
   if (!projectId) return <div className="empty">You are not in any project yet. Ask an admin to add you.</div>;
 
@@ -131,9 +136,15 @@ export default function Leads() {
           <button className={view === 'list' ? 'on' : ''} onClick={() => switchView('list')}>List</button>
           <button className={view === 'board' ? 'on' : ''} onClick={() => switchView('board')}>Board</button>
         </div>
-        {view === 'list' && <select value={status} onChange={(e) => set('status', e.target.value)}>
-          <option value="">Any status</option>
-          {STATUSES.map((s) => <option key={s} value={s}>{statusLabel(s)}</option>)}
+        {view === 'list' && <div className="view-toggle" role="group" aria-label="Which leads">
+          {([['open', 'In work'], ['sold', 'Sold'], ['lost', 'Lost'], ['all', 'All']] as const).map(([g, label]) => (
+            <button key={g} className={group === g ? 'on' : ''} aria-pressed={group === g}
+              onClick={() => { const p = new URLSearchParams(params); if (g === 'open') p.delete('show'); else p.set('show', g); p.delete('status'); setParams(p, { replace: true }); }}>{label}</button>
+          ))}
+        </div>}
+        {view === 'list' && group === 'open' && <select value={status} onChange={(e) => set('status', e.target.value)}>
+          <option value="">Any stage in work</option>
+          {STATUSES.filter((s) => s !== 'sold' && s !== 'lost').map((s) => <option key={s} value={s}>{statusLabel(s)}</option>)}
         </select>}
         <label className="row muted"><input type="checkbox" checked={mine} onChange={(e) => set('mine', e.target.checked ? '1' : '')} style={{ height: 'auto' }} /> Only mine</label>
         <label className="row muted"><input type="checkbox" checked={spam} onChange={(e) => set('spam', e.target.checked ? '1' : '')} style={{ height: 'auto' }} /> Spam</label>

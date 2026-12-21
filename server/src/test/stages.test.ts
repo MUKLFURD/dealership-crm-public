@@ -53,6 +53,23 @@ describe('notes typed in the leads list', () => {
     expect(again.body.lead.day2_note_at).toBe(dated.day2_note_at); // unchanged text keeps its date
   });
 
+  it('lists only leads still in work when asked, and lets the name be changed', async () => {
+    const { p, lead } = await projectWithLead('One', 'a@x.com');
+    await s.app.inject({ method: 'POST', url: `/api/intake/${p.intake_token}`, payload: { email: 'b@x.com', first_name: 'Bo' } });
+    await s.app.inject({ method: 'POST', url: `/api/intake/${p.intake_token}`, payload: { email: 'c@x.com', first_name: 'Cy' } });
+    await settle(s);
+    const all = (await s.call(s.adminAuth, 'GET', `/api/leads?projectId=${p.id}`)).body.leads;
+    const byEmail = (e: string) => all.find((l: any) => l.email === e).id;
+    await s.call(s.adminAuth, 'PATCH', `/api/leads/${byEmail('b@x.com')}`, { status: 'sold' });
+    await s.call(s.adminAuth, 'PATCH', `/api/leads/${byEmail('c@x.com')}`, { status: 'lost' });
+    const open = (await s.call(s.adminAuth, 'GET', `/api/leads?projectId=${p.id}&open=true`)).body;
+    expect(open.leads.map((l: any) => l.email)).toEqual(['a@x.com']);
+    expect(open.total).toBe(1);
+    expect((await s.call(s.adminAuth, 'GET', `/api/leads?projectId=${p.id}&status=lost`)).body.leads.map((l: any) => l.email)).toEqual(['c@x.com']);
+    const renamed = await s.call(s.adminAuth, 'PATCH', `/api/leads/${lead.id}`, { first_name: 'Anna', last_name: 'Berg' });
+    expect(renamed.body.lead).toMatchObject({ first_name: 'Anna', last_name: 'Berg' });
+  });
+
   it('lists the newest comment from the lead page', async () => {
     const { p, lead } = await projectWithLead();
     const list = async () => (await s.call(s.adminAuth, 'GET', `/api/leads?projectId=${p.id}`)).body.leads[0];
