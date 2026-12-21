@@ -6,6 +6,8 @@ import { badRequest, forbidden, notFound } from '../../shared/errors.js';
 
 export type LeadStatus = 'new' | 'working' | 'potential' | 'deal' | 'sold' | 'lost';
 export const LEAD_STATUSES: LeadStatus[] = ['new', 'working', 'potential', 'deal', 'sold', 'lost'];
+/** Most leads one list call returns: the leads page asks for all of a project's leads at once. */
+export const LIST_MAX = 5000;
 const OPEN_STATUSES: LeadStatus[] = ['new', 'working', 'potential', 'deal'];
 /** "Today" and "tomorrow" for pick-ups and deliveries are US Eastern dates. */
 const BUSINESS_TZ = 'America/New_York';
@@ -97,7 +99,7 @@ export class LeadsService {
       (select count(*)::int from lead_todos t where t.lead_id = leads.id and t.done_at is null) as open_todos,
       (select to_char(min(t.due_date), 'YYYY-MM-DD') from lead_todos t where t.lead_id = leads.id and t.done_at is null) as next_due
       from leads ${where}
-      order by last_activity_at desc limit ${Math.min(f.limit ?? 50, 200)} offset ${f.offset ?? 0}`;
+      order by last_activity_at desc limit ${Math.min(f.limit ?? 50, LIST_MAX)} offset ${f.offset ?? 0}`;
     const [{ n }] = await sql<{ n: number }[]>`select count(*)::int as n from leads ${where}`;
     return { leads, total: n };
   }

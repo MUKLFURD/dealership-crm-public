@@ -1,4 +1,5 @@
 import { VARIABLES, varKey } from './variables.js';
+import { cleanSignatureHtml, htmlToText } from '../email/html.js';
 
 /**
  * Four ready-made signatures, plus "custom". Each ready-made one is a look (fonts, colors, accent bar)
@@ -134,4 +135,35 @@ export function renderSignature(style: SignatureStyle, valuesIn: Record<string, 
     return { text, html: `<table cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse"><tr><td style="border-left:3px solid ${BLUE};padding:2px 0 2px 12px;${FONT}font-size:13px;line-height:1.5;color:#374151">${body}</td></tr></table>${disclaimerHtml}` };
   }
   return { text, html: `<div style="${FONT}font-size:13px;line-height:1.5;color:#374151">${body}</div>${disclaimerHtml}` };
+}
+
+/**
+ * A custom signature written as HTML. [variables] are filled with escaped values (inside href="..." the website gets
+ * its https:// so the link works), then the result is cleaned so nothing in it can run scripts or load anything unsafe.
+ * The plain-text part of the email is made from the cleaned HTML.
+ */
+export function renderHtmlSignature(values: Record<string, string>, source: string): { text: string; html: string } {
+  if (!source.trim()) return { text: '', html: '' };
+  const v = (k: string) => (values[k] ?? '').trim();
+  const site = v('dealership website');
+  const fillVar = (all: string, name: string, inHref: boolean, tel = false) => {
+    const key = varKey(name);
+    if (!KNOWN.has(key)) return all;
+    if (tel) return esc(v(key).replace(/[^\d+]/g, ''));
+    if (key === 'dealership website') {
+      return esc(inHref ? (site && !/^https?:\/\//i.test(site) ? `https://${site}` : site) : site.replace(/^https?:\/\//i, '').replace(/\/$/, ''));
+    }
+    return inHref ? esc(v(key).replace(/\s+/g, ' ')) : esc(v(key)).replace(/\r?\n/g, '<br>');
+  };
+  const VAR = /\[([^\]\n<>]{1,60})\]/g;
+  // one pass, so a value that itself holds "[something]" is never filled again
+  const filled = source.replace(/(\b(?:href|src)\s*=\s*)(["'])([^"']*)\2|\[([^\]\n<>]{1,60})\]/gi,
+    (all, pre: string | undefined, q: string, val: string, name: string | undefined) => (pre !== undefined
+      ? `${pre}${q}${val.replace(VAR, (a, n: string) => fillVar(a, n, true, /^\s*tel:/i.test(val)))}${q}` : fillVar(all, name!, false)));
+  const html = cleanSignatureHtml(filled);
+  if (!html) return { text: '', html: '' };
+  // cells side by side get a space, and every block starts its own line (a signature has no blank lines)
+  const text = htmlToText(html.replace(/<\/t[dh]>/gi, ' $&').replace(/<\/?(?:div|p|table|tr|h[1-6]|ul|ol|blockquote)\b|<hr\b[^>]*>/gi, '<br>$&'))
+    .replace(/ +\n/g, '\n').replace(/\n{2,}/g, '\n').trim();
+  return { text, html: `<div style="${FONT}font-size:14px;line-height:1.5;color:#111827">${html}</div>` };
 }

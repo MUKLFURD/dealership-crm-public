@@ -481,6 +481,40 @@ describe('global settings', () => {
     expect(same.html.split('Main St Motors').length - 1).toBe(1);
   });
 
+  it('signatures: a custom one can be HTML; it is cleaned of anything that could run and sent as HTML and text', async () => {
+    const p = await project('Html');
+    await s.call(s.adminAuth, 'PATCH', `/api/projects/${p.id}`, { dealership: 'Html Motors', phone: '(214) 555-0100', website: 'htmlmotors.test' });
+    const src = '<table cellpadding="0"><tr><td style="border-left:3px solid #1d4ed8;padding-left:10px"><img src="https://cdn.test/logo.png" width="90" onerror="alert(1)"></td>'
+      + '<td><b>[salesperson name]</b><br><a href="[dealership website]">[dealership website]</a> · <a href="tel:[dealership phone]">[dealership phone]</a></td></tr></table>'
+      + '<script>alert(1)</script><a href="javascript:alert(1)">bad</a><div style="background:url(https://evil.test/x)">[dealership name]</div><iframe src="https://evil.test"></iframe>';
+    const prev = (await s.call(s.adminAuth, 'POST', `/api/projects/${p.id}/signature/preview`, { style: 'custom', format: 'html', lines: src })).body;
+    for (const bad of ['<script', 'onerror', 'javascript:', 'url(', '<iframe', 'evil.test']) expect(prev.html).not.toContain(bad);
+    expect(prev.html).toContain('<img src="https://cdn.test/logo.png" width="90" />');
+    expect(prev.html).toContain('<a href="https://htmlmotors.test" target="_blank" rel="noopener">htmlmotors.test</a>');
+    expect(prev.html).toContain('href="tel:2145550100"');
+    expect(prev.html).toContain('border-left:3px solid #1d4ed8');
+    // saving HTML keeps the text version, and switching back to text uses it again
+    const saved = (await s.call(s.adminAuth, 'PUT', `/api/projects/${p.id}/signature`, { style: 'custom', body: 'Plain [dealership name]', html_body: src, custom_format: 'html' })).body;
+    expect(saved).toMatchObject({ style: 'custom', body: 'Plain [dealership name]', html_body: src, custom_format: 'html' });
+    expect(saved.custom_html).toContain('htmlmotors.test</a>');
+    await s.call(s.adminAuth, 'PUT', `/api/projects/${p.id}/mailbox`, mailbox);
+    await s.app.inject({ method: 'POST', url: `/api/intake/${p.intake_token}`, payload: { email: 'h@x.com' } });
+    await settle(s);
+    const lead = (await s.call(s.adminAuth, 'GET', `/api/leads?projectId=${p.id}`)).body.leads[0];
+    await s.call(s.adminAuth, 'POST', `/api/leads/${lead.id}/emails`, { subject: 'Hi', text: 'Hello' });
+    const mail = s.transport.sent.at(-1)!;
+    expect(mail.html).toContain('<img src="https://cdn.test/logo.png"');
+    expect(mail.html).not.toContain('<script');
+    expect(mail.text).toBe('Hello\n\nMain St Motors\nhtmlmotors.test · (214) 555-0100\nbad\nHtml Motors');
+    // saving only the style keeps the HTML; switching to text uses the lines again
+    await s.call(s.adminAuth, 'PUT', `/api/projects/${p.id}/signature`, { style: 'custom', body: 'Plain [dealership name]' });
+    expect((await s.call(s.adminAuth, 'GET', `/api/projects/${p.id}/signature`)).body.custom_format).toBe('html');
+    const text = (await s.call(s.adminAuth, 'PUT', `/api/projects/${p.id}/signature`, { style: 'custom', body: 'Plain [dealership name]', custom_format: 'text' })).body;
+    expect(text.custom_html).toContain('Plain Html Motors');
+    expect(text.html_body).toBe(src);
+    expect((await s.call(s.adminAuth, 'PUT', `/api/projects/${p.id}/signature`, { style: 'custom', custom_format: 'rich' })).status).toBe(400);
+  });
+
   it('AI link: custom provider needs a https link, key and model, and strips /chat/completions', async () => {
     expect((await s.call(s.adminAuth, 'PUT', '/api/admin/ai', { provider: 'custom', apiKey: 'k', model: 'm' })).status).toBe(400);
     const r = await s.call(s.adminAuth, 'PUT', '/api/admin/ai', { provider: 'custom', baseUrl: 'https://api.example.com/v1/chat/completions/', apiKey: 'k', model: 'vendor/model-1' });

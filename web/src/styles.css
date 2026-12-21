@@ -160,6 +160,14 @@ tr.click:hover td { background: #f9fafb; }
 .sig-option { display: flex; flex-direction: column; gap: 10px; border: 1px solid var(--line); border-radius: 10px; padding: 12px; cursor: pointer; background: #fff; }
 .sig-option.on { border-color: var(--blue); box-shadow: 0 0 0 2px var(--blue-soft); }
 .sig-preview { padding: 10px; background: #fafafa; border-radius: 8px; min-height: 60px; }
+.sig-format { display: inline-flex; }
+.sig-format .btn { border-radius: 0; height: 28px; }
+.sig-format .btn:first-child { border-radius: 8px 0 0 8px; }
+.sig-format .btn:last-child { border-radius: 0 8px 8px 0; margin-left: -1px; }
+.sig-format .btn.on { background: var(--blue-soft); border-color: var(--blue); color: var(--blue); position: relative; }
+.sig-preview img { max-width: 100%; height: auto; }
+/* the app's own table styles would make a signature look different here than in the email */
+.sig-preview :is(table, th, td) { all: revert; }
 .title-input { width: 190px; height: 32px; font-size: 13px; }
 .pill-select { border: 0; height: auto; width: auto; cursor: pointer; font: inherit; font-size: 12px; font-weight: 600; padding: 2px 22px 2px 10px; appearance: none; -webkit-appearance: none;
   background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%);
@@ -279,7 +287,7 @@ tr.click:hover td { background: #f9fafb; }
 .lead-grid-t th:last-child, .lead-grid-t td:last-child { border-right: 0; }
 .lead-grid-t th { position: relative; user-select: none; border-bottom: 1px solid var(--line2); padding: 7px 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; background: #fff; }
 .lead-grid-t th.ed { background: #fffbeb; color: #92400e; }
-.lead-grid-t td { padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.lead-grid-t td { overflow: hidden; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
 .lead-grid-t tbody tr:last-child td { border-bottom: 0; }
 .col-grip { position: absolute; top: 0; right: -4px; width: 8px; height: 100%; cursor: col-resize; z-index: 1; }
 .col-grip:hover, body.col-resizing .col-grip:active { background: var(--blue); opacity: .5; }
@@ -298,6 +306,20 @@ tr.click:hover td.cell-ed { background: #fdf8ea; }
 .contact-c .ell { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .lead-grid-t td.sent-c { text-align: center; vertical-align: middle; cursor: default; }
 .sent-box { width: 18px; height: 18px; accent-color: #16a34a; cursor: pointer; margin: 0; }
+
+/* Wide tables: the sideways scrollbar floats at the bottom of the screen (HScroll) */
+.hscroll-box { overflow-x: auto; }
+.hscroll-box.has-bar { scrollbar-width: none; }
+.hscroll-box.has-bar::-webkit-scrollbar { display: none; }
+.hscroll-bar { position: sticky; bottom: 0; z-index: 5; overflow-x: auto; overflow-y: hidden; height: 16px; margin-top: 2px; background: rgba(246, 247, 249, .92); }
+.hscroll-bar { scrollbar-width: auto; scrollbar-color: #9ca3af #e5e7eb; }
+.hscroll-bar::-webkit-scrollbar { height: 12px; }
+.hscroll-bar::-webkit-scrollbar-track { background: #e5e7eb; border-radius: 6px; }
+.hscroll-bar::-webkit-scrollbar-thumb { background: #9ca3af; border-radius: 6px; }
+.hscroll-bar::-webkit-scrollbar-thumb:hover { background: #6b7280; }
+.lead-grid-t .pill-select { max-width: 100%; text-overflow: ellipsis; }
+.lead-grid-t td.nowrap { white-space: normal; overflow-wrap: normal; }
+.lead-grid-t td.sent-c { overflow: hidden; }
 
 /* click-to-copy values (email, phone) */
 .copy-text { cursor: copy; border-radius: 4px; }

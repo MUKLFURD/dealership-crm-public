@@ -9,6 +9,7 @@ import LeadBoard from '../components/LeadBoard';
 import AddLead from '../components/AddLead';
 import { TodoChip } from '../components/LeadWork';
 import NoteCell from '../components/NoteCell';
+import HScroll from '../components/HScroll';
 import CopyText from '../components/CopyText';
 
 const SRC = { request: ['R', 'Request (web form or lead provider)'], email: ['E', 'Email'], call: ['C', 'Phone call'] } as const;
@@ -21,7 +22,9 @@ const COLS = [
   { key: 'name', label: 'Name', w: 140 },
   { key: 'message', label: 'Message', w: 220, edit: true },
   { key: 'contact', label: 'Contact', w: 180 },
+  { key: 'from', label: 'From', w: 80 },
   { key: 'status', label: 'Status', w: 104 },
+  { key: 'activity', label: 'Last activity', w: 110 },
   { key: 'sent', label: 'Sent', w: 56, title: 'Ticked when the first email goes out. Click to change.' },
   { key: 'comment', label: 'Comment', w: 120, edit: true },
   { key: 'day1', label: 'Day 1', w: 120, edit: true },
@@ -103,7 +106,7 @@ export default function Leads() {
     const p = new URLSearchParams();
     p.set('projectId', projectId);
     if (status && view === 'list') p.set('status', status);
-    if (view === 'board') p.set('limit', '200');
+    p.set('limit', '5000'); // every lead on one page
     if (mine) p.set('assignedTo', user.id);
     if (spam) p.set('spam', 'true');
     if (params.get('q')) p.set('q', params.get('q')!);
@@ -139,7 +142,7 @@ export default function Leads() {
       {adding && <AddLead projectId={projectId} onClose={() => setAdding(false)} />}
       {error && <div className="err">{error}</div>}
       {view === 'board' ? (data && <LeadBoard leads={data.leads} onChanged={() => setReload((n) => n + 1)} />) : (
-      <div className="card" style={{ padding: 0, overflow: 'auto' }}>
+      <HScroll className="card" style={{ padding: 0 }}>
         {data && data.leads.length === 0 ? (
           <div className="empty">No leads yet. New inquiries from your website show up here, or use Add lead for emails and calls.</div>
         ) : (
@@ -161,9 +164,10 @@ export default function Leads() {
                   <td><div style={{ fontWeight: 600 }}>{fullName(l)}</div>{l.vehicle_interest && <div className="muted" style={{ fontSize: 12 }}>{l.vehicle_interest}</div>}{(l.open_todos ?? 0) > 0 && <TodoChip n={l.open_todos!} due={l.next_due ?? null} />}</td>
                   <td className="cell-ed"><NoteCell value={l.message ?? ''} label={`Message from ${fullName(l)}`} placeholder="-" className="msg"
                     save={(v) => saveField(l, { message_edit: v }, { message: v, message_edit: v })} /></td>
-                  <td className="contact-c"><div className="ell" title={l.email ?? ''}><CopyText text={l.email ?? ''} /></div><div className="muted"><CopyText text={formatPhone(l.phone)} /></div>
-                    {area && <div className="muted nowrap" style={{ fontSize: 12 }}>{area.state} · {now.toLocaleTimeString('en-US', { timeZone: area.timeZone, hour: 'numeric', minute: '2-digit' })}</div>}</td>
+                  <td className="contact-c"><div className="ell" title={l.email ?? ''}><CopyText text={l.email ?? ''} /></div><div className="muted"><CopyText text={formatPhone(l.phone)} /></div></td>
+                  <td>{area ? <><div>{area.state}</div><div className="muted">{now.toLocaleTimeString('en-US', { timeZone: area.timeZone, hour: 'numeric', minute: '2-digit' })}</div></> : <span className="muted">-</span>}</td>
                   <td><StatusSelect status={l.status} disabled={saving === l.id} onChange={(to) => changeStatus(l, to)} /></td>
+                  <td className="muted">{when(l.last_activity_at)}</td>
                   <td className="sent-c" onClick={(e) => e.stopPropagation()}>
                     <input type="checkbox" className="sent-box" checked={!!l.email_sent_at} aria-label={`First email sent to ${fullName(l)}`}
                       title={l.email_sent_at ? `Sent ${when(l.email_sent_at)}` : 'Not sent yet'} onChange={(e) => toggleSent(l, e.target.checked)} /></td>
@@ -188,7 +192,7 @@ export default function Leads() {
             </tbody>
           </table>
         )}
-      </div>
+      </HScroll>
       )}
     </>
   );
