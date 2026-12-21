@@ -8,6 +8,7 @@ interface LibraryCar {
   id: string; year: number | null; make: string; model: string; trim: string; price: string | null; mileage: number | null;
   stock_number: string; vin: string; color: string; interior_color: string; engine: string; transmission: string; drivetrain: string;
   location: string; listing_url: string; condition: string; history: string; details: string; warranty: string; notes: string;
+  power_steering: boolean; power_brakes: boolean; disc_brakes: boolean; air_conditioning: boolean;
   available: boolean; created_by: string | null; created_at: string;
   photos: LibraryPhoto[]; projects: { project_id: string; project_name: string; car_id: string }[];
 }
@@ -129,6 +130,8 @@ function Details({ car: c }: { car: LibraryCar }) {
   const rows: [string, string][] = ([
     ['Interior', c.interior_color], ['Engine', c.engine], ['Transmission', c.transmission], ['Drivetrain', c.drivetrain],
     ['Location', c.location], ['Condition', c.condition], ['History', c.history], ['Details', c.details], ['Warranty', c.warranty],
+    ['Equipment', ([['power_steering', 'Power steering'], ['power_brakes', 'Power brakes'], ['disc_brakes', 'Disc brakes'], ['air_conditioning', 'A/C']] as const)
+      .filter(([k]) => c[k]).map(([, label]) => label).join(', ')],
     ['Notes', c.notes],
   ] as [string, string][]).filter(([, v]) => v && v.trim());
   return (
