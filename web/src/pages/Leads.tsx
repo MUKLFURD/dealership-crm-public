@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { api, formatPhone, fullName, get, when, type Lead, type LeadStatus } from '../api';
 import { useSession } from '../session';
@@ -75,6 +75,15 @@ export default function Leads() {
   const [saving, setSaving] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const cols = useColumnWidths(user.id);
+  // The row you're working on: one click highlights it (kept when you come back from the lead), a double click opens the lead.
+  const [selected, setSelected] = useState<string | null>(() => { try { return sessionStorage.getItem('crm_leads_selected'); } catch { return null; } });
+  const select = (id: string) => { setSelected(id); try { sessionStorage.setItem('crm_leads_selected', id); } catch { /* private mode */ } };
+  const scrolledBack = useRef(false);
+  useEffect(() => {
+    if (scrolledBack.current || !selected || !data) return;
+    scrolledBack.current = true;
+    document.querySelector(`tr[data-lead="${selected}"]`)?.scrollIntoView({ block: 'center' });
+  }, [data, selected]);
 
   const patchLocal = (id: string, p: Partial<Lead>) => setData((d) => d && { ...d, leads: d.leads.map((l) => (l.id === id ? { ...l, ...p } : l)) });
   const saveField = async (lead: Lead, body: Record<string, unknown>, local: Partial<Lead>) => {
@@ -173,7 +182,9 @@ export default function Leads() {
               {data?.leads.map((l) => {
                 const area = areaInfo(l.phone);
                 return (
-                <tr key={l.id} className={`click row-${l.status}${l.returned_at ? ' row-returning' : ''}`} onClick={() => nav(`/leads/${l.id}`)}>
+                <tr key={l.id} data-lead={l.id} aria-selected={selected === l.id}
+                  className={`click row-${l.status}${l.returned_at ? ' row-returning' : ''}${selected === l.id ? ' row-sel' : ''}`}
+                  onMouseDown={() => select(l.id)} onFocus={() => select(l.id)} onDoubleClick={(e) => { if (!(e.target as HTMLElement).closest('textarea, input, select, button')) nav(`/leads/${l.id}`); }}>
                   <td><span className={`src src-${l.channel}`} title={SRC[l.channel]?.[1]}>{SRC[l.channel]?.[0] ?? 'R'}</span></td>
                   <td className="nowrap">{postedDay(l.created_at)}</td>
                   <td><div style={{ fontWeight: 600 }}>{l.email_pinned && <span className="lead-flag" title="Pinned">📌</span>}{l.email_starred && <span className="lead-flag star" title="Starred">★</span>}{fullName(l)}{l.email_unread && <span className="unread-dot" title="Unread email" />}</div>{l.vehicle_interest && <div className="muted" style={{ fontSize: 12 }}>{l.vehicle_interest}</div>}{(l.open_todos ?? 0) > 0 && <TodoChip n={l.open_todos!} due={l.next_due ?? null} />}
