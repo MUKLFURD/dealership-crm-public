@@ -427,3 +427,6 @@ tr.click:hover td.cell-ed { background: #fdf8ea; }
 .lead-grid-t tr.row-sel td { box-shadow: inset 0 2px 0 var(--blue), inset 0 -2px 0 var(--blue); filter: brightness(.95); }
 .lead-grid-t tr.row-sel td:first-child { box-shadow: inset 0 2px 0 var(--blue), inset 0 -2px 0 var(--blue), inset 4px 0 0 var(--blue); }
 .lead-grid-t tr.row-sel td:last-child { box-shadow: inset 0 2px 0 var(--blue), inset 0 -2px 0 var(--blue), inset -2px 0 0 var(--blue); }
+/* Day 1–3 follow-up notes in bold (the "Add note" hint stays normal) */
+.lead-grid-t td.day .note-in { font-weight: 700; }
+.lead-grid-t td.day .note-in::placeholder { font-weight: 400; }
