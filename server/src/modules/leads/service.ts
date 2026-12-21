@@ -110,7 +110,11 @@ export class LeadsService {
       coalesce(leads.message_edit, (select e.body->>'message' from lead_events e where e.lead_id = leads.id and e.kind = 'inquiry'
         order by e.created_at desc, e.id desc limit 1)) as message,
       (select count(*)::int from lead_todos t where t.lead_id = leads.id and t.done_at is null) as open_todos,
-      (select to_char(min(t.due_date), 'YYYY-MM-DD') from lead_todos t where t.lead_id = leads.id and t.done_at is null) as next_due
+      (select to_char(min(t.due_date), 'YYYY-MM-DD') from lead_todos t where t.lead_id = leads.id and t.done_at is null) as next_due,
+      -- newest comment written on the lead page, for the list's Last comment column
+      (select jsonb_build_object('text', e.body->>'text', 'at', e.created_at, 'by', u.name)
+        from lead_events e left join users u on u.id = e.user_id
+        where e.lead_id = leads.id and e.kind = 'note' order by e.created_at desc, e.id desc limit 1) as last_comment
       from leads ${where}
       order by email_pinned desc, last_activity_at desc limit ${Math.min(f.limit ?? 50, LIST_MAX)} offset ${f.offset ?? 0}`;
     const [{ n }] = await sql<{ n: number }[]>`select count(*)::int as n from leads ${where}`;

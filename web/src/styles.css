@@ -387,3 +387,4 @@ tr.click:hover td.cell-ed { background: #fdf8ea; }
 .lead-flag { margin-right: 4px; font-size: 12px; }
 .lead-flag.star { color: #d97706; }
 .unread-dot { display: inline-block; width: 8px; height: 8px; border-radius: 4px; background: var(--blue); margin-left: 6px; vertical-align: middle; }
+.last-c-t { white-space: pre-wrap; font-size: 13px; }
