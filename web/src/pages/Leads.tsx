@@ -33,10 +33,8 @@ const COLS = [
 ] as const;
 type ColKey = (typeof COLS)[number]['key'];
 const MIN_COL = 36;
-const DAYS = [['day1', 'day1_note'], ['day2', 'day2_note'], ['day3', 'day3_note']] as const;
+const DAYS = [['day1', 'day1_note', 'day1_note_at'], ['day2', 'day2_note', 'day2_note_at'], ['day3', 'day3_note', 'day3_note_at']] as const;
 
-/** Day n of the follow-up (Day 1 = the day the lead came in), as a local date. */
-const followUpDay = (createdIso: string, n: number) => { const d = new Date(createdIso); d.setDate(d.getDate() + n - 1); return d; };
 
 function useColumnWidths(userId: string) {
   const storeKey = `crm_lead_cols_${userId}`;
@@ -74,12 +72,12 @@ export default function Leads() {
   const [saving, setSaving] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const cols = useColumnWidths(user.id);
-  const today = now.toDateString();
 
   const patchLocal = (id: string, p: Partial<Lead>) => setData((d) => d && { ...d, leads: d.leads.map((l) => (l.id === id ? { ...l, ...p } : l)) });
   const saveField = async (lead: Lead, body: Record<string, unknown>, local: Partial<Lead>) => {
     const { lead: updated } = await api('PATCH', `/api/leads/${lead.id}`, body);
-    patchLocal(lead.id, { ...local, email_sent_at: updated.email_sent_at });
+    patchLocal(lead.id, { ...local, email_sent_at: updated.email_sent_at,
+      day1_note_at: updated.day1_note_at, day2_note_at: updated.day2_note_at, day3_note_at: updated.day3_note_at });
   };
   const toggleSent = async (lead: Lead, on: boolean) => {
     setError(''); patchLocal(lead.id, { email_sent_at: on ? new Date().toISOString() : null });
@@ -173,19 +171,13 @@ export default function Leads() {
                       title={l.email_sent_at ? `Sent ${when(l.email_sent_at)}` : 'Not sent yet'} onChange={(e) => toggleSent(l, e.target.checked)} /></td>
                   <td className="cell-ed"><NoteCell value={l.comment ?? ''} label={`Comment for ${fullName(l)}`} placeholder="Add comment"
                     save={(v) => saveField(l, { comment: v }, { comment: v })} /></td>
-                  {DAYS.map(([key, field], i) => {
-                    const day = followUpDay(l.created_at, i + 1);
-                    const isToday = day.toDateString() === today;
-                    const future = !isToday && day > now;
-                    return (
-                      <td key={key} className={`cell-ed day${isToday ? ' today' : ''}`}>
-                        <div className="day-d">{isToday ? 'Today · ' : ''}{postedDay(day.toISOString())}</div>
-                        <NoteCell value={l[field] ?? ''} label={`${fullName(l)}, day ${i + 1} follow-up`}
-                          placeholder={isToday ? 'Due today' : future ? 'Not due yet' : 'Add note'}
-                          save={(v) => saveField(l, { [field]: v }, { [field]: v })} />
-                      </td>
-                    );
-                  })}
+                  {DAYS.map(([key, field, at], i) => (
+                    <td key={key} className="cell-ed day">
+                      {l[at] && <div className="day-d" title={new Date(l[at]!).toLocaleString()}>{postedDay(l[at]!)}</div>}
+                      <NoteCell value={l[field] ?? ''} label={`${fullName(l)}, day ${i + 1} follow-up`} placeholder="Add note"
+                        save={(v) => saveField(l, { [field]: v }, { [field]: v })} />
+                    </td>
+                  ))}
                 </tr>
                 );
               })}

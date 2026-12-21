@@ -39,6 +39,8 @@ export interface Lead {
   message_edit: string | null;
   /** Notes typed straight into the leads list. */
   comment: string; day1_note: string; day2_note: string; day3_note: string;
+  /** When each day note was last written; null while the note is empty. */
+  day1_note_at: string | null; day2_note_at: string | null; day3_note_at: string | null;
   /** "Sent" tick: set when the first email goes out, or by hand. */
   email_sent_at: string | null;
 }
