@@ -275,14 +275,14 @@ tr.click:hover td { background: #f9fafb; }
 
 /* Leads list as a spreadsheet: lines between columns, drag-to-resize headers, notes typed in the cells */
 .lead-grid-t { table-layout: fixed; border-collapse: separate; border-spacing: 0; }
-.lead-grid-t th, .lead-grid-t td { border-right: 1px solid var(--line); overflow-wrap: anywhere; }
+.lead-grid-t th, .lead-grid-t td { border-right: 1px solid var(--line2); overflow-wrap: anywhere; }
 .lead-grid-t th:last-child, .lead-grid-t td:last-child { border-right: 0; }
-.lead-grid-t th { position: relative; user-select: none; padding: 7px 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; background: #fff; }
+.lead-grid-t th { position: relative; user-select: none; border-bottom: 1px solid var(--line2); padding: 7px 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; background: #fff; }
 .lead-grid-t th.ed { background: #fffbeb; color: #92400e; }
 .lead-grid-t td { padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
 .lead-grid-t tbody tr:last-child td { border-bottom: 0; }
 .col-grip { position: absolute; top: 0; right: -4px; width: 8px; height: 100%; cursor: col-resize; z-index: 1; }
-.col-grip:hover, body.col-resizing .col-grip:active { background: #bfdbfe; }
+.col-grip:hover, body.col-resizing .col-grip:active { background: var(--blue); opacity: .5; }
 body.col-resizing { cursor: col-resize; user-select: none; }
 .lead-grid-t td.cell-ed { padding: 3px; background: #fffdf7; }
 .lead-grid-t td.cell-ed.today { background: var(--blue-soft); }
