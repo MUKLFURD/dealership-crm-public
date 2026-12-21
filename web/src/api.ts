@@ -43,17 +43,23 @@ export interface Lead {
   day1_note_at: string | null; day2_note_at: string | null; day3_note_at: string | null;
   /** "Sent" tick: set when the first email goes out, or by hand. */
   email_sent_at: string | null;
+  /** The email conversation, marked like in a mail client. */
+  email_starred: boolean; email_pinned: boolean; email_unread: boolean; email_archived_at: string | null;
 }
 export interface LeadEvent { id: number; kind: string; body: Record<string, any>; user_id: string | null; created_at: string }
 export interface Email {
   id: string; direction: 'in' | 'out'; from_addr: string; to_addrs: string; subject: string; text_body: string;
-  sent_by: string | null; created_at: string;
+  sent_by: string | null; created_at: string; opened_at?: string | null;
   attachments?: { filename: string; size: number; photoId?: string; uploadId?: string }[];
 }
 export interface Draft {
   id: string; kind: 'first' | 'reply'; status: 'generating' | 'ready' | 'failed' | 'sent' | 'discarded';
   subject: string; body: string; error: string | null; edited: boolean; model: string; created_at: string;
   photo_ids: string[]; prompt?: string;
+}
+export interface ScheduledEmail {
+  id: string; subject: string; text_body: string; html_body: string | null; send_at: string;
+  status: 'scheduled' | 'sending' | 'sent' | 'failed' | 'cancelled'; error: string | null; user_id: string | null;
 }
 export interface Member { id: string; name: string; email: string; in_rotation: boolean }
 

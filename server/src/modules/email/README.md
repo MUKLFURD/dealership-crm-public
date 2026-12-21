@@ -23,3 +23,13 @@ Pictures from the computer: `POST /api/leads/:id/uploads` (multipart) stores the
 for one email to that lead (`uploadIds` when sending). Car photos are not changed. `GET /api/uploads/:id` shows one.
 
 `awaitingReply()` lists leads whose latest email is from the customer; the Send queue shows them under Replies.
+
+Conversation (the lead's Email tab, like a mail client): `PATCH /api/leads/:id/conversation` sets star, pin, read/unread
+and archive (columns on `leads`). A new email from the customer marks it unread and takes it out of the archive. Archived
+conversations stay off the Send queue. Pinned leads come first in the leads list. `DELETE /api/leads/:id/emails` (all) and
+`DELETE /api/emails/:id` (one) remove emails from the CRM only; the mailbox and the lead keep them.
+
+Scheduled emails: `POST /api/leads/:id/scheduled` stores the email; `sendDue()` runs with the mailbox check (every
+`IMAP_POLL_SECONDS`), claims each due email so it is sent once, and adds the sender's signature and the attachments then.
+A failed one stays on the conversation as "Not sent" until someone edits or cancels it (`DELETE /api/scheduled/:id`).
+A lead with a scheduled email is not listed under Replies in the Send queue.

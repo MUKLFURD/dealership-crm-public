@@ -78,6 +78,11 @@ export async function buildApp(deps: AppDeps): Promise<{ app: FastifyInstance; s
   // lead-provider emails (ADF) go through intake like a website inquiry, so they are in the inquiry log too
   email.leadFromProviderEmail = async (projectId, adf) =>
     (await intake.receive(projectId, adf, { rawBody: adf, contentType: 'email (ADF)' })).leadId;
+  // a scheduled email goes out with its sender's signature, like one sent by hand
+  email.prepareScheduled = async (s, lead) => ({
+    signature: await ai.signatureFor(lead.project_id, s.user_id ? await core.getUser(s.user_id) : null, lead),
+    attachments: [...await inventory.attachments(lead.project_id, s.photo_ids), ...await email.uploadAttachments(lead.id, s.upload_ids)],
+  });
   const ai = new AiService(sql, events, box, core, leads, email, templates, inventory, deps.providerFactory);
   const assistant = new AssistantService(sql, box, core, deps.chatModelFactory, deps.assistantWeb, new CrmTools(core, leads, email));
   const weather = new WeatherService(sql, async (id) => (await core.getProject(id))?.address ?? '', deps.weatherFetch);

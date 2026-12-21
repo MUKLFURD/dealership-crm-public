@@ -340,6 +340,61 @@ describe('AI email drafts (gate 1)', () => {
     expect(s.transport.sent[1]).toMatchObject({ inReplyTo: '<in-1@x.com>', references: '<out-1@crm.test> <in-1@x.com>' });
   });
 
+  it('conversation: a reply marks it unread and unarchives it; star, pin, archive and delete', async () => {
+    const p = await ready();
+    const id = (await s.app.inject({ method: 'POST', url: `/api/intake/${p.intake_token}`, payload: { name: 'Maria', email: 'maria@x.com' } })).json().leadId;
+    const other = (await s.app.inject({ method: 'POST', url: `/api/intake/${p.intake_token}`, payload: { name: 'Bob', email: 'bob@x.com' } })).json().leadId;
+    await settle(s);
+    await s.call(s.adminAuth, 'POST', `/api/leads/${id}/emails`, { subject: 'Hello', text: 'Hi Maria' });
+    expect((await s.call(s.adminAuth, 'PATCH', `/api/leads/${id}/conversation`, { pinned: true, starred: true, archived: true })).body.lead)
+      .toMatchObject({ email_pinned: true, email_starred: true, email_unread: false });
+    // pinned leads come first in the list
+    expect((await s.call(s.adminAuth, 'GET', `/api/leads?projectId=${p.id}`)).body.leads.map((l: any) => l.id)).toEqual([id, other]);
+    s.transport.inbox.push({ uid: 1, messageId: '<in-1@x.com>', inReplyTo: '<out-1@crm.test>', references: '', fromAddr: 'maria@x.com',
+      toAddrs: 'sales@mainst.test', subject: 'Re: Hello', text: 'Is it still there?', html: null, date: new Date() });
+    await s.services.email.poll(p.id);
+    await settle(s);
+    const lead = (await s.call(s.adminAuth, 'GET', `/api/leads/${id}`)).body.lead;
+    expect(lead).toMatchObject({ email_unread: true, email_archived_at: null });
+    // archived: off the Send queue until they write again
+    expect((await s.call(s.adminAuth, 'GET', '/api/drafts/queue')).body.queue.some((i: any) => i.lead.id === id)).toBe(true);
+    await s.call(s.adminAuth, 'PATCH', `/api/leads/${id}/conversation`, { archived: true, unread: false });
+    expect((await s.call(s.adminAuth, 'GET', '/api/drafts/queue')).body.queue.some((i: any) => i.lead.id === id)).toBe(false);
+    // one email, then the rest; the lead stays
+    const emails = (await s.call(s.adminAuth, 'GET', `/api/leads/${id}/emails`)).body.emails;
+    expect((await s.call(s.adminAuth, 'DELETE', `/api/emails/${emails[0].id}`)).status).toBe(200);
+    expect((await s.call(s.adminAuth, 'DELETE', `/api/leads/${id}/emails`)).body.deleted).toBe(1);
+    expect((await s.call(s.adminAuth, 'GET', `/api/leads/${id}/emails`)).body.emails).toEqual([]);
+    expect((await s.call(s.adminAuth, 'GET', `/api/leads/${id}`)).status).toBe(200);
+  });
+
+  it('scheduled emails go out by themselves with the signature, and can be cancelled', async () => {
+    const p = await ready();
+    const id = (await s.app.inject({ method: 'POST', url: `/api/intake/${p.intake_token}`, payload: { name: 'Maria', email: 'maria@x.com' } })).json().leadId;
+    await settle(s);
+    const draft = (await s.call(s.adminAuth, 'GET', `/api/leads/${id}/drafts`)).body.drafts[0];
+    const later = new Date(Date.now() + 3600_000).toISOString();
+    expect((await s.call(s.adminAuth, 'POST', `/api/leads/${id}/scheduled`, { subject: 'Hi', text: 'Hi', sendAt: new Date(Date.now() - 3600_000).toISOString() })).status).toBe(400);
+    const r = await s.call(s.adminAuth, 'POST', `/api/leads/${id}/scheduled`, { subject: 'About the Civic', html: '<b>See you Saturday</b>', sendAt: later, draftId: draft.id });
+    expect(r.status).toBe(200);
+    const status = async () => (await s.sql`select status from ai_drafts where id = ${draft.id}`)[0].status;
+    expect(await status()).toBe('discarded');
+    expect(await s.services.email.sendDue()).toBe(0);
+    expect(s.transport.sent).toHaveLength(0);
+    expect(await s.services.email.sendDue(new Date(Date.now() + 2 * 3600_000))).toBe(1);
+    expect(s.transport.sent[0]).toMatchObject({ to: 'maria@x.com', subject: 'About the Civic' });
+    expect(s.transport.sent[0].text).toContain('Main St Motors');
+    expect(s.transport.sent[0].html).toContain('<b>See you Saturday</b>');
+    expect(await status()).toBe('sent');
+    expect((await s.call(s.adminAuth, 'GET', `/api/leads/${id}/scheduled`)).body.scheduled).toEqual([]);
+    expect(await s.services.email.sendDue(new Date(Date.now() + 2 * 3600_000))).toBe(0); // only once
+    // cancel: it comes back for editing and never goes out
+    const c = (await s.call(s.adminAuth, 'POST', `/api/leads/${id}/scheduled`, { subject: 'Re: About the Civic', text: 'Still on?', sendAt: later })).body.scheduled;
+    expect((await s.call(s.adminAuth, 'DELETE', `/api/scheduled/${c.id}`)).body.scheduled).toMatchObject({ status: 'cancelled', text_body: 'Still on?' });
+    expect(await s.services.email.sendDue(new Date(Date.now() + 2 * 3600_000))).toBe(0);
+    expect(s.transport.sent).toHaveLength(1);
+  });
+
   it('a user can ask for a new draft with extra instructions', async () => {
     const p = await ready();
     await s.call(s.adminAuth, 'PUT', `/api/projects/${p.id}/ai-guide`, { auto_first_draft: false });

@@ -21,13 +21,19 @@ const SIZES = [{ v: '2', label: 'Small' }, { v: '3', label: 'Normal' }, { v: '4'
  * (paper clip), Send and Discard. The signature is not shown; the server adds it when sending.
  * Nothing is sent until the user clicks Send.
  */
-export default function EmailComposer({ lead, draft, replyTo, sendLabel = 'Send', onSent, onDiscard, onDraft }: {
+export default function EmailComposer({ lead, draft, replyTo, sendLabel = 'Send', lockSubject = false, initial, onSent, onDiscard, onDraft, onScheduled }: {
   lead: Lead;
   /** The AI draft being edited, or null for an email typed from scratch. */
   draft: Draft | null;
   /** The customer's email this answers (threads the reply). */
   replyTo: { id: string; subject: string } | null;
   sendLabel?: string;
+  /** A reply in a conversation keeps the conversation's subject ("Re: ..."); it cannot be changed. */
+  lockSubject?: boolean;
+  /** Start with this email (a cancelled scheduled email coming back for editing). */
+  initial?: { subject: string; html: string };
+  /** Shows "Schedule send" next to Send. */
+  onScheduled?: () => void;
   onSent: () => void;
   onDiscard?: () => void;
   /** The AI wrote a new version (a new draft). */
@@ -35,7 +41,12 @@ export default function EmailComposer({ lead, draft, replyTo, sendLabel = 'Send'
 }) {
   const reSubject = replyTo ? (/^re:/i.test(replyTo.subject) ? replyTo.subject : `Re: ${replyTo.subject}`) : '';
   const [draftId, setDraftId] = useState<string | null>(draft?.status === 'ready' ? draft.id : null);
-  const [subject, setSubject] = useState(draft?.subject || reSubject);
+  const locked = lockSubject && !!replyTo;
+  const [subjectState, setSubjectState] = useState(initial?.subject || draft?.subject || reSubject);
+  const subject = locked ? reSubject : subjectState;
+  const setSubject = (v: string) => { if (!locked) setSubjectState(v); };
+  const [schedOpen, setSchedOpen] = useState(false);
+  const [schedAt, setSchedAt] = useState('');
   const [photoIds, setPhotoIds] = useState<string[]>(draft?.photo_ids ?? []);
   const [uploads, setUploads] = useState<Upload[]>([]);
   const [showAttach, setShowAttach] = useState(false);
@@ -43,7 +54,7 @@ export default function EmailComposer({ lead, draft, replyTo, sendLabel = 'Send'
   const [templates, setTemplates] = useState<TemplateRef[]>([]);
   const [known, setKnown] = useState<string[]>([]);
   const [instructions, setInstructions] = useState('');
-  const [busy, setBusy] = useState<'' | 'ai' | 'send' | 'upload' | 'tpl'>('');
+  const [busy, setBusy] = useState<'' | 'ai' | 'send' | 'upload' | 'tpl' | 'schedule'>('');
   const [err, setErr] = useState('');
   const [text, setText] = useState(draft?.body ?? '');
   const ed = useRef<HTMLDivElement>(null);
@@ -51,7 +62,8 @@ export default function EmailComposer({ lead, draft, replyTo, sendLabel = 'Send'
   const fileInput = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    if (ed.current) ed.current.innerHTML = draft?.body ? textToHtml(draft.body) : '';
+    if (ed.current) ed.current.innerHTML = initial?.html ?? (draft?.body ? textToHtml(draft.body) : '');
+    if (initial) setText(ed.current?.innerText ?? '');
     document.execCommand('defaultParagraphSeparator', false, 'div');
   }, []);
   useEffect(() => {
@@ -145,6 +157,22 @@ export default function EmailComposer({ lead, draft, replyTo, sendLabel = 'Send'
     } catch (e) { setErr((e as Error).message); setBusy(''); }
   };
 
+  /** Sends by itself at this time (the server checks every minute). */
+  const schedule = async (at: Date) => {
+    if (busy) return;
+    const html = ed.current?.innerHTML ?? '';
+    if (!subject.trim()) return setErr('Add a subject.');
+    if (!(ed.current?.innerText ?? '').trim()) return setErr('Write a message before scheduling it.');
+    if (Number.isNaN(at.getTime()) || at.getTime() < Date.now()) return setErr('Pick a time in the future.');
+    setBusy('schedule'); setErr(''); setSchedOpen(false);
+    try {
+      await api('POST', `/api/leads/${lead.id}/scheduled`, { subject, html, photoIds, uploadIds: uploads.map((u) => u.id),
+        replyToEmailId: replyTo?.id ?? null, draftId, sendAt: at.toISOString() });
+      onScheduled?.();
+    } catch (e) { setErr((e as Error).message); setBusy(''); }
+  };
+  const presets = schedulePresets(new Date());
+
   // Swap the car photos on this email for another car's (or none). Pictures from the computer stay.
   const pickCar = (carId: string) => {
     const ids = photoSets.find((x) => x.car_id === carId)?.photo_ids ?? [];
@@ -157,7 +185,7 @@ export default function EmailComposer({ lead, draft, replyTo, sendLabel = 'Send'
 
   const discard = async () => {
     if (draftId) await api('DELETE', `/api/drafts/${draftId}`).catch(() => {});
-    setDraftId(null); setHtml(''); setPhotoIds([]); setUploads([]); setSubject(reSubject);
+    setDraftId(null); setHtml(''); setPhotoIds([]); setUploads([]); setSubjectState(reSubject);
     onDiscard?.();
   };
 
@@ -183,7 +211,9 @@ export default function EmailComposer({ lead, draft, replyTo, sendLabel = 'Send'
 
   return (
     <div className="composer">
-      <label className="f">Subject<input value={subject} onChange={(e) => setSubject(e.target.value)} placeholder="Subject" /></label>
+      {locked
+        ? <div className="subject-locked" title="Replies keep the conversation's subject"><span className="muted">Subject</span> {subject}</div>
+        : <label className="f">Subject<input value={subject} onChange={(e) => setSubject(e.target.value)} placeholder="Subject" /></label>}
       <div className="editor-wrap">
         <div className="toolbar">
           {tb(<b>B</b>, 'Bold', () => cmd('bold'))}
@@ -264,9 +294,40 @@ export default function EmailComposer({ lead, draft, replyTo, sendLabel = 'Send'
           {busy === 'upload' ? '…' : <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" /></svg>}
           {uploads.length > 0 && <span className="clip-n">{uploads.length}</span>}
         </button>
-        <button className="btn primary" onClick={send} disabled={!!busy} title="Ctrl+Enter">{busy === 'send' ? 'Sending…' : sendLabel}</button>
+        {onScheduled ? (
+          <div className="sched-pop">
+            <div className="split">
+              <button className="btn primary" onClick={send} disabled={!!busy} title="Ctrl+Enter">{busy === 'send' ? 'Sending…' : busy === 'schedule' ? 'Scheduling…' : sendLabel}</button>
+              <button className="btn primary caret" onClick={() => setSchedOpen(!schedOpen)} disabled={!!busy} title="Schedule send" aria-label="Schedule send" aria-expanded={schedOpen}>▾</button>
+            </div>
+            {schedOpen && (
+              <div className="sched-menu" role="menu">
+                <div className="muted" style={{ padding: '6px 10px' }}>Schedule send</div>
+                {presets.map((p) => (
+                  <button key={p.label} className="it" role="menuitem" onClick={() => schedule(p.at)}>{p.label}<span>{fmtWhen(p.at)}</span></button>
+                ))}
+                <div className="sched-custom">
+                  <input type="datetime-local" value={schedAt} onChange={(e) => setSchedAt(e.target.value)} aria-label="Pick date and time" />
+                  <button className="btn small primary" disabled={!schedAt} onClick={() => schedule(new Date(schedAt))}>Schedule</button>
+                </div>
+              </div>
+            )}
+          </div>
+        ) : <button className="btn primary" onClick={send} disabled={!!busy} title="Ctrl+Enter">{busy === 'send' ? 'Sending…' : sendLabel}</button>}
         {(draftId || hasText) && <button className="btn danger" onClick={discard} disabled={!!busy}>{draftId ? 'Discard draft' : 'Clear'}</button>}
       </div>
     </div>
   );
+}
+
+/** "Tue, Dec 22, 9:00 AM" */
+export const fmtWhen = (d: Date) => d.toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+
+/** Quick times for Schedule send, in the user's own time: tomorrow 9 AM and 1 PM, and next Monday 9 AM. */
+export function schedulePresets(now: Date): { label: string; at: Date }[] {
+  const at = (days: number, h: number) => { const d = new Date(now); d.setDate(d.getDate() + days); d.setHours(h, 0, 0, 0); return d; };
+  const toMonday = ((8 - now.getDay()) % 7) || 7;
+  const out = [{ label: 'Tomorrow morning', at: at(1, 9) }, { label: 'Tomorrow afternoon', at: at(1, 13) }];
+  if (toMonday > 1) out.push({ label: 'Monday morning', at: at(toMonday, 9) });
+  return out;
 }

@@ -18,6 +18,8 @@ export interface Lead {
   source: string; vehicle_interest: string; is_spam: boolean;
   created_at: Date; last_activity_at: Date;
   answered_phone_at: Date | null; email_opened_at: Date | null;
+  /** The email conversation, marked like in a mail client. */
+  email_starred: boolean; email_pinned: boolean; email_unread: boolean; email_archived_at: Date | null;
   /** 'YYYY-MM-DD', for sold leads */
   pickup_date: string | null; delivery_date: string | null;
   postal_code: string;
@@ -111,7 +113,7 @@ export class LeadsService {
       (select count(*)::int from lead_todos t where t.lead_id = leads.id and t.done_at is null) as open_todos,
       (select to_char(min(t.due_date), 'YYYY-MM-DD') from lead_todos t where t.lead_id = leads.id and t.done_at is null) as next_due
       from leads ${where}
-      order by last_activity_at desc limit ${Math.min(f.limit ?? 50, LIST_MAX)} offset ${f.offset ?? 0}`;
+      order by email_pinned desc, last_activity_at desc limit ${Math.min(f.limit ?? 50, LIST_MAX)} offset ${f.offset ?? 0}`;
     const [{ n }] = await sql<{ n: number }[]>`select count(*)::int as n from leads ${where}`;
     return { leads, total: n };
   }
