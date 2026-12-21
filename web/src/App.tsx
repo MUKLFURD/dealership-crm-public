@@ -17,6 +17,7 @@ import SendQueue from './pages/SendQueue';
 import Helper from './pages/Helper';
 import CarLibrary from './pages/CarLibrary';
 import NotInLeads, { notInLeadsCount } from './pages/NotInLeads';
+import Contacts from './pages/Contacts';
 
 export default function App() {
   const [state, setState] = useState<{ user: User; projects: ProjectRef[] } | null | 'loading'>('loading');
@@ -101,6 +102,7 @@ export default function App() {
             <NavLink to="/leads">Leads</NavLink>
             <NavLink to="/send">Send queue{queued > 0 && <span className="nav-badge nav-badge-blue">{queued}</span>}</NavLink>
             <NavLink to="/not-in-leads">Not in leads{notInLeads > 0 && <span className="nav-badge">{notInLeads}</span>}</NavLink>
+            <NavLink to="/contacts">Contacts</NavLink>
             <NavLink to="/potential">Potential{potential > 0 && <span className="nav-badge nav-badge-soft">{potential}</span>}</NavLink>
             {projectId && <NavLink to={`/projects/${projectId}`}>Project settings</NavLink>}
             <NavLink to="/library">Car library</NavLink>
@@ -129,6 +131,7 @@ export default function App() {
             <Route path="/leads" element={<Leads />} />
             <Route path="/leads/:id" element={<LeadDetail />} />
             <Route path="/potential" element={<Potential />} />
+            <Route path="/contacts" element={<Contacts />} />
             <Route path="/not-in-leads" element={<NotInLeads />} />
             <Route path="/send" element={<SendQueue />} />
             <Route path="/projects" element={<Projects />} />

@@ -388,3 +388,7 @@ tr.click:hover td.cell-ed { background: #fdf8ea; }
 .lead-flag.star { color: #d97706; }
 .unread-dot { display: inline-block; width: 8px; height: 8px; border-radius: 4px; background: var(--blue); margin-left: 6px; vertical-align: middle; }
 .last-c-t { white-space: pre-wrap; font-size: 13px; }
+
+/* contacts book */
+.contacts-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px; align-items: start; }
+.contact-card .ckv { grid-template-columns: 70px minmax(0, 1fr); }

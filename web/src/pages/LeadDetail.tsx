@@ -9,6 +9,7 @@ import { LeadTodos, LeadComments, type Todo } from '../components/LeadWork';
 import { areaInfo, timeIn } from '../lib/areaCodes';
 import { useServerNow } from '../components/ClockStrip';
 import CopyText, { copyToClipboard } from '../components/CopyText';
+import SaveToContacts from '../components/SaveToContacts';
 
 function CopyButton({ text }: { text: string }) {
   const [done, setDone] = useState(false);
@@ -128,7 +129,8 @@ export default function LeadDetail() {
           <div className="card">
             <div className="row" style={{ justifyContent: 'space-between', marginBottom: 12 }}>
               <h2 style={{ margin: 0 }}>Contact</h2>
-              {!edit && <button className="btn small" onClick={() => setEdit({ ...lead, phone: formatPhone(lead.phone) })}>Edit</button>}
+              {!edit && <div className="row" style={{ gap: 6 }}><SaveToContacts lead={lead} />
+                <button className="btn small" onClick={() => setEdit({ ...lead, phone: formatPhone(lead.phone) })}>Edit</button></div>}
             </div>
             {edit ? (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
