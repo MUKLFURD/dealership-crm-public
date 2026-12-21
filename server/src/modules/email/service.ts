@@ -40,6 +40,15 @@ export interface EmailUpload {
   id: string; project_id: string; lead_id: string; file_name: string; stored_name: string; mime: string; size_bytes: number;
   created_by: string | null; created_at: Date;
 }
+export interface ScheduledEmail {
+  id: string; project_id: string; lead_id: string; user_id: string | null; draft_id: string | null;
+  subject: string; text_body: string; html_body: string | null; reply_to_email_id: string | null;
+  photo_ids: string[]; upload_ids: string[]; send_at: Date;
+  status: 'scheduled' | 'sending' | 'sent' | 'failed' | 'cancelled'; error: string | null; email_id: string | null; created_at: Date;
+}
+/** How a lead's email conversation is marked, like in a mail client. */
+export interface ConversationFlags { starred?: boolean; pinned?: boolean; unread?: boolean; archived?: boolean }
+
 export const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
 
 /** Email: one mailbox per project, sending through SMTP and reading replies through IMAP. */
@@ -59,6 +68,94 @@ export class EmailService {
    * so these leads are also in the project's inquiry log.
    */
   leadFromProviderEmail: ((projectId: string, adf: string) => Promise<string | null>) | null = null;
+
+  /**
+   * What a scheduled email needs when it goes out: the sender's signature and its attachments.
+   * Set by the app (the signature lives in the AI module, car photos in inventory).
+   */
+  prepareScheduled: ((s: ScheduledEmail, lead: Lead) => Promise<{ signature: { text: string; html: string }; attachments: Attachment[] }>) | null = null;
+
+  // ---- the conversation: star, pin, archive, read/unread, delete ----
+  async setConversation(leadId: string, f: ConversationFlags) {
+    const sql = this.sql;
+    await sql`update leads set
+      email_starred = ${f.starred ?? sql`email_starred`}, email_pinned = ${f.pinned ?? sql`email_pinned`},
+      email_unread = ${f.unread ?? sql`email_unread`},
+      email_archived_at = ${f.archived === undefined ? sql`email_archived_at` : f.archived ? sql`coalesce(email_archived_at, now())` : null}
+      where id = ${leadId}`;
+  }
+
+  /** Removes the lead's emails from the CRM (not from the mailbox). The lead and its timeline stay. */
+  async deleteConversation(leadId: string): Promise<number> {
+    const rows = await this.sql`delete from emails where lead_id = ${leadId} returning id`;
+    await this.sql`update leads set email_unread = false, email_archived_at = null where id = ${leadId}`;
+    return rows.length;
+  }
+
+  async deleteEmail(id: string) {
+    await this.sql`delete from emails where id = ${id}`;
+  }
+
+  // ---- scheduled emails ----
+  /** Scheduled, being sent, or failed (failed ones stay until someone sends or cancels them). */
+  async scheduledFor(leadId: string): Promise<ScheduledEmail[]> {
+    return this.sql<ScheduledEmail[]>`select * from scheduled_emails
+      where lead_id = ${leadId} and status in ('scheduled', 'sending', 'failed') order by send_at, created_at`;
+  }
+
+  async getScheduled(id: string): Promise<ScheduledEmail | null> {
+    const [s] = await this.sql<ScheduledEmail[]>`select * from scheduled_emails where id = ${id}`;
+    return s ?? null;
+  }
+
+  async schedule(lead: Lead, userId: string, m: { subject: string; text: string; html?: string | null; replyToEmailId?: string | null;
+    photoIds?: string[]; uploadIds?: string[]; draftId?: string | null; sendAt: Date }): Promise<ScheduledEmail> {
+    if (!lead.email) throw badRequest('This lead has no email address');
+    if (!(await this.isReady(lead.project_id))) throw badRequest('This project has no mailbox set up');
+    if (m.sendAt.getTime() < Date.now() - 60_000) throw badRequest('Pick a time in the future');
+    const [s] = await this.sql<ScheduledEmail[]>`insert into scheduled_emails (project_id, lead_id, user_id, draft_id, subject,
+        text_body, html_body, reply_to_email_id, photo_ids, upload_ids, send_at)
+      values (${lead.project_id}, ${lead.id}, ${userId}, ${m.draftId ?? null}, ${m.subject}, ${m.text}, ${m.html?.trim() ? m.html : null},
+        ${m.replyToEmailId ?? null}, ${this.sql.json(m.photoIds ?? [])}, ${this.sql.json(m.uploadIds ?? [])}, ${m.sendAt}) returning *`;
+    // the AI draft it came from is used up; it is marked sent when the email goes out
+    if (m.draftId) await this.sql`update ai_drafts set status = 'discarded', updated_at = now() where id = ${m.draftId} and lead_id = ${lead.id} and status = 'ready'`;
+    await this.leads.addEvent(lead.id, 'email_scheduled', { scheduledId: s.id, subject: m.subject, sendAt: m.sendAt.toISOString() }, userId);
+    return s;
+  }
+
+  /** Stops a scheduled (or failed) email. Returns it, so the user can edit and send it again. */
+  async cancelScheduled(id: string, userId: string): Promise<ScheduledEmail> {
+    const [s] = await this.sql<ScheduledEmail[]>`update scheduled_emails set status = 'cancelled'
+      where id = ${id} and status in ('scheduled', 'failed') returning *`;
+    if (!s) throw badRequest('This email is already being sent');
+    await this.leads.addEvent(s.lead_id, 'email_unscheduled', { scheduledId: s.id, subject: s.subject }, userId);
+    return s;
+  }
+
+  /** Sends scheduled emails whose time has come. Each is claimed first, so two servers cannot send one twice. */
+  async sendDue(now = new Date()): Promise<number> {
+    const due = await this.sql<ScheduledEmail[]>`update scheduled_emails set status = 'sending'
+      where id in (select id from scheduled_emails where status = 'scheduled' and send_at <= ${now} order by send_at limit 20)
+      returning *`;
+    let n = 0;
+    for (const s of due) {
+      try {
+        const lead = await this.leads.get(s.lead_id);
+        if (!lead) throw new Error('The lead was deleted');
+        const extra = this.prepareScheduled ? await this.prepareScheduled(s, lead) : { signature: undefined, attachments: [] };
+        const email = await this.sendToLead(lead, s.user_id, {
+          subject: s.subject, text: s.text_body, html: s.html_body, replyToEmailId: s.reply_to_email_id, ...extra,
+        });
+        await this.sql`update scheduled_emails set status = 'sent', email_id = ${email.id}, error = null where id = ${s.id}`;
+        if (s.draft_id) await this.sql`update ai_drafts set status = 'sent', sent_email_id = ${email.id}, updated_at = now() where id = ${s.draft_id}`;
+        n++;
+      } catch (e) {
+        this.log(`Scheduled email ${s.id} could not be sent`, e);
+        await this.sql`update scheduled_emails set status = 'failed', error = ${(e as Error).message || 'Could not send'} where id = ${s.id}`;
+      }
+    }
+    return n;
+  }
 
   // ---- pictures uploaded for one email ----
   private mailDir(projectId: string) { return join(this.uploadDir, 'mail', projectId); }
@@ -116,7 +213,9 @@ export class EmailService {
         select distinct on (lead_id) lead_id, id, subject, created_at, direction from emails
         where lead_id is not null ${projectIds === 'all' ? sql`` : sql`and project_id in ${sql(projectIds)}`}
         order by lead_id, created_at desc) last
-      where direction = 'in'`;
+      where direction = 'in'
+        and not exists (select 1 from leads l where l.id = last.lead_id and l.email_archived_at is not null)
+        and not exists (select 1 from scheduled_emails s where s.lead_id = last.lead_id and s.status in ('scheduled', 'sending'))`;
   }
 
   /** Public view of the mailbox settings; passwords are never returned. */
@@ -188,7 +287,7 @@ export class EmailService {
 
   /** Sends an email to a lead from the project's mailbox and records it on the timeline. */
   /** msg.text is the body; the signature (text and HTML) is added here. */
-  async sendToLead(lead: Lead, userId: string, msg: { subject: string; text: string; signature?: { text: string; html: string };
+  async sendToLead(lead: Lead, userId: string | null, msg: { subject: string; text: string; signature?: { text: string; html: string };
     /** The body as formatted HTML from the editor (cleaned here); text stays the plain version. */
     html?: string | null;
     replyToEmailId?: string | null; attachments?: Attachment[] }) {
@@ -284,6 +383,8 @@ export class EmailService {
       on conflict do nothing returning *`;
     if (!email) return null;
     if (lead) {
+      // a new email from the customer: unread, and back out of the archive
+      await this.sql`update leads set email_unread = true, email_archived_at = null where id = ${lead.id}`;
       await this.leads.addEvent(lead.id, 'email_in', { emailId: email.id, subject: m.subject });
       await this.events.emit('email.received', { emailId: email.id, leadId: lead.id, projectId });
     }

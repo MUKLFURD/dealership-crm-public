@@ -159,7 +159,7 @@ export default function Leads() {
                 <tr key={l.id} className="click" onClick={() => nav(`/leads/${l.id}`)}>
                   <td><span className={`src src-${l.channel}`} title={SRC[l.channel]?.[1]}>{SRC[l.channel]?.[0] ?? 'R'}</span></td>
                   <td className="nowrap">{postedDay(l.created_at)}</td>
-                  <td><div style={{ fontWeight: 600 }}>{fullName(l)}</div>{l.vehicle_interest && <div className="muted" style={{ fontSize: 12 }}>{l.vehicle_interest}</div>}{(l.open_todos ?? 0) > 0 && <TodoChip n={l.open_todos!} due={l.next_due ?? null} />}</td>
+                  <td><div style={{ fontWeight: 600 }}>{l.email_pinned && <span className="lead-flag" title="Pinned">📌</span>}{l.email_starred && <span className="lead-flag star" title="Starred">★</span>}{fullName(l)}{l.email_unread && <span className="unread-dot" title="Unread email" />}</div>{l.vehicle_interest && <div className="muted" style={{ fontSize: 12 }}>{l.vehicle_interest}</div>}{(l.open_todos ?? 0) > 0 && <TodoChip n={l.open_todos!} due={l.next_due ?? null} />}</td>
                   <td className="cell-ed"><NoteCell value={l.message ?? ''} label={`Message from ${fullName(l)}`} placeholder="-" className="msg"
                     save={(v) => saveField(l, { message_edit: v }, { message: v, message_edit: v })} /></td>
                   <td className="contact-c"><div className="ell" title={l.email ?? ''}><CopyText text={l.email ?? ''} /></div><div className="muted"><CopyText text={formatPhone(l.phone)} /></div></td>

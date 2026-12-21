@@ -13,6 +13,8 @@ function describe(e: LeadEvent, members: Member[]): string {
     case 'todo_reopened': return `To-do reopened: ${e.body.text}`;
     case 'email_in': return `Email received: ${e.body.subject ?? ''}`;
     case 'email_out': return `Email sent: ${e.body.subject ?? ''}`;
+    case 'email_scheduled': return `Email scheduled: ${e.body.subject ?? ''} (sends ${new Date(e.body.sendAt).toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })})`;
+    case 'email_unscheduled': return `Scheduled email cancelled: ${e.body.subject ?? ''}`;
     case 'spam': return e.body.isSpam ? 'Marked as spam' : 'Not spam';
     case 'email_opened': return 'Opened our email';
     case 'phone_answered': return e.body.answered ? 'Answered the phone' : 'Answered the phone: unmarked';

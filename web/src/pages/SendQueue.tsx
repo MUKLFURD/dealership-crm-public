@@ -6,6 +6,7 @@ import { areaInfo, timeIn } from '../lib/areaCodes';
 import { useServerNow } from '../components/ClockStrip';
 import { EmailThread } from '../components/Timeline';
 import EmailComposer from '../components/EmailComposer';
+import { threadSubject } from '../components/Conversation';
 
 interface Item {
   section: 'first' | 'reply'; lead: Lead; draft: Draft | null;
@@ -151,7 +152,8 @@ export default function SendQueue() {
               {cur.draft ? <span className="badge-ai">AI {cur.draft.kind === 'reply' ? 'suggested reply' : 'first email'}</span> : <strong>Your reply</strong>}
             </div>
             <EmailComposer key={curKey} lead={cur.lead} draft={cur.draft}
-              replyTo={cur.lastIn ? { id: cur.lastIn.id, subject: cur.lastIn.subject } : null}
+              replyTo={cur.lastIn ? { id: cur.lastIn.id, subject: emails.length ? threadSubject(emails) : cur.lastIn.subject } : null}
+              lockSubject
               sendLabel="Send & next"
               onSent={() => { setSentCount((c) => c + 1); drop(); }}
               onDiscard={() => { if (cur.section === 'first') drop(); }} />

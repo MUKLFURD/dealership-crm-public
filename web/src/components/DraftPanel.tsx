@@ -1,10 +1,19 @@
 import { useCallback, useEffect, useState } from 'react';
-import { get, type Draft, type Email, type Lead } from '../api';
+import { get, type Draft, type Lead } from '../api';
 import EmailComposer from './EmailComposer';
-import { EmailThread } from './Timeline';
 
-/** The email box on a lead: the AI draft (or a blank email) in the full editor, sent only when the user clicks Send. */
-export default function DraftPanel({ lead, emails, onSent }: { lead: Lead; emails: Email[]; onSent: () => void }) {
+/**
+ * The reply box under a lead's email conversation: the AI draft (or a blank email) in the full editor,
+ * sent only when the user clicks Send, or scheduled to go out later.
+ * replyTo: the latest email in the conversation; a reply keeps the conversation's subject.
+ */
+export default function DraftPanel({ lead, replyTo, initial, onSent, onScheduled }: {
+  lead: Lead;
+  replyTo: { id: string; subject: string } | null;
+  initial?: { subject: string; html: string };
+  onSent: () => void;
+  onScheduled: () => void;
+}) {
   const [drafts, setDrafts] = useState<Draft[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [round, setRound] = useState(0);
@@ -29,28 +38,22 @@ export default function DraftPanel({ lead, emails, onSent }: { lead: Lead; email
   if (!lead.email) return <div className="card muted">This lead has no email address. Add one on the Overview to email them.</div>;
   if (!loaded) return null;
 
-  const latest = emails.length ? emails.reduce((a, b) => (a.created_at > b.created_at ? a : b)) : null;
-  const lastIn = latest?.direction === 'in' ? latest : null;
-  const ready = draft?.status === 'ready' ? draft : null;
+  // an email coming back from the schedule is edited as typed, not as the AI draft
+  const ready = draft?.status === 'ready' && !initial ? draft : null;
 
   return (
-    <div className="draft">
+    <div className="draft" id="reply-box">
       <div className="row">
         {ready ? <span className="badge-ai">AI draft · {ready.kind === 'first' ? 'first email' : 'reply'}{ready.edited ? ' · edited' : ''}</span>
-          : <strong>{lastIn ? 'Reply to' : 'Email'} {lead.first_name || 'this lead'}</strong>}
+          : <strong>{replyTo ? 'Reply to' : 'Email'} {lead.first_name || 'this lead'}</strong>}
         <span className="muted">to {lead.email}</span>
       </div>
-      {lastIn && (
-        <div>
-          <div className="muted" style={{ fontSize: 12, marginBottom: 4 }}>Their latest email</div>
-          <div className="queue-convo"><EmailThread emails={[lastIn]} /></div>
-        </div>
-      )}
-      {draft?.status === 'generating' ? <div className="muted">The AI is writing a draft…</div> : (
+      {draft?.status === 'generating' && !initial ? <div className="muted">The AI is writing a draft…</div> : (
         <>
-          {draft?.status === 'failed' && <div className="err">The AI could not write a draft: {draft.error}</div>}
-          <EmailComposer key={round} lead={lead} draft={ready} replyTo={lastIn ? { id: lastIn.id, subject: lastIn.subject } : null}
+          {draft?.status === 'failed' && !initial && <div className="err">The AI could not write a draft: {draft.error}</div>}
+          <EmailComposer key={round} lead={lead} draft={ready} replyTo={replyTo} lockSubject initial={initial}
             onSent={() => { setNote('Sent'); setRound((n) => n + 1); load(); onSent(); }}
+            onScheduled={() => { setNote('Scheduled'); setRound((n) => n + 1); load(); onScheduled(); }}
             onDiscard={() => { setNote(''); load().then(() => setRound((n) => n + 1)); }}
             onDraft={() => { setNote(''); load(); }} />
         </>

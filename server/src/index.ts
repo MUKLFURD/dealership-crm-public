@@ -24,6 +24,8 @@ const timer = setInterval(async () => {
   if (polling) return;
   polling = true;
   try { await services.email.pollAll(); } catch (e) { app.log.error(e, 'mail poll failed'); }
+  // emails scheduled to go out by now
+  try { await services.email.sendDue(); } catch (e) { app.log.error(e, 'scheduled emails failed'); }
   // inquiries saved while making their lead failed (a database hiccup, a restart) are tried again
   try { await services.intake.retryFailed(); } catch (e) { app.log.error(e, 'inquiry retry failed'); }
   finally { polling = false; }

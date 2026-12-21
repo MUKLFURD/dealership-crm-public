@@ -133,6 +133,73 @@ export function emailRoutes(app: FastifyInstance, email: EmailService, core: Cor
     return { email: await email.sendToLead(lead, user.id, { subject: body.subject, text, html: body.html, replyToEmailId: body.replyToEmailId, signature, attachments }) };
   });
 
+  // ---- the conversation, like a mail client ----
+  app.patch('/api/leads/:id/conversation', async (req) => {
+    const user = requireUser(req);
+    const { id } = parse(idParam, req.params);
+    await leads.getForUser(user, id);
+    const f = parse(z.object({ starred: z.boolean().optional(), pinned: z.boolean().optional(),
+      unread: z.boolean().optional(), archived: z.boolean().optional() }), req.body);
+    await email.setConversation(id, f);
+    return { lead: await leads.get(id) };
+  });
+
+  /** Deletes the lead's emails from the CRM (the mailbox keeps them). The lead stays. */
+  app.delete('/api/leads/:id/emails', async (req) => {
+    const user = requireUser(req);
+    const { id } = parse(idParam, req.params);
+    await leads.getForUser(user, id);
+    const n = await email.deleteConversation(id);
+    await core.audit(user.id, 'email.delete_conversation', id, { emails: n });
+    return { deleted: n };
+  });
+
+  app.delete('/api/emails/:id', async (req) => {
+    const user = requireUser(req);
+    const { id } = parse(idParam, req.params);
+    const e = await email.get(id);
+    if (!e?.lead_id) throw notFound('Email not found');
+    await leads.getForUser(user, e.lead_id);
+    await email.deleteEmail(id);
+    await core.audit(user.id, 'email.delete', id, { leadId: e.lead_id });
+    return { ok: true };
+  });
+
+  // ---- scheduled emails ----
+  app.get('/api/leads/:id/scheduled', async (req) => {
+    const user = requireUser(req);
+    const { id } = parse(idParam, req.params);
+    await leads.getForUser(user, id);
+    return { scheduled: await email.scheduledFor(id) };
+  });
+
+  /** Sends later, by itself. The signature is added when it goes out. */
+  app.post('/api/leads/:id/scheduled', async (req) => {
+    const user = requireUser(req);
+    const { id } = parse(idParam, req.params);
+    const lead = await leads.getForUser(user, id);
+    const body = parse(z.object({ subject: z.string().min(1).max(300), replyToEmailId: z.uuid().nullable().optional(),
+      draftId: z.uuid().nullable().optional(), sendAt: z.iso.datetime({ offset: true }), ...emailBody }), req.body);
+    const text = plainText(body);
+    if (!text) throw badRequest('Write a message before scheduling it');
+    const scheduled = await email.schedule(lead, user.id, { subject: body.subject, text, html: body.html, replyToEmailId: body.replyToEmailId,
+      photoIds: body.photoIds, uploadIds: body.uploadIds, draftId: body.draftId, sendAt: new Date(body.sendAt) });
+    await core.audit(user.id, 'email.schedule', scheduled.id, { leadId: lead.id, sendAt: body.sendAt });
+    return { scheduled };
+  });
+
+  /** Cancels a scheduled email and returns it, so it can be edited and sent again. */
+  app.delete('/api/scheduled/:id', async (req) => {
+    const user = requireUser(req);
+    const { id } = parse(idParam, req.params);
+    const s = await email.getScheduled(id);
+    if (!s) throw notFound('Scheduled email not found');
+    await leads.getForUser(user, s.lead_id);
+    const scheduled = await email.cancelScheduled(id, user.id);
+    await core.audit(user.id, 'email.unschedule', id, { leadId: s.lead_id });
+    return { scheduled };
+  });
+
   /** Pictures from the user's computer, for one email to this lead (multipart). Cars and their photos are not changed. */
   app.post('/api/leads/:id/uploads', async (req) => {
     const user = requireUser(req);

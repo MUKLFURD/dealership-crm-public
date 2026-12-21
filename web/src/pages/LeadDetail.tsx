@@ -3,8 +3,8 @@ import { useSession } from '../session';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { when, api, formatPhone, fullName, get, type Email, type Lead, type LeadEvent, type Member, type LeadStatus } from '../api';
 import { STATUSES, statusLabel } from '../components/StatusPill';
-import DraftPanel from '../components/DraftPanel';
-import { EmailThread, EventList } from '../components/Timeline';
+import Conversation from '../components/Conversation';
+import { EventList } from '../components/Timeline';
 import { LeadTodos, LeadComments, type Todo } from '../components/LeadWork';
 import { areaInfo, timeIn } from '../lib/areaCodes';
 import { useServerNow } from '../components/ClockStrip';
@@ -114,11 +114,12 @@ export default function LeadDetail() {
             <div className="card muted">Calls and texts come in the next phase.</div>
           ) : (
             <>
-              <DraftPanel lead={lead} emails={emails} onSent={load} />
-              <div className="card">
-                <h2>{tab === 'email' ? 'Emails' : 'Timeline'}</h2>
-                {tab === 'email' ? <EmailThread emails={emails} /> : <EventList events={events} members={members} />}
-              </div>
+              {tab === 'email' ? <Conversation lead={lead} emails={emails} members={members} onChanged={load} /> : (
+                <div className="card">
+                  <h2>Timeline</h2>
+                  <EventList events={events} members={members} />
+                </div>
+              )}
             </>
           )}
         </div>
