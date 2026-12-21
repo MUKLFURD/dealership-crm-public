@@ -61,6 +61,9 @@ export default function Helper() {
   /** The chat waiting for an answer, if any. */
   const [busyChat, setBusyChat] = useState<string | null>(null);
   const busy = busyChat !== null && busyChat === (chatId ?? 'new');
+  /** The message being answered, so Stop can name it to the server. */
+  const run = useRef<{ token: string; chatId: string | null; stopped: boolean } | null>(null);
+  const [stopping, setStopping] = useState(false);
   const [err, setErr] = useState('');
   const endRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -113,13 +116,25 @@ export default function Helper() {
     const temp: Msg = { id: 'pending', role: 'user', content, steps: [], error: null, created_at: new Date().toISOString(), pending: true,
       images: [], localPics: sending.map((p) => p.url) };
     setMsgs((m) => [...(m ?? []), temp]);
+    const me = { token: Math.random().toString(36).slice(2) + Date.now().toString(36), chatId: chatId ?? null, stopped: false };
+    run.current = me;
     let id = chatId;
+    /** Stopped: the message comes back out of the chat and into the box, to change and send again. */
+    const takeBack = () => {
+      if (current.current !== id) return;
+      setMsgs((m) => (m ?? []).filter((x) => x.id !== 'pending'));
+      setText(content); setPics(sending);
+    };
     try {
       id = await ensureChat();
+      me.chatId = id;
       setBusyChat(id);
-      const r = await api<{ question: Msg; answer: Msg; chat: Chat }>('POST', `/api/assistant/chats/${id}/messages`,
-        { content, images: sending.map((p) => p.data.replace(/^data:[^,]*,/, '')) });
+      if (me.stopped) { takeBack(); return; }
+      const r = await api<{ question: Msg; answer: Msg; chat: Chat; stopped?: false } | { stopped: true; chat: Chat }>(
+        'POST', `/api/assistant/chats/${id}/messages`,
+        { content, images: sending.map((p) => p.data.replace(/^data:[^,]*,/, '')), token: me.token });
       setChats((c) => [r.chat, ...(c ?? []).filter((x) => x.id !== r.chat.id)]);
+      if (r.stopped) { takeBack(); return; }
       // If they moved to another chat meanwhile, the answer is saved and shows when they come back.
       if (current.current === id) setMsgs((m) => [...(m ?? []).filter((x) => x.id !== 'pending'), r.question, r.answer]);
     } catch (e) {
@@ -129,9 +144,22 @@ export default function Helper() {
         setErr((e as Error).message);
       }
     } finally {
+      if (run.current === me) run.current = null;
       setBusyChat(null);
       inputRef.current?.focus();
     }
+  };
+
+  /** Cancels the answer being worked on. The server stops asking the AI, and the message comes back into the box. */
+  const stop = async () => {
+    const me = run.current;
+    if (!me || me.stopped) return;
+    me.stopped = true;
+    setStopping(true);
+    try {
+      if (me.chatId) await api('POST', `/api/assistant/chats/${me.chatId}/stop`, { token: me.token });
+    } catch (e) { setErr((e as Error).message); }
+    finally { setStopping(false); }
   };
 
   const rename = async () => {
@@ -225,10 +253,16 @@ export default function Helper() {
           <textarea ref={inputRef} rows={2} value={text} placeholder="Message the AI helper, or paste a picture"
             onChange={(e) => setText(e.target.value)}
             onPaste={(e) => { const files = [...e.clipboardData.files]; if (files.some((f) => f.type.startsWith('image/'))) { e.preventDefault(); addFiles(files); } }}
-            onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(); } }} />
-          <button className="btn primary" onClick={() => send()} disabled={busy || (!text.trim() && !pics.length)}>Send</button>
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(); }
+              else if (e.key === 'Escape' && busy) { e.preventDefault(); stop(); }
+            }} />
+          {busy
+            ? <button className="btn stop" onClick={stop} disabled={stopping} title="Stop this answer (Esc). Your message comes back into the box.">
+              <span className="stop-square" />{stopping ? 'Stopping…' : 'Stop'}</button>
+            : <button className="btn primary" onClick={() => send()} disabled={!text.trim() && !pics.length}>Send</button>}
         </div>
-        <div className="muted" style={{ fontSize: 12 }}>Enter to send, Shift+Enter for a new line. Paste, drop or 📎 to add pictures. The AI can be wrong, so check anything important.</div>
+        <div className="muted" style={{ fontSize: 12 }}>Enter to send, Shift+Enter for a new line, Esc to stop an answer. Paste, drop or 📎 to add pictures. The AI can be wrong, so check anything important.</div>
         {err && <div className="err">{err}</div>}
       </div>
       </div>

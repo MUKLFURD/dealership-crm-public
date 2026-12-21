@@ -15,6 +15,10 @@ class FakeChat implements ChatModel {
     this.calls.push(req);
     const q = req.history[req.history.length - 1].content;
     if (q.startsWith('fail')) throw new Error('provider down');
+    // "slow" waits until the person presses Stop.
+    if (q.startsWith('slow')) {
+      await new Promise((_, reject) => req.signal?.addEventListener('abort', () => reject(new Error('aborted'))));
+    }
     // "script: [[tool, args], ...]" runs those tools in order; each args value "$id" is replaced by the first lead id seen.
     if (q.startsWith('script:')) {
       let id = '';
@@ -129,6 +133,47 @@ describe('AI helper chat', () => {
     expect((await s.call(s.uma, 'GET', '/api/assistant/messages')).body.messages).toHaveLength(4);
     await s.call(s.uma, 'DELETE', '/api/assistant/messages');
     expect((await s.call(s.uma, 'GET', '/api/assistant/messages')).body.messages).toHaveLength(0);
+  });
+
+  it('stops an answer: cancels the AI call and takes the message back out of the chat', async () => {
+    await s.call(s.admin, 'PUT', '/api/admin/ai', { provider: 'custom', baseUrl: 'https://llm.test/v1', model: 'm1', apiKey: 'k' });
+    const id = (await s.call(s.uma, 'POST', '/api/assistant/chats', {})).body.chat.id;
+    const url = `/api/assistant/chats/${id}`;
+    const pending = s.call(s.uma, 'POST', `${url}/messages`, { content: 'slow question', token: 't1' });
+    while (!s.chat.calls.length) await new Promise((r) => setTimeout(r, 5));
+    expect(s.chat.calls[0].signal?.aborted).toBe(false);
+
+    // Someone else can't stop it, and Stop for another message leaves it running.
+    expect((await s.call(s.val, 'POST', `${url}/stop`, { token: 't1' })).status).toBe(404);
+    expect((await s.call(s.uma, 'POST', `${url}/stop`, { token: 'other' })).status).toBe(200);
+    expect(s.chat.calls[0].signal?.aborted).toBe(false);
+
+    const stopped = await s.call(s.uma, 'POST', `${url}/stop`, { token: 't1' });
+    expect(stopped.status).toBe(200);
+    expect(stopped.body.chat.title).toBe('');
+    expect(s.chat.calls[0].signal?.aborted).toBe(true);
+    const r = await pending;
+    expect(r.status).toBe(200);
+    expect(r.body.stopped).toBe(true);
+    expect((await s.call(s.uma, 'GET', `${url}/messages`)).body.messages).toHaveLength(0);
+
+    // The chat is free again right away, and the stopped message is not in the next prompt.
+    const next = await s.call(s.uma, 'POST', `${url}/messages`, { content: 'hello' });
+    expect(next.body.answer.content).toMatch(/^answer to hello/);
+    expect(s.chat.calls[1].history).toEqual([{ role: 'user', content: 'hello' }]);
+    expect((await s.call(s.uma, 'GET', `${url}/messages`)).body.messages).toHaveLength(2);
+  });
+
+  it('stops a message pressed Stop on before it reached the server', async () => {
+    await s.call(s.admin, 'PUT', '/api/admin/ai', { provider: 'custom', baseUrl: 'https://llm.test/v1', model: 'm1', apiKey: 'k' });
+    const id = (await s.call(s.uma, 'POST', '/api/assistant/chats', {})).body.chat.id;
+    await s.call(s.uma, 'POST', `/api/assistant/chats/${id}/stop`, { token: 'early' });
+    const r = await s.call(s.uma, 'POST', `/api/assistant/chats/${id}/messages`, { content: 'hi', token: 'early' });
+    expect(r.body.stopped).toBe(true);
+    expect(s.chat.calls).toHaveLength(0);
+    expect((await s.call(s.uma, 'GET', `/api/assistant/chats/${id}/messages`)).body.messages).toHaveLength(0);
+    // The token is used up: the next message goes through.
+    expect((await s.call(s.uma, 'POST', `/api/assistant/chats/${id}/messages`, { content: 'hi', token: 'early' })).body.answer.content).toMatch(/^answer to hi/);
   });
 
   it('saves a failed answer with its error and leaves it out of the next prompt', async () => {

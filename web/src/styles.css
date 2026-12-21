@@ -141,6 +141,9 @@ tr.click:hover td { background: #f9fafb; }
 .chat.dragging { outline: 2px dashed var(--blue); outline-offset: -6px; }
 .chat-pics { display: flex; gap: 8px; flex-wrap: wrap; padding: 0 18px; }
 .chat-input .btn.attach { width: 44px; padding: 0; font-size: 18px; }
+.chat-input .btn.stop { display: inline-flex; align-items: center; border: 0; background: #1f2937; color: #fff; font-weight: 600; padding: 0 18px; gap: 8px; }
+.chat-input .btn.stop:hover { background: #111827; }
+.stop-square { display: inline-block; width: 10px; height: 10px; border-radius: 2px; background: currentColor; }
 .bubble-pics { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 6px; }
 .bubble-pics img { display: block; max-width: 220px; max-height: 180px; border-radius: 8px; background: #fff; }
 .helper-body { flex: 1; min-height: 0; display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 14px; }

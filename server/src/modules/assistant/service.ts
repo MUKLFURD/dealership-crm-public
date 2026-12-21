@@ -68,7 +68,10 @@ export function systemPrompt(user: Pick<User, 'name'>, now: Date, webOn: boolean
 
 /** The AI helper: a private chat per user, with web search. It never reads CRM data. */
 export class AssistantService {
-  private busy = new Set<string>();
+  /** The answer being worked on in each chat, so Stop can cancel it. */
+  private running = new Map<string, { ctrl: AbortController; done: Promise<void>; token: string }>();
+  /** Stops that came in before their message reached the server (a big picture still uploading), by token, with when. */
+  private earlyStops = new Map<string, number>();
 
   constructor(
     private sql: Sql, private box: SecretBox, private core: CoreService,
@@ -142,7 +145,7 @@ export class AssistantService {
 
   async deleteChat(userId: string, chatId: string) {
     await this.chat(userId, chatId);
-    if (this.busy.has(chatId)) throw new HttpError(409, 'Wait for the current answer to finish');
+    if (this.running.has(chatId)) throw new HttpError(409, 'Wait for the current answer to finish');
     await this.sql`delete from assistant_chats where id = ${chatId}`;
   }
 
@@ -169,8 +172,28 @@ export class AssistantService {
     return this.modelFactory({ provider: s.provider, model: s.model, apiKey: this.box.decrypt(s.apiKeyEnc), baseUrl: s.baseUrl });
   }
 
+  /**
+   * Stops the answer being worked on in a chat. The message is taken back out of the chat, as if it was never sent,
+   * and nothing more is asked of the AI. Returns once the chat is free for the next message.
+   * With a token, only the message sent with that token is stopped, even if it has not reached the server yet.
+   */
+  async stop(userId: string, chatId: string, token = ''): Promise<{ chat: HelperChat }> {
+    await this.chat(userId, chatId);
+    const run = this.running.get(chatId);
+    if (run && (!token || run.token === token)) {
+      run.ctrl.abort();
+      await run.done;
+    } else if (token) {
+      const now = Date.now();
+      for (const [t, at] of this.earlyStops) if (now - at > 10 * 60_000) this.earlyStops.delete(t);
+      this.earlyStops.set(token, now);
+    }
+    return { chat: await this.chat(userId, chatId) };
+  }
+
   /** Saves the user's message, gets the AI's answer (searching the web as needed) and saves that too. */
-  async send(user: User, chatId: string, text: string, images: ImageUpload[] = []): Promise<{ question: HelperMessage; answer: HelperMessage; chat: HelperChat }> {
+  async send(user: User, chatId: string, text: string, images: ImageUpload[] = [], token = ''): Promise<
+    { question: HelperMessage; answer: HelperMessage; chat: HelperChat; stopped?: false } | { stopped: true; chat: HelperChat }> {
     const chat = await this.chat(user.id, chatId);
     const content = text.trim();
     if (!content && !images.length) throw badRequest('Type a message');
@@ -181,9 +204,15 @@ export class AssistantService {
       if (!mime) throw badRequest('Only JPEG, PNG, GIF or WebP pictures can be added');
       img.mime = mime;
     }
-    if (this.busy.has(chatId)) throw new HttpError(409, 'Wait for the current answer to finish');
-    this.busy.add(chatId);
+    if (this.running.has(chatId)) throw new HttpError(409, 'Wait for the current answer to finish');
+    const ctrl = new AbortController();
+    let finished!: () => void;
+    this.running.set(chatId, { ctrl, token, done: new Promise<void>((r) => { finished = r; }) });
+    if (token && this.earlyStops.delete(token)) ctrl.abort();
+    const signal = ctrl.signal;
+    let question: HelperMessage | undefined;
     try {
+      if (signal.aborted) return { stopped: true, chat };
       const model = await this.model();
       const web = await this.webSettings();
       const webOn = web.backend !== 'off';
@@ -192,7 +221,7 @@ export class AssistantService {
       const crmOn = user.role === 'admin' && !!this.crm;
 
       const prior = await this.history(user.id, chatId);
-      const question = await this.sql.begin(async (tx) => {
+      question = await this.sql.begin(async (tx) => {
         const [q] = await tx<HelperMessage[]>`
           insert into assistant_messages (user_id, chat_id, role, content) values (${user.id}, ${chatId}, 'user', ${content})
           returning id, role, content, steps, error, model, created_at`;
@@ -213,6 +242,7 @@ export class AssistantService {
       // So admins' helpers only open links the admin typed or that came back from a search.
       const openable = new Set(crmOn ? [...prior, question].filter((m) => m.role === 'user').flatMap((m) => linksIn(m.content)) : []);
       const runTool = async (name: string, args: Record<string, unknown>): Promise<string> => {
+        if (signal.aborted) return 'Error: the person stopped this answer.';
         try {
           if (CRM_TOOL_NAMES.has(name)) {
             if (!crmOn || !this.crm) return 'Error: you have no access to the CRM.';
@@ -254,12 +284,21 @@ export class AssistantService {
           history: await this.withImages(user.id, trimHistory([...prior.filter((m) => !m.error), question])),
           tools: [...(webOn ? TOOLS : []), ...(crmOn ? CRM_TOOLS : [])],
           runTool,
+          signal,
         });
         answerText = res.text;
         if (res.imagesRejected) steps.push({ type: 'note', text: 'This AI model can\'t see pictures, so it answered without them. An admin can pick a model that can in AI settings.' });
         if (res.toolsRejected) steps.push({ type: 'note', text: 'The AI service did not accept web search, so this answer is from memory.' });
       } catch (e) {
         error = (e as Error).message || 'The AI could not answer';
+      }
+      if (signal.aborted) {
+        // Stopped: take the message back out (its pictures go with it) and give the chat back its old name.
+        await this.sql.begin(async (tx) => {
+          await tx`delete from assistant_messages where id = ${question!.id}`;
+          await tx`update assistant_chats set title = ${chat.title} where id = ${chatId}`;
+        });
+        return { stopped: true, chat: await this.chat(user.id, chatId) };
       }
       const [answer] = await this.sql<HelperMessage[]>`
         insert into assistant_messages (user_id, chat_id, role, content, steps, error, model)
@@ -269,7 +308,8 @@ export class AssistantService {
       await this.sql`update assistant_chats set updated_at = now() where id = ${chatId}`;
       return { question, answer, chat: await this.chat(user.id, chatId) };
     } finally {
-      this.busy.delete(chatId);
+      this.running.delete(chatId);
+      finished();
     }
   }
 
