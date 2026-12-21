@@ -105,6 +105,13 @@ export function leadsRoutes(app: FastifyInstance, leads: LeadsService, core: Cor
     const body = parse(z.object({ text: z.string().min(1).max(5000) }), req.body);
     return { event: await leads.addNote(user, id, body.text) };
   });
+  // Change a comment, e.g. typed over in the leads list.
+  app.patch('/api/leads/:id/notes/:noteId', async (req) => {
+    const user = requireUser(req);
+    const { id, noteId } = parse(z.object({ id: z.uuid(), noteId: z.coerce.number().int().positive() }), req.params);
+    const body = parse(z.object({ text: z.string().min(1).max(5000) }), req.body);
+    return { event: await leads.editNote(user, id, noteId, body.text) };
+  });
 
   /** Lives here because deleting a user first takes their name off their open leads. */
   app.delete('/api/users/:id', async (req) => {

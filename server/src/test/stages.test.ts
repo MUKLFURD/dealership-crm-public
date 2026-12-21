@@ -103,6 +103,10 @@ describe('notes typed in the leads list', () => {
     expect(c).toMatchObject({ text: 'Called back, wants Saturday' });
     expect(c.at).toBeTruthy();
     expect(c.by).toBeTruthy();
+    const edited = await s.call(s.adminAuth, 'PATCH', `/api/leads/${lead.id}/notes/${c.id}`, { text: 'Called back, wants Sunday' });
+    expect(edited.status).toBe(200);
+    expect((await list()).last_comment).toMatchObject({ id: c.id, text: 'Called back, wants Sunday' });
+    expect((await s.call(s.adminAuth, 'PATCH', `/api/leads/${lead.id}/notes/999999`, { text: 'x' })).status).toBe(404);
   });
 
   it('ticks Sent on the first email, lets users change it, and lets them correct the message', async () => {
