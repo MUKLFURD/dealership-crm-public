@@ -131,7 +131,7 @@ export class CrmTools {
       return `${head} (spam left out):\n` + n.projects.map((p, i) => {
         const r = rows.find((x) => x.project_id === p.id);
         const nums = r ? `received ${r.received}, reached ${r.reached}, answered phone ${r.answered_phone}, deal ${r.deal}, sold ${r.sold}, lost ${r.lost}` : 'no leads';
-        return `- ${p.name}: ${nums}\n  salespeople: ${members[i].map((m) => m.name + (m.in_rotation ? '' : ' (not taking new leads)')).join(', ') || 'none'}`;
+        return `- ${p.name}: ${nums}\n  salespeople: ${members[i].map((m) => m.name).join(', ') || 'none'}`;
       }).join('\n');
     }
     if (name === 'crm_needs_attention') {

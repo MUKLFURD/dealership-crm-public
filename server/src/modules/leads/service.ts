@@ -65,7 +65,7 @@ export function sameFirstName(a: string, b: string): boolean {
   return x === y || x.startsWith(y) || y.startsWith(x);
 }
 
-/** Leads: the lead record, its timeline, and round-robin assignment. */
+/** Leads: the lead record and its timeline. Leads belong to a project; everyone in the project works them. */
 export class LeadsService {
   constructor(private sql: Sql, private events: EventBus, private core: CoreService) {}
 
@@ -209,9 +209,10 @@ export class LeadsService {
       ].filter(Boolean).join(' ')),
       channel: opts.channel ?? 'request', ...(sharedWith ? { sharedWithLeadId: sharedWith.id } : {}) },
       opts.addedBy ?? null);
+    // Leads belong to the project: everyone in it works them. Only a lead added by hand is marked with who added it.
     const assigned = opts.assignTo
       ? (await this.sql<Lead[]>`update leads set assigned_to = ${opts.assignTo} where id = ${lead.id} returning *`)[0]
-      : await this.assignNext(lead.id, projectId);
+      : null;
     await this.events.emit('lead.created', { leadId: lead.id, projectId, inquiryId });
     return { lead: assigned ?? lead, created: true };
   }
@@ -234,27 +235,6 @@ export class LeadsService {
     if (!lead) throw notFound('Lead not found');
     await this.core.audit(by.id, 'lead.delete', id, { name: [lead.first_name, lead.last_name].filter(Boolean).join(' '), email: lead.email, phone: lead.phone });
     await this.events.emit('lead.deleted', { leadId: id, projectId: lead.project_id });
-  }
-
-  /** Round robin over the project's rotation members. */
-  async assignNext(leadId: string, projectId: string, skipUserId?: string): Promise<Lead | null> {
-    const members = (await this.core.rotationMembers(projectId)).filter((id) => id !== skipUserId);
-    if (members.length === 0) return null;
-    return this.sql.begin(async (tx) => {
-      await tx`insert into assignment_state (project_id) values (${projectId}) on conflict do nothing`;
-      const [st] = await tx<{ last_user_id: string | null }[]>`
-        select last_user_id from assignment_state where project_id = ${projectId} for update`;
-      const idx = st.last_user_id ? members.indexOf(st.last_user_id) : -1;
-      const next = members[(idx + 1) % members.length];
-      await tx`update assignment_state set last_user_id = ${next} where project_id = ${projectId}`;
-      const [lead] = await tx<Lead[]>`update leads set assigned_to = ${next} where id = ${leadId} returning *`;
-      await tx`insert into lead_events (lead_id, kind, body) values (${leadId}, 'assigned',
-        ${tx.json({ userId: next, by: 'rotation' })})`;
-      return lead;
-    }).then(async (lead) => {
-      await this.events.emit('lead.assigned', { leadId, projectId, userId: lead.assigned_to! });
-      return lead;
-    });
   }
 
   async update(by: User, id: string, patch: Partial<Pick<Lead, 'first_name' | 'last_name' | 'email' | 'phone' |
@@ -422,17 +402,11 @@ export class LeadsService {
     return this.addEvent(id, 'note', { text: text.trim() }, by.id);
   }
 
-  /** Before a user is deleted: give their open leads to the next people in each project's rotation. */
+  /** Before a user is deleted: their open leads stay in the project, with nobody's name on them. */
   async reassignOpenLeadsOf(userId: string): Promise<number> {
-    const leads = await this.sql<Lead[]>`
-      select * from leads where assigned_to = ${userId} and status in ${this.sql(OPEN_STATUSES)}`;
-    for (const l of leads) {
-      const r = await this.assignNext(l.id, l.project_id, userId);
-      if (!r) {
-        await this.sql`update leads set assigned_to = null where id = ${l.id}`;
-        await this.addEvent(l.id, 'assigned', { userId: null, by: 'user_deleted' });
-      }
-    }
+    const leads = await this.sql<{ id: string }[]>`
+      update leads set assigned_to = null where assigned_to = ${userId} and status in ${this.sql(OPEN_STATUSES)} returning id`;
+    for (const l of leads) await this.addEvent(l.id, 'assigned', { userId: null, by: 'user_deleted' });
     return leads.length;
   }
 }

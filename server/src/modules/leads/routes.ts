@@ -105,7 +105,7 @@ export function leadsRoutes(app: FastifyInstance, leads: LeadsService, core: Cor
     return { event: await leads.addNote(user, id, body.text) };
   });
 
-  /** Lives here because deleting a user first hands their open leads to the rotation. */
+  /** Lives here because deleting a user first takes their name off their open leads. */
   app.delete('/api/users/:id', async (req) => {
     const admin = requireAdmin(req);
     const { id } = parse(idParam, req.params);

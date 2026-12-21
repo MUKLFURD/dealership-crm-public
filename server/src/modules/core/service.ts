@@ -164,14 +164,6 @@ export class CoreService {
       where m.project_id = ${projectId} order by u.name`;
   }
 
-  /** Active members who take new leads, in a stable order for round robin. */
-  async rotationMembers(projectId: string): Promise<string[]> {
-    const rows = await this.sql<{ id: string }[]>`
-      select u.id from project_members m join users u on u.id = m.user_id
-      where m.project_id = ${projectId} and m.in_rotation and u.active order by m.added_at, u.id`;
-    return rows.map((r) => r.id);
-  }
-
   async addMember(projectId: string, userId: string, inRotation = true) {
     await this.sql`insert into project_members (project_id, user_id, in_rotation)
       values (${projectId}, ${userId}, ${inRotation})

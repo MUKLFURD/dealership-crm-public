@@ -17,9 +17,9 @@ interface Item {
  * replied (the whole conversation, with the AI's suggested reply when there is one). Send & next. Nothing is sent without a click.
  */
 export default function SendQueue() {
-  const { projects, user, projectId } = useSession();
+  const { projects, projectId } = useSession();
   const [items, setItems] = useState<Item[] | null>(null);
-  const [mine, setMine] = useState(user.role !== 'admin');
+  const [mine, setMine] = useState(false);
   const [i, setI] = useState(0);
   const [emails, setEmails] = useState<Email[]>([]);
   const [showAll, setShowAll] = useState(false);
