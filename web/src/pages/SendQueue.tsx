@@ -1,12 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { api, fullName, get, when, type Draft, type Email, type Lead, type LeadEvent } from '../api';
+import { api, fullName, get, when, type Draft, type Email, type Lead, type LeadEvent, type Member } from '../api';
 import { useSession } from '../session';
 import { areaInfo, timeIn } from '../lib/areaCodes';
 import { useServerNow } from '../components/ClockStrip';
-import { EmailThread } from '../components/Timeline';
 import EmailComposer from '../components/EmailComposer';
-import { threadSubject } from '../components/Conversation';
+import Conversation from '../components/Conversation';
 
 interface Item {
   section: 'first' | 'reply'; lead: Lead; draft: Draft | null;
@@ -26,7 +25,8 @@ export default function SendQueue() {
   const [mine, setMine] = useState(false);
   const [sel, setSel] = useState('');
   const [emails, setEmails] = useState<Email[]>([]);
-  const [showAll, setShowAll] = useState(false);
+  const [lead, setLead] = useState<Lead | null>(null);
+  const [members, setMembers] = useState<Member[]>([]);
   const [message, setMessage] = useState('');
   const [err, setErr] = useState('');
   const [sentCount, setSentCount] = useState(0);
@@ -34,7 +34,6 @@ export default function SendQueue() {
   const [checking, setChecking] = useState(false);
   const [note, setNote] = useState('');
   const now = useServerNow();
-  const convo = useRef<HTMLDivElement>(null);
 
   const i = Math.max(0, items ? items.findIndex((x) => keyOf(x) === sel) : 0);
   const cur = items?.[i];
@@ -74,17 +73,18 @@ export default function SendQueue() {
       load(true);
     } catch (e) { setNote((e as Error).message); } finally { setChecking(false); }
   };
-  // the conversation and what they wrote in the inquiry
+  // the conversation, the lead as it is now (starred, pinned...) and what they wrote in the inquiry
+  const loadLead = useCallback(async (leadId: string) => {
+    const [e, r] = await Promise.all([get(`/api/leads/${leadId}/emails`), get(`/api/leads/${leadId}`)]);
+    setEmails(e.emails); setLead(r.lead); setMembers(r.members ?? []);
+    const m = [...(r.timeline as LeadEvent[])].reverse().find((x) => x.kind === 'inquiry' && String(x.body.message ?? '').trim());
+    setMessage(m ? String(m.body.message) : '');
+  }, []);
   useEffect(() => {
     if (!cur) return;
-    setEmails([]); setMessage(''); setErr(''); setShowAll(false);
-    get(`/api/leads/${cur.lead.id}/emails`).then((r) => setEmails(r.emails)).catch(() => {});
-    get(`/api/leads/${cur.lead.id}`).then((r) => {
-      const m = [...(r.timeline as LeadEvent[])].reverse().find((e) => e.kind === 'inquiry' && String(e.body.message ?? '').trim());
-      setMessage(m ? String(m.body.message) : '');
-    }).catch(() => {});
+    setEmails([]); setLead(null); setMessage(''); setErr('');
+    loadLead(cur.lead.id).catch(() => {});
   }, [curKey]);
-  useEffect(() => { convo.current?.scrollTo({ top: convo.current.scrollHeight }); }, [emails, showAll]);
 
   // take one entry out of the list. A send can finish after someone has already clicked on to another lead:
   // only when the one that left is the one open do we move on to the next, otherwise the selection stays where it is.
@@ -145,31 +145,29 @@ export default function SendQueue() {
                   {[project(cur.lead.project_id), cur.lead.vehicle_interest, area && `${area.stateName} | ${timeIn(area.timeZone, now)}`].filter(Boolean).join(' · ')}
                 </div>
               </div>
-              <div className="grow" />
+              <div style={{ flex: 1 }} />
               <span className="muted">{i + 1} of {items!.length}</span>
               <Link className="btn small" to={`/leads/${cur.lead.id}`}>Open lead</Link>
             </div>
             {cur.section === 'first' && message && <div className="queue-msg"><div className="muted" style={{ fontSize: 12, marginBottom: 2 }}>Their inquiry</div>{message}</div>}
-            {cur.section === 'reply' && (
-              <div>
-                <div className="row" style={{ marginBottom: 4 }}>
-                  <span className="muted" style={{ fontSize: 12 }}>{showAll ? 'Conversation, latest at the bottom' : 'Their latest email'}</span>
-                  {emails.length > 1 && <button className="link" style={{ fontSize: 12 }} onClick={() => setShowAll(!showAll)}>{showAll ? 'Show only the latest' : `Show earlier emails (${emails.length - 1})`}</button>}
-                </div>
-                <div className="queue-convo" ref={convo}>
-                  <EmailThread emails={showAll ? emails : emails.filter((e) => e.id === cur.lastIn?.id)} oldestFirst />
-                </div>
-              </div>
+            {lead?.id === cur.lead.id && (
+              <Conversation embedded lead={lead} emails={emails} members={members}
+                onChanged={() => { loadLead(cur.lead.id).catch(() => {}); load(true); }}
+                composer={({ replyTo, onScheduled }) => (
+                  <div className="draft" id="reply-box">
+                    <div className="row">
+                      {cur.draft ? <span className="badge-ai">AI {cur.draft.kind === 'reply' ? 'suggested reply' : 'first email'}</span>
+                        : <strong>{replyTo ? 'Reply to' : 'Email'} {cur.lead.first_name || 'this lead'}</strong>}
+                      <span className="muted">to {cur.lead.email}</span>
+                    </div>
+                    <EmailComposer key={curKey} lead={cur.lead} draft={cur.draft} replyTo={replyTo} lockSubject
+                      sendLabel="Send & next"
+                      onSent={() => { setSentCount((c) => c + 1); drop(curKey); }}
+                      onScheduled={() => { onScheduled(); drop(curKey); }}
+                      onDiscard={() => { if (cur.section === 'first') drop(curKey); }} />
+                  </div>
+                )} />
             )}
-            <div className="queue-compose-head">
-              {cur.draft ? <span className="badge-ai">AI {cur.draft.kind === 'reply' ? 'suggested reply' : 'first email'}</span> : <strong>Your reply</strong>}
-            </div>
-            <EmailComposer key={curKey} lead={cur.lead} draft={cur.draft}
-              replyTo={cur.lastIn ? { id: cur.lastIn.id, subject: emails.length ? threadSubject(emails) : cur.lastIn.subject } : null}
-              lockSubject
-              sendLabel="Send & next"
-              onSent={() => { setSentCount((c) => c + 1); drop(curKey); }}
-              onDiscard={() => { if (cur.section === 'first') drop(curKey); }} />
             {err && <div className="err">{err}</div>}
           </div>
         </div>

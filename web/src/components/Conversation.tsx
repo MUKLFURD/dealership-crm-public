@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { api, fullName, get, when, type Email, type Lead, type Member, type ScheduledEmail } from '../api';
 import DraftPanel from './DraftPanel';
 import { fmtWhen, textToHtml } from './EmailComposer';
@@ -26,11 +26,19 @@ const KEEP_LATEST = 3;
  * the subject as the title, older emails as one-line rows (the middle ones folded), the newest open,
  * scheduled emails, and the reply box at the bottom.
  */
-export default function Conversation({ lead, emails, members, onChanged }: {
+export default function Conversation({ lead, emails, members, onChanged, composer, embedded = false }: {
   lead: Lead; emails: Email[]; members: Member[]; onChanged: () => Promise<void> | void;
+  /**
+   * The reply box under the conversation. Default: the lead page's (AI draft or blank email).
+   * The Send queue passes its own (Send & next). replyTo is the latest email, with the conversation's subject.
+   */
+  composer?: (p: { replyTo: { id: string; subject: string } | null; onScheduled: () => void }) => ReactNode;
+  /** Inside another card (the Send queue): no border of its own. */
+  embedded?: boolean;
 }) {
   const list = [...emails].sort((a, b) => (a.created_at < b.created_at ? -1 : a.created_at > b.created_at ? 1 : 0));
   const latest = list.at(-1) ?? null;
+  const replyTo = latest ? { id: latest.id, subject: threadSubject(list) } : null;
   const [open, setOpen] = useState<Set<string>>(new Set());
   const [showOlder, setShowOlder] = useState(false);
   const [scheduled, setScheduled] = useState<ScheduledEmail[]>([]);
@@ -131,7 +139,7 @@ export default function Conversation({ lead, emails, members, onChanged }: {
   );
 
   return (
-    <div className="card conv">
+    <div className={`card conv${embedded ? ' embedded' : ''}`}>
       {list.length > 0 && (
         <>
           <div className="conv-bar">
@@ -168,11 +176,11 @@ export default function Conversation({ lead, emails, members, onChanged }: {
             </>}
           </div>
         ))}
-        <DraftPanel key={restore?.key ?? 0} lead={lead}
-          replyTo={latest ? { id: latest.id, subject: threadSubject(list) } : null}
+        {composer ? composer({ replyTo, onScheduled: () => { loadScheduled(); onChanged(); } }) : <DraftPanel key={restore?.key ?? 0} lead={lead}
+          replyTo={replyTo}
           initial={restore ? { subject: restore.subject, html: restore.html } : undefined}
           onSent={() => { setRestore(null); setOpen(new Set()); onChanged(); }}
-          onScheduled={() => { setRestore(null); loadScheduled(); onChanged(); }} />
+          onScheduled={() => { setRestore(null); loadScheduled(); onChanged(); }} />}
       </div>
     </div>
   );
