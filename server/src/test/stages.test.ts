@@ -84,6 +84,10 @@ describe('admin metrics and needs attention', () => {
       expect(r.find((x: any) => x.project_id === b.p.id)).toBeUndefined();
     }
     expect((await s.call(s.adminAuth, 'GET', '/api/admin/metrics?days=7')).body.metrics.find((x: any) => x.project_id === b.p.id)).toMatchObject({ received: 1 });
+    // Last 72 hours keeps the lead from 2 days ago and leaves it out at 4 days
+    expect((await s.call(s.adminAuth, 'GET', '/api/admin/metrics?days=3')).body.metrics.find((x: any) => x.project_id === b.p.id)).toMatchObject({ received: 1 });
+    await s.sql`update leads set created_at = now() - interval '4 days' where id = ${b.lead.id}`;
+    expect((await s.call(s.adminAuth, 'GET', '/api/admin/metrics?days=3')).body.metrics.find((x: any) => x.project_id === b.p.id)).toBeUndefined();
 
     const att = (await s.call(s.adminAuth, 'GET', '/api/admin/attention')).body;
     expect(att.pickups.map((l: any) => l.id)).toEqual([a.lead.id]);
