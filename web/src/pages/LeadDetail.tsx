@@ -85,8 +85,8 @@ export default function LeadDetail() {
           <div className="muted">{lead.vehicle_interest || 'No vehicle yet'}{lead.source ? ` · ${lead.source}` : ''}</div>
         </div>
         <div className="grow" />
-        <select value={lead.status} onChange={(e) => patch({ status: e.target.value as LeadStatus })}>
-          {STATUSES.map((s) => <option key={s} value={s}>{statusLabel(s)}</option>)}
+        <select className={`stage-select s-${lead.status}`} value={lead.status} onChange={(e) => patch({ status: e.target.value as LeadStatus })}>
+          {STATUSES.map((s) => <option key={s} value={s} className={`opt-${s}`}>{statusLabel(s)}</option>)}
         </select>
         <select value={lead.assigned_to ?? ''} onChange={(e) => patch({ assigned_to: e.target.value || null })}>
           <option value="">Unassigned</option>

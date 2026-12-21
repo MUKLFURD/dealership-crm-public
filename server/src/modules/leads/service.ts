@@ -28,6 +28,8 @@ export interface Lead {
   comment: string; day1_note: string; day2_note: string; day3_note: string;
   /** When each day note was last written; null while the note is empty. */
   day1_note_at: Date | null; day2_note_at: Date | null; day3_note_at: Date | null;
+  /** Set when an existing lead sends a new request; the list shows it on top, marked, until dismissed or emailed. */
+  returned_at: Date | null;
   /** "Sent" tick in the leads list: set when the first email goes out, or by hand. */
   email_sent_at: Date | null;
   /** The customer's message as corrected by hand; null means show the latest inquiry. */
@@ -98,7 +100,7 @@ export class LeadsService {
       where true
       ${f.projectId ? sql`and project_id = ${f.projectId}` : ids === 'all' ? sql`` : sql`and project_id in ${sql(ids)}`}
       ${f.status ? sql`and status = ${f.status}` : sql``}
-      ${f.open ? sql`and status in ${sql(OPEN_STATUSES)}` : sql``}
+      ${f.open ? sql`and (status in ${sql(OPEN_STATUSES)} or returned_at is not null)` : sql``}
       ${f.assignedTo ? sql`and assigned_to = ${f.assignedTo}` : sql``}
       and is_spam = ${f.spam ?? false}
       ${q ? sql`and (
@@ -117,7 +119,7 @@ export class LeadsService {
         from lead_events e left join users u on u.id = e.user_id
         where e.lead_id = leads.id and e.kind = 'note' order by e.created_at desc, e.id desc limit 1) as last_comment
       from leads ${where}
-      order by email_pinned desc, last_activity_at desc limit ${Math.min(f.limit ?? 50, LIST_MAX)} offset ${f.offset ?? 0}`;
+      order by (returned_at is not null) desc, email_pinned desc, last_activity_at desc limit ${Math.min(f.limit ?? 50, LIST_MAX)} offset ${f.offset ?? 0}`;
     const [{ n }] = await sql<{ n: number }[]>`select count(*)::int as n from leads ${where}`;
     return { leads, total: n };
   }
@@ -190,6 +192,7 @@ export class LeadsService {
           vehicle_interest = case when ${c.vehicleInterest ?? ''} <> '' then ${c.vehicleInterest ?? ''} else vehicle_interest end,
           postal_code = case when ${c.postalCode ?? ''} <> '' then ${(c.postalCode ?? '').slice(0, 20)} else postal_code end,
           status = ${reopen ? 'working' : existing.status},
+          returned_at = now(),
           last_activity_at = now()
         where id = ${existing.id} returning *`;
       const note = reopen
@@ -245,7 +248,7 @@ export class LeadsService {
 
   async update(by: User, id: string, patch: Partial<Pick<Lead, 'first_name' | 'last_name' | 'email' | 'phone' |
     'status' | 'assigned_to' | 'vehicle_interest' | 'is_spam' | 'pickup_date' | 'delivery_date' | 'postal_code' |
-    'comment' | 'day1_note' | 'day2_note' | 'day3_note' | 'message_edit'>> & { answered_phone?: boolean; email_sent?: boolean }): Promise<Lead> {
+    'comment' | 'day1_note' | 'day2_note' | 'day3_note' | 'message_edit'>> & { answered_phone?: boolean; email_sent?: boolean; returning?: boolean }): Promise<Lead> {
     const lead = await this.getForUser(by, id);
     const email = patch.email === undefined ? undefined : patch.email === null || patch.email === '' ? null : normalizeEmail(patch.email);
     if (patch.email && !email) throw badRequest('Invalid email');
@@ -279,6 +282,7 @@ export class LeadsService {
         day2_note_at = ${noteAt(patch.day2_note, lead.day2_note, lead.day2_note_at)},
         day3_note_at = ${noteAt(patch.day3_note, lead.day3_note, lead.day3_note_at)},
         message_edit = ${patch.message_edit === undefined ? lead.message_edit : patch.message_edit},
+        returned_at = ${patch.returning === false ? null : lead.returned_at},
         email_sent_at = ${patch.email_sent === undefined ? lead.email_sent_at : patch.email_sent ? (lead.email_sent_at ?? new Date()) : null},
         pickup_date = ${patch.pickup_date === undefined ? lead.pickup_date : patch.pickup_date || null},
         delivery_date = ${patch.delivery_date === undefined ? lead.delivery_date : patch.delivery_date || null},

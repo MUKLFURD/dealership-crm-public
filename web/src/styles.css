@@ -44,9 +44,12 @@ td { padding: 12px; border-bottom: 1px solid #f0f1f3; vertical-align: middle; }
 tr.click { cursor: pointer; }
 tr.click:hover td { background: #f9fafb; }
 .pill { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; }
-.s-new { background: #dbeafe; color: #1e40af; } .s-working { background: #fef3c7; color: #92400e; }
-.s-potential { background: #ffedd5; color: #9a3412; }
-.s-deal { background: #ede9fe; color: #5b21b6; } .s-sold { background: #d1fae5; color: #065f46; } .s-lost { background: #f3f4f6; color: #4b5563; }
+/* Stage colours: one per stage, used on pills, dropdowns and whole rows in the leads list. Working stays white. */
+.s-new { background: #dbeafe; color: #1e40af; } .s-working { background: #fff; color: #374151; box-shadow: inset 0 0 0 1px var(--line2); }
+.s-potential { background: #bbf7d0; color: #14532d; }
+.s-deal { background: #ede9fe; color: #5b21b6; } .s-sold { background: #fde68a; color: #78350f; } .s-lost { background: #e5e7eb; color: #374151; }
+option.opt-new { background: #dbeafe; } option.opt-working { background: #fff; } option.opt-potential { background: #bbf7d0; }
+option.opt-deal { background: #ede9fe; } option.opt-sold { background: #fde68a; } option.opt-lost { background: #e5e7eb; }
 .tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
 .tabs button { height: 42px; padding: 0 14px; border: 0; background: none; font: inherit; font-size: 14px; cursor: pointer; margin-bottom: -1px; border-bottom: 2px solid transparent; color: var(--muted); }
 .tabs button.on { border-bottom-color: var(--blue); color: var(--blue); font-weight: 600; }
@@ -395,3 +398,19 @@ tr.click:hover td.cell-ed { background: #fdf8ea; }
 .conv.embedded .conv-bar { border: 1px solid var(--line); border-radius: 10px; }
 .conv.embedded .conv-title, .conv.embedded .msgs { padding-left: 0; padding-right: 0; }
 .conv.embedded .msgs { padding-bottom: 0; }
+
+/* Leads list rows coloured by stage, across the whole row */
+.lead-grid-t tr.row-new td, .lead-grid-t tr.row-new td.cell-ed { background: #eff6ff; }
+.lead-grid-t tr.row-working td, .lead-grid-t tr.row-working td.cell-ed { background: #fff; }
+.lead-grid-t tr.row-potential td, .lead-grid-t tr.row-potential td.cell-ed { background: #dcfce7; }
+.lead-grid-t tr.row-deal td, .lead-grid-t tr.row-deal td.cell-ed { background: #f3f0ff; }
+.lead-grid-t tr.row-sold td, .lead-grid-t tr.row-sold td.cell-ed { background: #fef3c7; }
+.lead-grid-t tr.row-lost td, .lead-grid-t tr.row-lost td.cell-ed { background: #eceef1; color: #4b5563; }
+/* An earlier lead that sent a new request: orange row and tag, on top of the list */
+.lead-grid-t tr.row-returning td, .lead-grid-t tr.row-returning td.cell-ed { background: #ffedd5; }
+.lead-grid-t tr.row-returning td:first-child { box-shadow: inset 4px 0 0 #ea580c; }
+.lead-grid-t tr.click:hover td { filter: brightness(.97); }
+.returning-tag { display: inline-flex; align-items: center; gap: 4px; margin-top: 4px; padding: 1px 4px 1px 8px; border-radius: 999px; background: #ea580c; color: #fff; font-size: 11px; font-weight: 600; }
+.returning-tag button { all: unset; cursor: pointer; padding: 0 5px; border-radius: 999px; font-size: 13px; line-height: 1; }
+.returning-tag button:hover { background: rgba(255, 255, 255, .25); }
+.stage-select { font-weight: 600; border: 0; }

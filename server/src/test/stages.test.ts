@@ -70,6 +70,29 @@ describe('notes typed in the leads list', () => {
     expect(renamed.body.lead).toMatchObject({ first_name: 'Anna', last_name: 'Berg' });
   });
 
+  it('brings a returning lead to the top, marked, keeping its notes, until dismissed or emailed', async () => {
+    const { p, lead } = await projectWithLead('One', 'a@x.com');
+    await s.app.inject({ method: 'POST', url: `/api/intake/${p.intake_token}`, payload: { email: 'b@x.com', first_name: 'Bo' } });
+    await settle(s);
+    await s.call(s.adminAuth, 'PATCH', `/api/leads/${lead.id}`, { status: 'sold', comment: 'Bought the F-150', day1_note: 'Called' });
+    const list = async () => (await s.call(s.adminAuth, 'GET', `/api/leads?projectId=${p.id}&open=true`)).body.leads;
+    expect((await list()).map((l: any) => l.email)).toEqual(['b@x.com']);
+    await s.app.inject({ method: 'POST', url: `/api/intake/${p.intake_token}`, payload: { email: 'a@x.com', first_name: 'Ann', message: 'Back for a second car' } });
+    await settle(s);
+    const back = await list();
+    expect(back.map((l: any) => l.email)).toEqual(['a@x.com', 'b@x.com']);
+    expect(back[0]).toMatchObject({ status: 'sold', comment: 'Bought the F-150', day1_note: 'Called', message: 'Back for a second car' });
+    expect(back[0].returned_at).toBeTruthy();
+    await s.call(s.adminAuth, 'PATCH', `/api/leads/${lead.id}`, { returning: false });
+    expect((await list()).map((l: any) => l.email)).toEqual(['b@x.com']);
+    // a new request again, then an email to them clears the mark
+    await s.app.inject({ method: 'POST', url: `/api/intake/${p.intake_token}`, payload: { email: 'a@x.com', first_name: 'Ann' } });
+    await settle(s);
+    expect((await list())[0].returned_at).toBeTruthy();
+    await s.call(s.adminAuth, 'POST', `/api/leads/${lead.id}/emails`, { subject: 'Hi', text: 'Hello' });
+    expect((await list()).map((l: any) => l.email)).toEqual(['b@x.com']);
+  });
+
   it('lists the newest comment from the lead page', async () => {
     const { p, lead } = await projectWithLead();
     const list = async () => (await s.call(s.adminAuth, 'GET', `/api/leads?projectId=${p.id}`)).body.leads[0];

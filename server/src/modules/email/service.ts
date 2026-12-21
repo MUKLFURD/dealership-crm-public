@@ -334,6 +334,8 @@ export class EmailService {
         ${this.sql.json(files.map((f) => ({ filename: f.filename, size: f.content.length, photoId: f.photoId, uploadId: f.uploadId })) as any)}) returning *`;
     await this.leads.addEvent(lead.id, 'email_out', { emailId: email.id, subject: msg.subject, attachments: files.length }, userId);
     if (isFirst) await this.sql`update leads set email_sent_at = coalesce(email_sent_at, now()) where id = ${lead.id}`;
+    // answering a returning lead clears its "new request" mark in the list
+    await this.sql`update leads set returned_at = null where id = ${lead.id} and returned_at is not null`;
     if (lead.status === 'new') {
       await this.sql`update leads set status = 'working' where id = ${lead.id} and status = 'new'`;
       await this.leads.addEvent(lead.id, 'status', { from: 'new', to: 'working', note: 'First email sent.' }, userId);

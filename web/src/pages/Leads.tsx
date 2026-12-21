@@ -82,6 +82,11 @@ export default function Leads() {
     patchLocal(lead.id, { ...local, email_sent_at: updated.email_sent_at,
       day1_note_at: updated.day1_note_at, day2_note_at: updated.day2_note_at, day3_note_at: updated.day3_note_at });
   };
+  const dismissReturning = async (lead: Lead) => {
+    setError(''); patchLocal(lead.id, { returned_at: null });
+    try { await api('PATCH', `/api/leads/${lead.id}`, { returning: false }); }
+    catch (e) { patchLocal(lead.id, { returned_at: lead.returned_at }); setError((e as Error).message); }
+  };
   const toggleSent = async (lead: Lead, on: boolean) => {
     setError(''); patchLocal(lead.id, { email_sent_at: on ? new Date().toISOString() : null });
     try { await saveField(lead, { email_sent: on }, {}); }
@@ -168,10 +173,14 @@ export default function Leads() {
               {data?.leads.map((l) => {
                 const area = areaInfo(l.phone);
                 return (
-                <tr key={l.id} className="click" onClick={() => nav(`/leads/${l.id}`)}>
+                <tr key={l.id} className={`click row-${l.status}${l.returned_at ? ' row-returning' : ''}`} onClick={() => nav(`/leads/${l.id}`)}>
                   <td><span className={`src src-${l.channel}`} title={SRC[l.channel]?.[1]}>{SRC[l.channel]?.[0] ?? 'R'}</span></td>
                   <td className="nowrap">{postedDay(l.created_at)}</td>
-                  <td><div style={{ fontWeight: 600 }}>{l.email_pinned && <span className="lead-flag" title="Pinned">📌</span>}{l.email_starred && <span className="lead-flag star" title="Starred">★</span>}{fullName(l)}{l.email_unread && <span className="unread-dot" title="Unread email" />}</div>{l.vehicle_interest && <div className="muted" style={{ fontSize: 12 }}>{l.vehicle_interest}</div>}{(l.open_todos ?? 0) > 0 && <TodoChip n={l.open_todos!} due={l.next_due ?? null} />}</td>
+                  <td><div style={{ fontWeight: 600 }}>{l.email_pinned && <span className="lead-flag" title="Pinned">📌</span>}{l.email_starred && <span className="lead-flag star" title="Starred">★</span>}{fullName(l)}{l.email_unread && <span className="unread-dot" title="Unread email" />}</div>{l.vehicle_interest && <div className="muted" style={{ fontSize: 12 }}>{l.vehicle_interest}</div>}{(l.open_todos ?? 0) > 0 && <TodoChip n={l.open_todos!} due={l.next_due ?? null} />}
+                    {l.returned_at && <div className="returning-tag" title={`Was already a lead. New request ${new Date(l.returned_at).toLocaleString()}`}>
+                      Returning · new request {postedDay(l.returned_at)}
+                      <button type="button" aria-label="Dismiss returning mark" title="Seen, remove the mark" onClick={(e) => { e.stopPropagation(); dismissReturning(l); }}>×</button>
+                    </div>}</td>
                   <td className="cell-ed"><NoteCell value={l.message ?? ''} label={`Message from ${fullName(l)}`} placeholder="-" className="msg"
                     save={(v) => saveField(l, { message_edit: v }, { message: v, message_edit: v })} /></td>
                   <td className="contact-c"><div className="ell" title={l.email ?? ''}><CopyText text={l.email ?? ''} /></div><div className="muted"><CopyText text={formatPhone(l.phone)} /></div></td>
