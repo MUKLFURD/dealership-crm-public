@@ -9,6 +9,7 @@ import LeadBoard from '../components/LeadBoard';
 import AddLead from '../components/AddLead';
 import { TodoChip } from '../components/LeadWork';
 import NoteCell from '../components/NoteCell';
+import HScroll from '../components/HScroll';
 
 const SRC = { request: ['R', 'Request (web form or lead provider)'], email: ['E', 'Email'], call: ['C', 'Phone call'] } as const;
 const postedDay = (iso: string) => new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
@@ -102,7 +103,7 @@ export default function Leads() {
     const p = new URLSearchParams();
     p.set('projectId', projectId);
     if (status && view === 'list') p.set('status', status);
-    if (view === 'board') p.set('limit', '200');
+    p.set('limit', '5000'); // every lead on one page
     if (mine) p.set('assignedTo', user.id);
     if (spam) p.set('spam', 'true');
     if (params.get('q')) p.set('q', params.get('q')!);
@@ -138,7 +139,7 @@ export default function Leads() {
       {adding && <AddLead projectId={projectId} onClose={() => setAdding(false)} />}
       {error && <div className="err">{error}</div>}
       {view === 'board' ? (data && <LeadBoard leads={data.leads} onChanged={() => setReload((n) => n + 1)} />) : (
-      <div className="card" style={{ padding: 0, overflow: 'auto' }}>
+      <HScroll className="card" style={{ padding: 0 }}>
         {data && data.leads.length === 0 ? (
           <div className="empty">No leads yet. New inquiries from your website show up here, or use Add lead for emails and calls.</div>
         ) : (
@@ -187,7 +188,7 @@ export default function Leads() {
             </tbody>
           </table>
         )}
-      </div>
+      </HScroll>
       )}
     </>
   );

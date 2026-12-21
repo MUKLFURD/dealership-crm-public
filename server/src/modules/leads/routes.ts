@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import type { LeadsService } from './service.js';
-import { LEAD_STATUSES } from './service.js';
+import { LEAD_STATUSES, LIST_MAX } from './service.js';
 import type { CoreService } from '../core/service.js';
 import { idParam, parse, requireAdmin, requireUser } from '../../shared/http.js';
 import { badRequest } from '../../shared/errors.js';
@@ -16,7 +16,7 @@ export function leadsRoutes(app: FastifyInstance, leads: LeadsService, core: Cor
     const q = parse(z.object({
       projectId: z.uuid().optional(), status: statusEnum.optional(), assignedTo: z.uuid().optional(),
       q: z.string().max(100).optional(), spam: z.enum(['true', 'false']).optional(),
-      limit: z.coerce.number().int().min(1).max(200).optional(), offset: z.coerce.number().int().min(0).optional(),
+      limit: z.coerce.number().int().min(1).max(LIST_MAX).optional(), offset: z.coerce.number().int().min(0).optional(),
     }), req.query);
     return leads.list(user, { ...q, status: q.status as any, spam: q.spam === 'true' });
   });
