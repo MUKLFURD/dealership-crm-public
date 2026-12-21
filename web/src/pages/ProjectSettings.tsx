@@ -93,15 +93,19 @@ function GlobalInstructions() {
 interface SigOption { style: string; label: string; html: string; lines: string; default_lines: string; edited: boolean }
 
 function SignatureTab({ id }: { id: string }) {
-  const [d, setD] = useState<{ style: string; body: string; options: SigOption[]; custom_html: string } | null>(null);
+  const [d, setD] = useState<{ style: string; body: string; html_body: string; custom_format: 'text' | 'html'; options: SigOption[]; custom_html: string } | null>(null);
   const [style, setStyle] = useState('simple');
   const [body, setBody] = useState('');
+  const [htmlBody, setHtmlBody] = useState('');
+  const [format, setFormat] = useState<'text' | 'html'>('text');
+  const [customPreview, setCustomPreview] = useState('');
   const [lines, setLines] = useState<Record<string, string>>({});
   const [previews, setPreviews] = useState<Record<string, string>>({});
   const [editing, setEditing] = useState<string | null>(null);
   const [msg, setMsg] = useState(''); const [err, setErr] = useState('');
   const apply = (r: any) => {
-    setD(r); setStyle(r.style); setBody(r.body); setEditing(null);
+    setD(r); setStyle(r.style); setBody(r.body); setHtmlBody(r.html_body ?? ''); setFormat(r.custom_format ?? 'text');
+    setCustomPreview(r.custom_html); setEditing(null);
     setLines(Object.fromEntries(r.options.map((o: SigOption) => [o.style, o.lines])));
     setPreviews(Object.fromEntries(r.options.map((o: SigOption) => [o.style, o.html])));
   };
@@ -115,12 +119,23 @@ function SignatureTab({ id }: { id: string }) {
     }, 300);
     return () => clearTimeout(t);
   }, [editing, lines, id]);
+  // live preview of the custom one, as text lines or HTML
+  useEffect(() => {
+    if (!d) return;
+    const t = setTimeout(() => {
+      api('POST', `/api/projects/${id}/signature/preview`, { style: 'custom', format, lines: format === 'html' ? htmlBody : body })
+        .then((r) => setCustomPreview(r.html)).catch(() => {});
+    }, 300);
+    return () => clearTimeout(t);
+  }, [d, format, body, htmlBody, id]);
   if (!d) return null;
   const changed = d.options.filter((o) => (lines[o.style] ?? '') !== o.lines);
+  const customChanged = body !== d.body || htmlBody !== (d.html_body ?? '') || format !== (d.custom_format ?? 'text');
   const save = async () => {
     setMsg(''); setErr('');
     const edits = Object.fromEntries(changed.map((o) => [o.style, lines[o.style] ?? '']));
-    try { apply(await api('PUT', `/api/projects/${id}/signature`, { style, body, edits })); setMsg('Saved'); } catch (e) { setErr((e as Error).message); }
+    try { apply(await api('PUT', `/api/projects/${id}/signature`, { style, body, edits, html_body: htmlBody, custom_format: format })); setMsg('Saved'); }
+    catch (e) { setErr((e as Error).message); }
   };
   return (
     <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
@@ -151,15 +166,35 @@ function SignatureTab({ id }: { id: string }) {
             </div>
           );
         })}
-        <label className={`sig-option${style === 'custom' ? ' on' : ''}`}>
-          <div className="row"><input type="radio" name="sig" style={{ height: 'auto' }} checked={style === 'custom'} onChange={() => setStyle('custom')} /> <b>Write my own</b></div>
-          <textarea rows={5} value={body} onChange={(e) => { setBody(e.target.value); setStyle('custom'); }}
-            placeholder={'[salesperson name], [salesperson title]\n[dealership name]\n[dealership phone]'} />
-        </label>
+        <div className={`sig-option${style === 'custom' ? ' on' : ''}`}>
+          <div className="row">
+            <label className="row" style={{ cursor: 'pointer' }}><input type="radio" name="sig" style={{ height: 'auto' }} checked={style === 'custom'} onChange={() => setStyle('custom')} /> <b>Write my own</b></label>
+            <div className="grow" />
+            <div className="sig-format" role="group" aria-label="Signature format">
+              {(['text', 'html'] as const).map((f) => (
+                <button key={f} type="button" className={`btn small${format === f ? ' on' : ''}`} aria-pressed={format === f}
+                  onClick={() => { setFormat(f); setStyle('custom'); }}>{f === 'text' ? 'Text' : 'HTML'}</button>
+              ))}
+            </div>
+          </div>
+          {(style === 'custom' || (format === 'html' ? htmlBody : body).trim()) && customPreview
+            && <div className="sig-preview" dangerouslySetInnerHTML={{ __html: customPreview }} />}
+          {format === 'text'
+            ? <textarea rows={5} value={body} onChange={(e) => { setBody(e.target.value); setStyle('custom'); }}
+                placeholder={'[salesperson name], [salesperson title]\n[dealership name]\n[dealership phone]'} />
+            : <>
+                <textarea rows={10} value={htmlBody} onChange={(e) => { setHtmlBody(e.target.value); setStyle('custom'); }} spellCheck={false}
+                  style={{ fontFamily: 'ui-monospace, Menlo, monospace', fontSize: 12 }}
+                  placeholder={'<table cellpadding="0" cellspacing="0">\n  <tr>\n    <td style="padding-right:12px"><img src="https://yoursite.com/logo.png" width="80" alt="[dealership name]"></td>\n    <td>\n      <b>[salesperson name]</b><br>\n      [dealership name]<br>\n      <a href="tel:[dealership phone]">[dealership phone]</a> · <a href="[dealership website]">[dealership website]</a>\n    </td>\n  </tr>\n</table>'} />
+                <div className="muted" style={{ fontSize: 12 }}>Paste or write HTML; [variables] work here too. Tables, links, images (https links) and inline
+                  styles are kept. Scripts, forms, iframes and anything that could run code are removed before sending, as the preview shows.
+                  The plain-text part of the email is made from it.</div>
+              </>}
+        </div>
       </div>
-      {editing && <VariableHelp />}
+      {(editing || (style === 'custom' && format === 'html')) && <VariableHelp />}
       <div className="row"><button className="btn primary" onClick={save}>Save signature</button><Saved msg={msg} err={err} />
-        {changed.length > 0 && <span className="muted">Unsaved changes</span>}</div>
+        {(changed.length > 0 || customChanged) && <span className="muted">Unsaved changes</span>}</div>
     </div>
   );
 }

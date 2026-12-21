@@ -7,6 +7,8 @@ export interface Template {
   copied_from: string | null; customized: boolean; updated_at: Date;
 }
 
+export interface ProjectSignature { style: string; body: string; edits: Record<string, string>; html_body: string; custom_format: 'text' | 'html' }
+
 /** Templates (basic and per project) and the one signature each project has. */
 export class TemplatesService {
   constructor(private sql: Sql, events: EventBus) {
@@ -71,17 +73,18 @@ export class TemplatesService {
   /**
    * style: one of the ready-made signatures, or 'custom' (body). A project with none uses 'simple'.
    * edits: the project's own lines for any ready-made style (missing = that style's default lines).
+   * A custom signature is either lines of text (body) or HTML (html_body); custom_format ('text' or 'html') picks one.
    */
-  async signature(projectId: string): Promise<{ style: string; body: string; edits: Record<string, string> }> {
-    const [r] = await this.sql<{ style: string; body: string; edits: Record<string, string> }[]>`
-      select style, body, edits from project_signatures where project_id = ${projectId}`;
-    return r ?? { style: 'simple', body: '', edits: {} };
+  async signature(projectId: string): Promise<ProjectSignature> {
+    const [r] = await this.sql<ProjectSignature[]>`
+      select style, body, edits, html_body, custom_format from project_signatures where project_id = ${projectId}`;
+    return r ?? { style: 'simple', body: '', edits: {}, html_body: '', custom_format: 'text' };
   }
 
-  async setSignature(projectId: string, userId: string, sig: { style: string; body: string; edits: Record<string, string> }) {
-    await this.sql`insert into project_signatures (project_id, style, body, edits, updated_by)
-      values (${projectId}, ${sig.style}, ${sig.body}, ${this.sql.json(sig.edits)}, ${userId})
+  async setSignature(projectId: string, userId: string, sig: ProjectSignature) {
+    await this.sql`insert into project_signatures (project_id, style, body, edits, html_body, custom_format, updated_by)
+      values (${projectId}, ${sig.style}, ${sig.body}, ${this.sql.json(sig.edits)}, ${sig.html_body}, ${sig.custom_format}, ${userId})
       on conflict (project_id) do update set style = excluded.style, body = excluded.body, edits = excluded.edits,
-        updated_by = excluded.updated_by, updated_at = now()`;
+        html_body = excluded.html_body, custom_format = excluded.custom_format, updated_by = excluded.updated_by, updated_at = now()`;
   }
 }

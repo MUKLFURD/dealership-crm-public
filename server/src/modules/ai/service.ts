@@ -10,7 +10,7 @@ import { InventoryService } from '../inventory/service.js';
 import { makeProvider, type LlmProvider, type ProviderName, DEFAULT_MODELS } from './providers.js';
 import { buildUserPrompt, SYSTEM_PROMPT } from './prompt.js';
 import { VARIABLES, fillVariables, varKey } from './variables.js';
-import { renderSignature, SIGNATURE_STYLES, DEFAULT_LINES, isStyle, isReady } from './signatures.js';
+import { renderSignature, renderHtmlSignature, SIGNATURE_STYLES, DEFAULT_LINES, isStyle, isReady } from './signatures.js';
 import { areaInfo } from '../../shared/areaCodes.js';
 import { stripQuoted } from './prompt.js';
 import type { Project } from '../core/service.js';
@@ -191,6 +191,7 @@ export class AiService {
     const sig = await this.templates.signature(projectId);
     const values = await this.valuesFor(project, sender, lead);
     const style = isStyle(sig.style) ? sig.style : 'simple';
+    if (style === 'custom' && sig.custom_format === 'html') return renderHtmlSignature(values, sig.html_body);
     return renderSignature(style, values, style === 'custom' ? sig.body : sig.edits[style] ?? '');
   }
 
@@ -201,26 +202,31 @@ export class AiService {
     const sig = await this.templates.signature(projectId);
     const values = await this.valuesFor(project, viewer);
     return {
-      style: sig.style, body: sig.body,
+      style: sig.style, body: sig.body, html_body: sig.html_body, custom_format: sig.custom_format,
       options: SIGNATURE_STYLES.map((o) => {
         const edited = sig.edits[o.style]?.trim() ? sig.edits[o.style] : null;
         return { ...o, lines: edited ?? DEFAULT_LINES[o.style], default_lines: DEFAULT_LINES[o.style], edited: !!edited,
           html: renderSignature(o.style, values, edited ?? '').html };
       }),
-      custom_html: renderSignature('custom', values, sig.body).html,
+      custom_html: (sig.custom_format === 'html' ? renderHtmlSignature(values, sig.html_body) : renderSignature('custom', values, sig.body)).html,
     };
   }
 
   /** Live preview while someone edits the lines of a signature. */
-  async previewSignature(projectId: string, viewer: User, style: string, lines: string) {
+  async previewSignature(projectId: string, viewer: User, style: string, lines: string, format: 'text' | 'html' = 'text') {
     if (!isStyle(style)) throw badRequest('Unknown signature style');
     const project = await this.core.getProject(projectId);
     if (!project) throw notFound('Project not found');
-    return renderSignature(style, await this.valuesFor(project, viewer), lines);
+    const values = await this.valuesFor(project, viewer);
+    return style === 'custom' && format === 'html' ? renderHtmlSignature(values, lines) : renderSignature(style, values, lines);
   }
 
-  /** edits: new lines for any ready-made styles; an empty string or the default lines resets that style. */
-  async saveSignature(projectId: string, user: User, style: string, body: string, edits?: Record<string, string>) {
+  /**
+   * edits: new lines for any ready-made styles; an empty string or the default lines resets that style.
+   * html: the custom HTML signature and whether the custom one is HTML (left as they were when not given).
+   */
+  async saveSignature(projectId: string, user: User, style: string, body: string, edits?: Record<string, string>,
+    html?: { html_body?: string; custom_format?: 'text' | 'html' }) {
     if (!isStyle(style)) throw badRequest('Unknown signature style');
     const cur = await this.templates.signature(projectId);
     const next = { ...cur.edits };
@@ -228,7 +234,8 @@ export class AiService {
       if (!isReady(k)) throw badRequest('Unknown signature style');
       if (!v.trim() || v.trim() === DEFAULT_LINES[k]) delete next[k]; else next[k] = v;
     }
-    await this.templates.setSignature(projectId, user.id, { style, body, edits: next });
+    await this.templates.setSignature(projectId, user.id, { style, body, edits: next,
+      html_body: html?.html_body ?? cur.html_body, custom_format: html?.custom_format ?? cur.custom_format });
     return this.signatureOptions(projectId, user);
   }
 
