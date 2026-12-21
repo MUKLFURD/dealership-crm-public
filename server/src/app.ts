@@ -68,12 +68,16 @@ export async function buildApp(deps: AppDeps): Promise<{ app: FastifyInstance; s
 
   const core = new CoreService(sql, events);
   const leads = new LeadsService(sql, events, core);
-  const intake = new IntakeService(sql, events, leads);
+  const intake = new IntakeService(sql, events, leads, (m, e) => app.log.error({ err: e }, m));
   const templates = new TemplatesService(sql, events);
   const inventory = new InventoryService(sql, config.uploadDir);
   // First start with the car library: save the cars projects already have.
   await inventory.backfillLibrary().catch((e) => app.log.error({ err: e }, 'car library backfill failed'));
-  const email = new EmailService(sql, events, box, leads, deps.transport ?? realTransport, config.publicUrl, config.uploadDir);
+  const email = new EmailService(sql, events, box, leads, deps.transport ?? realTransport, config.publicUrl, config.uploadDir,
+    (m, e) => app.log.error({ err: e }, m));
+  // lead-provider emails (ADF) go through intake like a website inquiry, so they are in the inquiry log too
+  email.leadFromProviderEmail = async (projectId, adf) =>
+    (await intake.receive(projectId, adf, { rawBody: adf, contentType: 'email (ADF)' })).leadId;
   const ai = new AiService(sql, events, box, core, leads, email, templates, inventory, deps.providerFactory);
   const assistant = new AssistantService(sql, box, core, deps.chatModelFactory, deps.assistantWeb, new CrmTools(core, leads, email));
   const weather = new WeatherService(sql, async (id) => (await core.getProject(id))?.address ?? '', deps.weatherFetch);

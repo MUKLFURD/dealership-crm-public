@@ -23,7 +23,10 @@ let polling = false;
 const timer = setInterval(async () => {
   if (polling) return;
   polling = true;
-  try { await services.email.pollAll(); } catch (e) { app.log.error(e, 'mail poll failed'); } finally { polling = false; }
+  try { await services.email.pollAll(); } catch (e) { app.log.error(e, 'mail poll failed'); }
+  // inquiries saved while making their lead failed (a database hiccup, a restart) are tried again
+  try { await services.intake.retryFailed(); } catch (e) { app.log.error(e, 'inquiry retry failed'); }
+  finally { polling = false; }
 }, config.imapPollSeconds * 1000);
 
 const shutdown = async () => {

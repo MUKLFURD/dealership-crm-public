@@ -11,3 +11,6 @@ Stages: new, working, deal (Ongoing deal), sold, lost. Sold leads can have `pick
 `answered_phone_at` is set by hand; `email_opened_at` is set by the email module's open tracking (`markOpened`).
 Admin only: `GET /api/admin/metrics?days=7|30|90|all` (counts per project) and `GET /api/admin/attention`
 (pick-ups and deliveries today/tomorrow in US Eastern, sold leads without a pick-up date, ongoing deals, upcoming pick-ups).
+
+Matching repeat inquiries: same email or phone in the project. If the first names differ (two people sharing a family
+email or phone), the inquiry becomes its own lead, with a note naming the other one.

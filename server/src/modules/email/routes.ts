@@ -71,6 +71,48 @@ export function emailRoutes(app: FastifyInstance, email: EmailService, core: Cor
     return { received: await email.poll(id) };
   });
 
+  // ---- emails from people who are not leads ----
+  app.get('/api/projects/:id/unmatched-emails', async (req) => {
+    const user = requireUser(req);
+    const { id } = parse(idParam, req.params);
+    await core.assertProjectAccess(user, id);
+    return { emails: await email.unmatched(id) };
+  });
+
+  const unmatchedFor = async (req: Parameters<typeof requireUser>[0]) => {
+    const user = requireUser(req);
+    const { id } = parse(idParam, req.params);
+    const e = await email.get(id);
+    if (!e || e.direction !== 'in' || !(await core.canAccessProject(user, e.project_id))) throw notFound('Email not found');
+    return { user, e };
+  };
+
+  /** Makes a lead from an email (or adds it to the existing lead with that address), and puts the email on its timeline. */
+  app.post('/api/emails/:id/lead', async (req) => {
+    const { user, e } = await unmatchedFor(req);
+    const b = parse(z.object({
+      first_name: z.string().max(100).default(''), last_name: z.string().max(100).default(''),
+      email: z.string().max(200).nullish(), phone: z.string().max(50).nullish(),
+      vehicle_interest: z.string().max(300).default(''), message: z.string().max(5000).default(''),
+      postal_code: z.string().max(20).default(''),
+    }), req.body);
+    if (e.lead_id) return { leadId: e.lead_id, created: false };
+    const { lead, created } = await leads.upsertFromInquiry(e.project_id, null, {
+      firstName: b.first_name.trim(), lastName: b.last_name.trim(), email: b.email ?? e.from_addr.split(',')[0], phone: b.phone ?? null,
+      vehicleInterest: b.vehicle_interest.trim(), message: b.message.trim(), postalCode: b.postal_code.trim(), source: 'Email',
+    }, { channel: 'email', addedBy: user.id });
+    await email.attachToLead(e, lead);
+    await core.audit(user.id, 'email.make_lead', e.id, { leadId: lead.id });
+    return { leadId: lead.id, created };
+  });
+
+  app.post('/api/emails/:id/not-a-lead', async (req) => {
+    const { user, e } = await unmatchedFor(req);
+    await email.markReviewed(e.id);
+    await core.audit(user.id, 'email.not_a_lead', e.id);
+    return { ok: true };
+  });
+
   app.get('/api/leads/:id/emails', async (req) => {
     const user = requireUser(req);
     const { id } = parse(idParam, req.params);

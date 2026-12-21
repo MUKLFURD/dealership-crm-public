@@ -27,8 +27,10 @@ export interface MailTransport {
   /**
    * Messages in INBOX with uid > sinceUid. On the first check (or when the server's
    * uidValidity changed) nothing is returned and latestUid marks "now", so old mail is not imported.
+   * If uidValidity changed after an earlier check (the server renumbered its mail), messages from `since` on are
+   * returned instead, so mail that came in meanwhile is not skipped (repeats are dropped by Message-ID).
    */
-  fetchNew(s: ImapSettings, uidValidity: string | null, sinceUid: number):
+  fetchNew(s: ImapSettings, uidValidity: string | null, sinceUid: number, since?: Date | null):
     Promise<{ uidValidity: string; latestUid: number; messages: IncomingMail[] }>;
   verifyImap(s: ImapSettings): Promise<void>;
 }
@@ -56,10 +58,14 @@ export const realTransport: MailTransport = {
     await c.connect();
     await c.logout();
   },
-  async fetchNew(s, uidValidity, sinceUid) {
+  async fetchNew(s, uidValidity, sinceUid, since) {
     const c = imap(s);
     await c.connect();
     const out: IncomingMail[] = [];
+    const read = async (msg: { uid: number; source?: Buffer }) => {
+      if (!msg.source) return;
+      out.push(await parseMail(msg.uid, msg.source));
+    };
     try {
       const lock = await c.getMailboxLock('INBOX');
       try {
@@ -93,3 +99,30 @@ export const realTransport: MailTransport = {
     }
   },
 };
+
+/** One message as IncomingMail. A message the parser cannot read is kept as raw text instead of stopping the check. */
+export async function parseMail(uid: number, source: Buffer): Promise<IncomingMail> {
+  try {
+    const p = await simpleParser(source);
+    const addr = (a: any) => (Array.isArray(a) ? a : a ? [a] : []).flatMap((x: any) => x.value.map((v: any) => v.address)).join(', ');
+    return {
+      uid,
+      messageId: p.messageId ?? null,
+      inReplyTo: p.inReplyTo ?? null,
+      references: Array.isArray(p.references) ? p.references.join(' ') : p.references ?? '',
+      fromAddr: addr(p.from), toAddrs: addr(p.to), subject: p.subject ?? '',
+      text: p.text ?? '', html: typeof p.html === 'string' ? p.html : null, date: p.date ?? new Date(),
+    };
+  } catch {
+    const raw = source.toString('utf8');
+    const head = raw.split(/\r?\n\r?\n/)[0];
+    const h = (name: string) => head.match(new RegExp(`^${name}:\\s*(.*)$`, 'im'))?.[1].trim() ?? '';
+    const from = h('From').match(/[^\s<>"]+@[^\s<>"]+/)?.[0] ?? h('From');
+    const date = new Date(h('Date'));
+    return {
+      uid, messageId: h('Message-ID') || null, inReplyTo: h('In-Reply-To') || null, references: h('References'),
+      fromAddr: from, toAddrs: h('To'), subject: h('Subject') || '(email could not be read)',
+      text: raw.slice(0, 200_000), html: null, date: isNaN(+date) ? new Date() : date,
+    };
+  }
+}
