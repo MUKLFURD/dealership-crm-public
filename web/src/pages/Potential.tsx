@@ -13,7 +13,7 @@ export default function Potential() {
   const { projects, user } = useSession();
   const nav = useNavigate();
   const [leads, setLeads] = useState<(Lead & { message?: string | null })[] | null>(null);
-  const [mine, setMine] = useState(user.role !== 'admin');
+  const [mine, setMine] = useState(false);
   const [err, setErr] = useState('');
 
   useEffect(() => {

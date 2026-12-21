@@ -20,9 +20,9 @@ const keyOf = (x: Item) => `${x.lead.id}:${x.draft?.id ?? ''}:${x.lastIn?.id ?? 
  * replied (the whole conversation, with the AI's suggested reply when there is one). Send & next. Nothing is sent without a click.
  */
 export default function SendQueue() {
-  const { projects, user, projectId } = useSession();
+  const { projects, projectId } = useSession();
   const [items, setItems] = useState<Item[] | null>(null);
-  const [mine, setMine] = useState(user.role !== 'admin');
+  const [mine, setMine] = useState(false);
   const [sel, setSel] = useState('');
   const [emails, setEmails] = useState<Email[]>([]);
   const [showAll, setShowAll] = useState(false);
