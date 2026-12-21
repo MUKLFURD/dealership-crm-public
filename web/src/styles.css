@@ -388,6 +388,10 @@ tr.click:hover td.cell-ed { background: #fdf8ea; }
 .lead-flag.star { color: #d97706; }
 .unread-dot { display: inline-block; width: 8px; height: 8px; border-radius: 4px; background: var(--blue); margin-left: 6px; vertical-align: middle; }
 .last-c-t { white-space: pre-wrap; font-size: 13px; }
+.conv.embedded { border: 0; border-radius: 0; background: none; }
+.conv.embedded .conv-bar { border: 1px solid var(--line); border-radius: 10px; }
+.conv.embedded .conv-title, .conv.embedded .msgs { padding-left: 0; padding-right: 0; }
+.conv.embedded .msgs { padding-bottom: 0; }
 
 /* contacts book */
 .contacts-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px; align-items: start; }
