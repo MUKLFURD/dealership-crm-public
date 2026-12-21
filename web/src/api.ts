@@ -33,8 +33,14 @@ export interface Lead {
   /** List view only: open to-dos and the soonest due date among them. */
   open_todos?: number; next_due?: string | null;
   postal_code: string;
-  /** Latest inquiry message; only in the leads list. */
+  /** Latest inquiry message (or the hand-corrected one); only in the leads list. */
   message?: string | null;
+  /** The customer's message as corrected in the leads list; null shows the latest inquiry. */
+  message_edit: string | null;
+  /** Notes typed straight into the leads list. */
+  comment: string; day1_note: string; day2_note: string; day3_note: string;
+  /** "Sent" tick: set when the first email goes out, or by hand. */
+  email_sent_at: string | null;
 }
 export interface LeadEvent { id: number; kind: string; body: Record<string, any>; user_id: string | null; created_at: string }
 export interface Email {

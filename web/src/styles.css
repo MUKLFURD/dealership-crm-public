@@ -272,3 +272,29 @@ tr.click:hover td { background: #f9fafb; }
 .lib-projects { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin: 4px 0; }
 .lib-chip { font-size: 12px; background: var(--blue-soft); color: var(--blue); padding: 2px 8px; border-radius: 10px; }
 .lib-details { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); font-size: 13px; white-space: pre-wrap; }
+
+/* Leads list as a spreadsheet: lines between columns, drag-to-resize headers, notes typed in the cells */
+.lead-grid-t { table-layout: fixed; border-collapse: separate; border-spacing: 0; }
+.lead-grid-t th, .lead-grid-t td { border-right: 1px solid var(--line2); overflow-wrap: anywhere; }
+.lead-grid-t th:last-child, .lead-grid-t td:last-child { border-right: 0; }
+.lead-grid-t th { position: relative; user-select: none; border-bottom: 1px solid var(--line2); padding: 7px 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; background: #fff; }
+.lead-grid-t th.ed { background: #fffbeb; color: #92400e; }
+.lead-grid-t td { padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.lead-grid-t tbody tr:last-child td { border-bottom: 0; }
+.col-grip { position: absolute; top: 0; right: -4px; width: 8px; height: 100%; cursor: col-resize; z-index: 1; }
+.col-grip:hover, body.col-resizing .col-grip:active { background: var(--blue); opacity: .5; }
+body.col-resizing { cursor: col-resize; user-select: none; }
+.lead-grid-t td.cell-ed { padding: 3px; background: #fffdf7; }
+.lead-grid-t td.cell-ed.today { background: var(--blue-soft); }
+tr.click:hover td.cell-ed { background: #fdf8ea; }
+.day-d { font-size: 11px; color: var(--muted2); padding: 0 5px; }
+.today .day-d { color: var(--blue); font-weight: 600; }
+.note-in { display: block; width: 100%; min-height: 30px; field-sizing: content; overflow: hidden; resize: none; border: 1px solid transparent; border-radius: 4px; background: transparent; font-size: 13px; line-height: 1.4; padding: 3px 5px; }
+.note-in:hover { border-color: var(--line2); background: #fff; }
+.note-in:focus { outline: 2px solid var(--blue); outline-offset: -1px; border-color: var(--blue); background: #fff; }
+.note-in:disabled { opacity: .6; }
+.note-in.bad { border-color: #fca5a5; background: #fef2f2; }
+.note-in.msg { font-size: 14px; color: #374151; }
+.contact-c .ell { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lead-grid-t td.sent-c { text-align: center; vertical-align: middle; cursor: default; }
+.sent-box { width: 18px; height: 18px; accent-color: #16a34a; cursor: pointer; margin: 0; }

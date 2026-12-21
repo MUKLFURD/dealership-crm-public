@@ -80,6 +80,9 @@ export function leadsRoutes(app: FastifyInstance, leads: LeadsService, core: Cor
       vehicle_interest: z.string().max(300).optional(), is_spam: z.boolean().optional(),
       pickup_date: dateStr.nullable().optional(), delivery_date: dateStr.nullable().optional(),
       answered_phone: z.boolean().optional(), postal_code: z.string().max(20).optional(),
+      comment: z.string().max(2000).optional(), day1_note: z.string().max(2000).optional(),
+      day2_note: z.string().max(2000).optional(), day3_note: z.string().max(2000).optional(),
+      message_edit: z.string().max(5000).nullable().optional(), email_sent: z.boolean().optional(),
     }), req.body);
     return { lead: await leads.update(user, id, body as any) };
   });
