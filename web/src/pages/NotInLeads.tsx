@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { api, get, when } from '../api';
 import { useSession } from '../session';
+import { PeriodSelect, usePeriod } from '../lib/period';
 
 interface Contact { firstName?: string; lastName?: string; email?: string | null; phone?: string | null; vehicleInterest?: string; message?: string; postalCode?: string; source?: string }
 interface Inquiry {
@@ -86,7 +87,7 @@ export default function NotInLeads() {
   const [inq, setInq] = useState<Inquiry[] | null>(null);
   const [mails, setMails] = useState<UnmatchedEmail[] | null>(null);
   const [log, setLog] = useState<Inquiry[] | null>(null);
-  const [days, setDays] = useState(7);
+  const [days] = usePeriod();
   const [open, setOpen] = useState<string | null>(null);
   const [raw, setRaw] = useState<string | null>(null);
   const [err, setErr] = useState('');
@@ -195,9 +196,7 @@ export default function NotInLeads() {
           <div className="row" style={{ marginBottom: 10 }}>
             <span className="muted">Every inquiry the website and lead providers sent, newest first. Use it to compare with another system.</span>
             <div className="grow" style={{ flex: 1 }} />
-            <select value={days} onChange={(e) => setDays(Number(e.target.value))} style={{ width: 'auto' }}>
-              {[1, 7, 30, 90].map((d) => <option key={d} value={d}>Last {d === 1 ? 'day' : `${d} days`}</option>)}
-            </select>
+            <PeriodSelect />
             {log && <span className="muted">{log.length}</span>}
           </div>
           {log && log.length === 0 ? <div className="muted">No inquiries in this time.</div> : (

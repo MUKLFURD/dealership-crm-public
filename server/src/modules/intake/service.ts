@@ -2,6 +2,7 @@ import type { Sql } from '../../db.js';
 import type { EventBus } from '../../shared/events.js';
 import type { LeadsService, InquiryContact } from '../leads/service.js';
 import { flattenFields, parseIntakeBody, stripNul } from './parse.js';
+import { periodSince, type Period } from '../../shared/period.js';
 
 /**
  * Turns whatever a website form or lead provider sends into a contact.
@@ -125,13 +126,15 @@ export class IntakeService {
 
   /**
    * A project's inquiries, newest first, with what the CRM read from each.
+   * period: the shared date filter, by when it was received.
    * review: only the ones that are not a lead (no contact details, failed, or their lead was deleted).
    */
-  async list(projectId: string, f: { review?: boolean; days?: number; limit?: number } = {}) {
+  async list(projectId: string, f: { review?: boolean; period?: Period; limit?: number } = {}) {
     const sql = this.sql;
+    const since = f.period ? await periodSince(sql, f.period) : null;
     const rows = await sql<Inquiry[]>`select * from inquiries where project_id = ${projectId}
       ${f.review ? sql`and lead_id is null and status <> 'dismissed'` : sql``}
-      ${f.days ? sql`and received_at > now() - make_interval(days => ${f.days})` : sql``}
+      ${since ? sql`and received_at >= ${since}` : sql``}
       order by received_at desc limit ${Math.min(f.limit ?? 500, 2000)}`;
     return rows.map((r) => ({
       id: r.id, received_at: r.received_at, source: r.source, lead_id: r.lead_id, error: r.error,
