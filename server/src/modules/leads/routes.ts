@@ -16,10 +16,10 @@ export function leadsRoutes(app: FastifyInstance, leads: LeadsService, core: Cor
     const user = requireUser(req);
     const q = parse(z.object({
       projectId: z.uuid().optional(), status: statusEnum.optional(), assignedTo: z.uuid().optional(),
-      q: z.string().max(100).optional(), spam: z.enum(['true', 'false']).optional(),
+      q: z.string().max(100).optional(), spam: z.enum(['true', 'false']).optional(), open: z.enum(['true', 'false']).optional(),
       limit: z.coerce.number().int().min(1).max(LIST_MAX).optional(), offset: z.coerce.number().int().min(0).optional(),
     }), req.query);
-    return leads.list(user, { ...q, status: q.status as any, spam: q.spam === 'true' });
+    return leads.list(user, { ...q, status: q.status as any, spam: q.spam === 'true', open: q.open === 'true' });
   });
 
   app.get('/api/leads/:id', async (req) => {
@@ -83,7 +83,7 @@ export function leadsRoutes(app: FastifyInstance, leads: LeadsService, core: Cor
       answered_phone: z.boolean().optional(), postal_code: z.string().max(20).optional(),
       comment: z.string().max(2000).optional(), day1_note: z.string().max(2000).optional(),
       day2_note: z.string().max(2000).optional(), day3_note: z.string().max(2000).optional(),
-      message_edit: z.string().max(5000).nullable().optional(), email_sent: z.boolean().optional(),
+      message_edit: z.string().max(5000).nullable().optional(), email_sent: z.boolean().optional(), returning: z.literal(false).optional(),
     }), req.body);
     return { lead: await leads.update(user, id, body as any) };
   });

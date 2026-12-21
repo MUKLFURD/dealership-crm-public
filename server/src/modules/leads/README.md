@@ -3,7 +3,7 @@ Lead records and the lead timeline (`lead_events`).
 - Leads belong to their project, not to a salesperson: new leads arrive unassigned and everyone with access to the project works them.
   `assigned_to` is an optional label set by hand (a lead added by hand gets the person who added it).
 - Matching: same email or phone in the same project = same lead.
-- Repeat inquiry: Lost reopens as Working, Sold stays Sold; the timeline notes what happened.
+- Repeat inquiry: Lost reopens as Working, Sold stays Sold; the timeline notes what happened. `returned_at` is set so the list shows the lead on top, marked as returning (also under In work when Sold), until `PATCH {returning:false}` or an email to them clears it.
 - Deleting a user (`DELETE /api/users/:id`) first takes their name off their open leads; the leads stay in the project.
 - Events: emits `lead.created`, `lead.repeat`, `lead.assigned`, `lead.status_changed`, `lead.spam_changed`.
 

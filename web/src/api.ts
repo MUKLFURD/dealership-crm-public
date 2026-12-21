@@ -41,6 +41,8 @@ export interface Lead {
   comment: string; day1_note: string; day2_note: string; day3_note: string;
   /** When each day note was last written; null while the note is empty. */
   day1_note_at: string | null; day2_note_at: string | null; day3_note_at: string | null;
+  /** Set when an existing lead sent a new request; shown on top of the list, marked, until dismissed or emailed. */
+  returned_at?: string | null;
   /** Newest comment from the lead page; only in the leads list. */
   last_comment?: { text: string; at: string; by: string | null } | null;
   /** "Sent" tick: set when the first email goes out, or by hand. */
