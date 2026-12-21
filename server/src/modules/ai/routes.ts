@@ -99,7 +99,14 @@ export function aiRoutes(app: FastifyInstance, ai: AiService, core: CoreService,
     const user = requireUser(req);
     const q = parse(z.object({ projectId: z.uuid().optional(), mine: z.enum(['1', '0']).optional() }), req.query);
     const items = await ai.queue(user, { projectId: q.projectId, mine: q.mine === '1' });
-    return { queue: items, total: items.length };
+    const drafting = q.projectId ? await ai.draftingCount(user, q.projectId) : 0;
+    return { queue: items, total: items.length, drafting };
+  });
+  // "Check for missing first emails": writes a first email for new leads that should have one in the queue but don't.
+  app.post('/api/drafts/queue/refresh', async (req) => {
+    const user = requireUser(req);
+    const b = parse(z.object({ projectId: z.uuid(), mine: z.boolean().optional() }), req.body);
+    return ai.refreshFirstDrafts(user, { projectId: b.projectId, mine: b.mine });
   });
 
   app.get('/api/leads/:id/drafts', async (req) => {
