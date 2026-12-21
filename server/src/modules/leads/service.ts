@@ -21,6 +21,12 @@ export interface Lead {
   postal_code: string;
   /** How the lead came in. */
   channel: LeadChannel;
+  /** Notes typed straight into the leads list: a general comment and one per follow-up day. */
+  comment: string; day1_note: string; day2_note: string; day3_note: string;
+  /** "Sent" tick in the leads list: set when the first email goes out, or by hand. */
+  email_sent_at: Date | null;
+  /** The customer's message as corrected by hand; null means show the latest inquiry. */
+  message_edit: string | null;
 }
 export type LeadChannel = 'request' | 'email' | 'call';
 
@@ -86,8 +92,8 @@ export class LeadsService {
         )` : sql``}`;
     // message: what the customer wrote in their latest inquiry, for the list view
     const leads = await sql<(Lead & { message: string | null })[]>`select leads.*,
-      (select e.body->>'message' from lead_events e where e.lead_id = leads.id and e.kind = 'inquiry'
-        order by e.created_at desc, e.id desc limit 1) as message,
+      coalesce(leads.message_edit, (select e.body->>'message' from lead_events e where e.lead_id = leads.id and e.kind = 'inquiry'
+        order by e.created_at desc, e.id desc limit 1)) as message,
       (select count(*)::int from lead_todos t where t.lead_id = leads.id and t.done_at is null) as open_todos,
       (select to_char(min(t.due_date), 'YYYY-MM-DD') from lead_todos t where t.lead_id = leads.id and t.done_at is null) as next_due
       from leads ${where}
@@ -212,7 +218,8 @@ export class LeadsService {
   }
 
   async update(by: User, id: string, patch: Partial<Pick<Lead, 'first_name' | 'last_name' | 'email' | 'phone' |
-    'status' | 'assigned_to' | 'vehicle_interest' | 'is_spam' | 'pickup_date' | 'delivery_date' | 'postal_code'>> & { answered_phone?: boolean }): Promise<Lead> {
+    'status' | 'assigned_to' | 'vehicle_interest' | 'is_spam' | 'pickup_date' | 'delivery_date' | 'postal_code' |
+    'comment' | 'day1_note' | 'day2_note' | 'day3_note' | 'message_edit'>> & { answered_phone?: boolean; email_sent?: boolean }): Promise<Lead> {
     const lead = await this.getForUser(by, id);
     const email = patch.email === undefined ? undefined : patch.email === null || patch.email === '' ? null : normalizeEmail(patch.email);
     if (patch.email && !email) throw badRequest('Invalid email');
@@ -235,6 +242,12 @@ export class LeadsService {
         vehicle_interest = ${patch.vehicle_interest ?? lead.vehicle_interest},
         is_spam = ${patch.is_spam ?? lead.is_spam},
         postal_code = ${patch.postal_code ?? lead.postal_code},
+        comment = ${patch.comment ?? lead.comment},
+        day1_note = ${patch.day1_note ?? lead.day1_note},
+        day2_note = ${patch.day2_note ?? lead.day2_note},
+        day3_note = ${patch.day3_note ?? lead.day3_note},
+        message_edit = ${patch.message_edit === undefined ? lead.message_edit : patch.message_edit},
+        email_sent_at = ${patch.email_sent === undefined ? lead.email_sent_at : patch.email_sent ? (lead.email_sent_at ?? new Date()) : null},
         pickup_date = ${patch.pickup_date === undefined ? lead.pickup_date : patch.pickup_date || null},
         delivery_date = ${patch.delivery_date === undefined ? lead.delivery_date : patch.delivery_date || null},
         answered_phone_at = ${patch.answered_phone === undefined ? lead.answered_phone_at : patch.answered_phone ? (lead.answered_phone_at ?? new Date()) : null},
