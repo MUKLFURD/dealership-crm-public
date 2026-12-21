@@ -7,7 +7,7 @@ import { MAX_ATTACHMENT_BYTES, type EmailService } from '../email/service.js';
 import { htmlToText } from '../email/html.js';
 import type { TemplatesService } from '../templates/service.js';
 import { InventoryService } from '../inventory/service.js';
-import { makeProvider, type LlmProvider, type ProviderName, DEFAULT_MODELS } from './providers.js';
+import { makeProvider, AiRefusedError, type LlmProvider, type ProviderName, DEFAULT_MODELS } from './providers.js';
 import { buildUserPrompt, SYSTEM_PROMPT } from './prompt.js';
 import { VARIABLES, fillVariables, varKey } from './variables.js';
 import { renderSignature, SIGNATURE_STYLES, DEFAULT_LINES, isStyle, isReady } from './signatures.js';
@@ -30,11 +30,22 @@ export interface QueueItem {
 }
 export interface Guide { guide: string; auto_first_draft: boolean; auto_reply_draft: boolean }
 
+/** Background drafts that talk to the AI at the same time; more at once trips the provider's rate limits. */
+const BACKGROUND_SLOTS = 2;
+/** Tries per background draft before it is marked failed. */
+const BACKGROUND_TRIES = 3;
+/** A draft still 'generating' after this long was cut off (e.g. a restart) and can be written again. */
+const STUCK_MS = 10 * 60 * 1000;
+
 type ProviderFactory = (s: { provider: ProviderName; model: string; apiKey: string; baseUrl?: string }) => LlmProvider;
 
 /** AI drafts: writes first emails and replies from the project's guide. Never sends anything by itself. */
 export class AiService {
   private pending = new Set<Promise<unknown>>();
+  private active = 0;
+  private waiting: (() => void)[] = [];
+  /** Wait before retrying a failed background draft (grows with each try). Tests set it to 0. */
+  retryDelayMs = 3000;
 
   constructor(
     private sql: Sql, events: EventBus, private box: SecretBox,
@@ -285,6 +296,15 @@ export class AiService {
       .slice(0, 300);
   }
 
+  /** First emails the AI is still writing in a project (the Send queue checks back until they are done). */
+  async draftingCount(user: User, projectId: string): Promise<number> {
+    if (!(await this.core.canAccessProject(user, projectId))) return 0;
+    const [r] = await this.sql<{ n: number }[]>`select count(*)::int as n from ai_drafts
+      where project_id = ${projectId} and kind = 'first' and status = 'generating'
+        and updated_at > ${new Date(Date.now() - STUCK_MS)} and sent_email_id is null`;
+    return r.n;
+  }
+
   /** A template with this lead's [variables] filled in; ones with no value stay in brackets for the user to fill. */
   async fillTemplate(user: User, leadId: string, templateId: string) {
     const lead = await this.leads.getForUser(user, leadId);
@@ -319,10 +339,48 @@ export class AiService {
     if (!lead?.email || lead.is_spam) return;
     if (!(await this.email.isReady(lead.project_id))) return;
     if (!(await this.settings()).apiKeyEnc) return;
+    await this.background(lead, kind, replyToEmailId);
+  }
+
+  /** Creates the draft row now; the AI writes it in the background, a few at a time, retrying on errors. */
+  private async background(lead: Lead, kind: 'first' | 'reply', replyToEmailId: string | null) {
     const draft = await this.createRow(lead, kind, replyToEmailId, '', null);
-    const run = this.fill(draft.id, lead, kind, replyToEmailId, '', null);
+    const run = this.inSlot(() => this.fill(draft.id, lead, kind, replyToEmailId, '', null, null, BACKGROUND_TRIES));
     this.pending.add(run);
     run.finally(() => this.pending.delete(run));
+  }
+
+  private async inSlot<T>(fn: () => Promise<T>): Promise<T> {
+    while (this.active >= BACKGROUND_SLOTS) await new Promise<void>((r) => this.waiting.push(r));
+    this.active++;
+    try { return await fn(); } finally { this.active--; this.waiting.shift()?.(); }
+  }
+
+  /**
+   * "Check for missing first emails" in the Send queue: new leads that never got an email and have no
+   * first email ready (the AI failed, it was cut off, or the lead came in before AI was set up) get one written now.
+   * Only leads from the last 30 days, at most 100 per press. Returns how many are being written.
+   */
+  async refreshFirstDrafts(user: User, f: { projectId: string; mine?: boolean }): Promise<{ drafting: number }> {
+    if (!(await this.core.canAccessProject(user, f.projectId))) throw notFound('Project not found');
+    if (!(await this.email.isReady(f.projectId))) throw badRequest('Set up the project mailbox first');
+    await this.provider(); // fail fast if no key
+    const sql = this.sql;
+    const stuck = new Date(Date.now() - STUCK_MS);
+    const ids = await sql<{ id: string }[]>`select l.id from leads l
+      where l.project_id = ${f.projectId} and l.status = 'new' and l.email is not null and not l.is_spam
+        and l.created_at > now() - interval '30 days'
+        ${f.mine ? sql`and l.assigned_to = ${user.id}` : sql``}
+        and not exists (select 1 from emails e where e.lead_id = l.id)
+        and not exists (select 1 from ai_drafts d where d.lead_id = l.id
+          and (d.status in ('ready', 'sent') or (d.status = 'generating' and d.updated_at > ${stuck})))
+      order by l.created_at limit 100`;
+    if (!ids.length) return { drafting: 0 };
+    // drafts cut off mid-write are replaced by the new ones
+    await sql`update ai_drafts set status = 'failed', error = 'Interrupted', updated_at = now()
+      where lead_id in ${sql(ids.map((r) => r.id))} and status = 'generating'`;
+    for (const lead of await this.leads.getMany(ids.map((r) => r.id))) await this.background(lead, 'first', null);
+    return { drafting: ids.length };
   }
 
   /** A user asks for a draft (or a new version). Waits for the AI and returns the finished draft. */
@@ -370,13 +428,23 @@ export class AiService {
   }
 
   private async fill(draftId: string, lead: Lead, kind: 'first' | 'reply', replyToEmailId: string | null,
-    instructions: string, user: User | null, current: { subject: string; body: string } | null = null) {
+    instructions: string, user: User | null, current: { subject: string; body: string } | null = null, tries = 1) {
     try {
       const provider = await this.provider();
       const [row] = await this.sql<{ photo_ids: string[] }[]>`select photo_ids from ai_drafts where id = ${draftId}`;
       const user_prompt = await this.buildPrompt(lead, kind, replyToEmailId, instructions, user, row?.photo_ids ?? [], current);
       await this.sql`update ai_drafts set prompt = ${user_prompt} where id = ${draftId}`;
-      const out = await provider.draft({ system: SYSTEM_PROMPT, user: user_prompt });
+      let out: { subject: string; body: string };
+      for (let n = 1; ; n++) {
+        try {
+          out = await provider.draft({ system: SYSTEM_PROMPT, user: user_prompt });
+          break;
+        } catch (e) {
+          // a busy or flaky AI often works a moment later; a refusal will not
+          if (n >= tries || e instanceof AiRefusedError) throw e;
+          await new Promise((r) => setTimeout(r, this.retryDelayMs * n));
+        }
+      }
       await this.sql`update ai_drafts set status = 'ready', subject = ${out.subject}, body = ${out.body},
         provider = ${provider.name}, model = ${provider.model}, error = null, updated_at = now() where id = ${draftId}`;
     } catch (e) {

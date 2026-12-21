@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { fullName, get, when, type Draft, type Email, type Lead, type LeadEvent } from '../api';
+import { api, fullName, get, when, type Draft, type Email, type Lead, type LeadEvent } from '../api';
 import { useSession } from '../session';
 import { areaInfo, timeIn } from '../lib/areaCodes';
 import { useServerNow } from '../components/ClockStrip';
@@ -26,20 +26,47 @@ export default function SendQueue() {
   const [message, setMessage] = useState('');
   const [err, setErr] = useState('');
   const [sentCount, setSentCount] = useState(0);
+  const [drafting, setDrafting] = useState(0);
+  const [checking, setChecking] = useState(false);
+  const [note, setNote] = useState('');
   const now = useServerNow();
   const convo = useRef<HTMLDivElement>(null);
 
-  const load = useCallback(() => {
+  const cur = items?.[i];
+  const curKey = cur ? `${cur.lead.id}:${cur.draft?.id ?? ''}:${cur.lastIn?.id ?? ''}` : '';
+  const curRef = useRef('');
+  curRef.current = curKey;
+
+  // keep: stay on the email that is open (a refresh while someone is typing must not jump to another lead)
+  const load = useCallback((keep = false) => {
     if (!projectId) return;
     // one project at a time: the one picked in the sidebar
     const q = new URLSearchParams({ projectId });
     if (mine) q.set('mine', '1');
-    get<{ queue: Item[] }>(`/api/drafts/queue?${q}`).then((r) => { setItems(r.queue); setI(0); }, (e) => setErr(e.message));
+    get<{ queue: Item[]; drafting: number }>(`/api/drafts/queue?${q}`).then((r) => {
+      const at = keep ? r.queue.findIndex((x) => `${x.lead.id}:${x.draft?.id ?? ''}:${x.lastIn?.id ?? ''}` === curRef.current) : -1;
+      setItems(r.queue); setI(Math.max(0, at)); setDrafting(r.drafting ?? 0);
+      if (!r.drafting) setNote((n) => (n.startsWith('Writing') ? 'Done. The new first emails are in the queue.' : n));
+      window.dispatchEvent(new Event('crm:queue-changed'));
+    }, (e) => setErr(e.message));
   }, [mine, projectId]);
   useEffect(() => { load(); }, [load]);
+  // while the AI is still writing first emails, check back every few seconds
+  useEffect(() => {
+    if (!drafting) return;
+    const t = setTimeout(() => load(true), 4000);
+    return () => clearTimeout(t);
+  }, [drafting, items, load]);
 
-  const cur = items?.[i];
-  const curKey = cur ? `${cur.lead.id}:${cur.draft?.id ?? ''}:${cur.lastIn?.id ?? ''}` : '';
+  const checkMissing = async () => {
+    if (!projectId) return;
+    setChecking(true); setNote('');
+    try {
+      const r = await api<{ drafting: number }>('POST', '/api/drafts/queue/refresh', { projectId, mine });
+      setNote(r.drafting ? `Writing ${r.drafting} missing first email${r.drafting === 1 ? '' : 's'}…` : 'Every new lead already has a first email.');
+      load(true);
+    } catch (e) { setNote((e as Error).message); } finally { setChecking(false); }
+  };
   // the conversation and what they wrote in the inquiry
   useEffect(() => {
     if (!cur) return;
@@ -79,6 +106,11 @@ export default function SendQueue() {
           {items ? `${firsts.length} new · ${replies.length} repl${replies.length === 1 ? 'y' : 'ies'}` : ''}{sentCount ? ` · ${sentCount} sent` : ''}
         </span>
         <div className="grow" />
+        {(note || drafting > 0) && <span className="muted" style={{ fontSize: 13 }}>{note || `AI is writing ${drafting} first email${drafting === 1 ? '' : 's'}…`}</span>}
+        <button className="btn small" onClick={checkMissing} disabled={checking || !projectId}
+          title="Find new leads that have no first email in the queue and have the AI write one">
+          {checking ? 'Checking…' : 'Check for missing first emails'}
+        </button>
         <label className="row muted"><input type="checkbox" checked={mine} onChange={(e) => setMine(e.target.checked)} style={{ height: 'auto' }} /> Only my leads</label>
       </div>
       {items && items.length === 0 ? (

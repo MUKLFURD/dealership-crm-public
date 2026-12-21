@@ -207,6 +207,53 @@ describe('AI email drafts (gate 1)', () => {
     expect((await s.call(s.adminAuth, 'GET', '/api/drafts/queue')).body.queue).toHaveLength(0);
   });
 
+  it('send queue: a flaky AI is retried, and "check for missing first emails" fills the gaps', async () => {
+    const p = await ready();
+    s.services.ai.retryDelayMs = 0;
+    const real = s.provider.draft.bind(s.provider);
+    // every other call fails, like a provider that rate-limits a burst of new leads
+    let n = 0;
+    s.provider.draft = async (req) => { if (n++ % 2 === 1) throw new Error('429 rate limited'); return real(req); };
+    const send = (email: string, first_name: string) => s.app.inject({ method: 'POST', url: `/api/intake/${p.intake_token}`, payload: { first_name, email } });
+    const ids = (await Promise.all(['a', 'b', 'c', 'd'].map((x) => send(`${x}@x.com`, x)))).map((r) => r.json().leadId);
+    await settle(s);
+    let q = (await s.call(s.adminAuth, 'GET', `/api/drafts/queue?projectId=${p.id}`)).body;
+    expect(q.queue.map((r: any) => r.lead.id).sort()).toEqual([...ids].sort()); // retries got all four
+    expect(q.drafting).toBe(0);
+
+    // the AI is down for good: first emails fail, and the leads are missing from the queue
+    s.provider.draft = async () => { throw new Error('AI is down'); };
+    const e = (await send('e@x.com', 'e')).json().leadId;
+    const f = (await send('f@x.com', 'f')).json().leadId;
+    await settle(s);
+    // and one lead's draft was cut off mid-write a while ago (a restart)
+    const g = (await send('g@x.com', 'g')).json().leadId;
+    await settle(s);
+    await s.sql`update ai_drafts set status = 'generating', updated_at = now() - interval '1 hour' where lead_id = ${g}`;
+    q = (await s.call(s.adminAuth, 'GET', `/api/drafts/queue?projectId=${p.id}`)).body;
+    expect(q.queue).toHaveLength(4);
+
+    // the AI works again; the button writes the missing ones and leaves the rest alone
+    s.provider.draft = real;
+    const before = s.provider.calls.length;
+    const r = await s.call(s.adminAuth, 'POST', '/api/drafts/queue/refresh', { projectId: p.id });
+    expect(r.body).toEqual({ drafting: 3 });
+    await settle(s);
+    expect(s.provider.calls.length - before).toBe(3);
+    q = (await s.call(s.adminAuth, 'GET', `/api/drafts/queue?projectId=${p.id}`)).body;
+    expect(q.queue.map((x: any) => x.lead.id).sort()).toEqual([...ids, e, f, g].sort());
+    expect((await s.call(s.adminAuth, 'POST', '/api/drafts/queue/refresh', { projectId: p.id })).body).toEqual({ drafting: 0 });
+
+    // a lead that was already emailed is not drafted again
+    await s.call(s.adminAuth, 'POST', `/api/drafts/${q.queue.find((x: any) => x.lead.id === e).draft.id}/send`);
+    await s.sql`update ai_drafts set status = 'discarded' where lead_id = ${e}`;
+    expect((await s.call(s.adminAuth, 'POST', '/api/drafts/queue/refresh', { projectId: p.id })).body).toEqual({ drafting: 0 });
+
+    const other = await project('Other2');
+    const u = await user('q2@test.com', other.id);
+    expect((await s.call(u.auth, 'POST', '/api/drafts/queue/refresh', { projectId: p.id })).status).toBe(404);
+  });
+
   it('send queue replies: whole thread waiting, formatted text, uploaded pictures, templates', async () => {
     const p = await ready();
     const id = (await s.app.inject({ method: 'POST', url: `/api/intake/${p.intake_token}`, payload: { name: 'Rita', email: 'rita@x.com' } })).json().leadId;
