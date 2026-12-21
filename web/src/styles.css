@@ -272,3 +272,9 @@ tr.click:hover td { background: #f9fafb; }
 .lib-projects { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin: 4px 0; }
 .lib-chip { font-size: 12px; background: var(--blue-soft); color: var(--blue); padding: 2px 8px; border-radius: 10px; }
 .lib-details { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); font-size: 13px; white-space: pre-wrap; }
+
+/* click-to-copy values (email, phone) */
+.copy-text { cursor: copy; position: relative; border-radius: 4px; }
+.copy-text:hover { color: var(--blue); text-decoration: underline dotted; text-underline-offset: 3px; }
+.copy-text.copied { color: var(--green); }
+.copy-text.copied::after { content: 'Copied'; position: absolute; left: 0; top: -22px; background: #111827; color: #fff; font-size: 11px; font-weight: 600; padding: 2px 6px; border-radius: 4px; white-space: nowrap; pointer-events: none; z-index: 5; }

@@ -4,6 +4,7 @@ import { formatPhone, fullName, get, when, type Lead } from '../api';
 import { useSession } from '../session';
 import { areaInfo } from '../lib/areaCodes';
 import { TodoChip } from '../components/LeadWork';
+import CopyText from '../components/CopyText';
 
 const DAY = 86_400_000;
 
@@ -44,7 +45,7 @@ export default function Potential() {
                     <td><div style={{ fontWeight: 600 }}>{fullName(l)}</div>{l.vehicle_interest && <div className="muted" style={{ fontSize: 12 }}>{l.vehicle_interest}</div>}{(l.open_todos ?? 0) > 0 && <TodoChip n={l.open_todos!} due={l.next_due ?? null} />}</td>
                     <td>{project(l.project_id)}</td>
                     <td>{l.message?.trim() ? <div className="msg-clip" title={l.message}>{l.message}</div> : <span className="muted">-</span>}</td>
-                    <td><div>{l.email}</div><div className="muted">{formatPhone(l.phone)}</div></td>
+                    <td><div><CopyText text={l.email ?? ''} /></div><div className="muted"><CopyText text={formatPhone(l.phone)} /></div></td>
                     <td>{area ? area.state : <span className="muted">-</span>}</td>
                     <td className="nowrap">{d === 0 ? <span className="muted">Today</span> : <b className={d >= 3 ? 'err' : ''}>{d} day{d === 1 ? '' : 's'}</b>}</td>
                     <td className="muted nowrap">{when(l.last_activity_at)}</td>

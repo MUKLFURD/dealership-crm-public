@@ -8,12 +8,13 @@ import { EmailThread, EventList } from '../components/Timeline';
 import { LeadTodos, LeadComments, type Todo } from '../components/LeadWork';
 import { areaInfo, timeIn } from '../lib/areaCodes';
 import { useServerNow } from '../components/ClockStrip';
+import CopyText, { copyToClipboard } from '../components/CopyText';
 
 function CopyButton({ text }: { text: string }) {
   const [done, setDone] = useState(false);
   return (
     <button className={`copy${done ? ' done' : ''}`} title="Copy" aria-label="Copy"
-      onClick={async () => { await navigator.clipboard.writeText(text); setDone(true); setTimeout(() => setDone(false), 1200); }}>
+      onClick={async () => { await copyToClipboard(text); setDone(true); setTimeout(() => setDone(false), 1200); }}>
       {done
         ? <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5" /></svg>
         : <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2" /><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" /></svg>}
@@ -26,7 +27,10 @@ function Row({ label, value, copy }: { label: string; value: string; copy?: bool
   return (
     <>
       <span className="k">{label}</span>
-      <span className="v">{copy && value ? <CopyButton text={value} /> : <span style={{ width: 22, flex: 'none' }} />}<span className="t" title={value}>{value.includes('@') ? <>{value.split('@')[0]}@<wbr />{value.split('@').slice(1).join('@')}</> : value || '-'}</span></span>
+      <span className="v">{copy && value ? <CopyButton text={value} /> : <span style={{ width: 22, flex: 'none' }} />}{(() => {
+        const shown = value.includes('@') ? <>{value.split('@')[0]}@<wbr />{value.split('@').slice(1).join('@')}</> : value || '-';
+        return copy && value ? <CopyText className="t" text={value}>{shown}</CopyText> : <span className="t" title={value}>{shown}</span>;
+      })()}</span>
     </>
   );
 }
