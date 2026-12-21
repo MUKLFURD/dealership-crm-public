@@ -8,10 +8,51 @@ import { areaInfo } from '../lib/areaCodes';
 import LeadBoard from '../components/LeadBoard';
 import AddLead from '../components/AddLead';
 import { TodoChip } from '../components/LeadWork';
+import NoteCell from '../components/NoteCell';
 import CopyText from '../components/CopyText';
 
 const SRC = { request: ['R', 'Request (web form or lead provider)'], email: ['E', 'Email'], call: ['C', 'Phone call'] } as const;
 const postedDay = (iso: string) => new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+
+/** List columns; widths are px and each user can drag them (kept per user in this browser). */
+const COLS = [
+  { key: 'src', label: 'Src', w: 44, title: 'Source: R = request, E = email, C = call' },
+  { key: 'date', label: 'Date', w: 60 },
+  { key: 'name', label: 'Name', w: 140 },
+  { key: 'message', label: 'Message', w: 220, edit: true },
+  { key: 'contact', label: 'Contact', w: 180 },
+  { key: 'status', label: 'Status', w: 104 },
+  { key: 'sent', label: 'Sent', w: 56, title: 'Ticked when the first email goes out. Click to change.' },
+  { key: 'comment', label: 'Comment', w: 120, edit: true },
+  { key: 'day1', label: 'Day 1', w: 120, edit: true },
+  { key: 'day2', label: 'Day 2', w: 120, edit: true },
+  { key: 'day3', label: 'Day 3', w: 120, edit: true },
+] as const;
+type ColKey = (typeof COLS)[number]['key'];
+const MIN_COL = 36;
+const DAYS = [['day1', 'day1_note'], ['day2', 'day2_note'], ['day3', 'day3_note']] as const;
+
+/** Day n of the follow-up (Day 1 = the day the lead came in), as a local date. */
+const followUpDay = (createdIso: string, n: number) => { const d = new Date(createdIso); d.setDate(d.getDate() + n - 1); return d; };
+
+function useColumnWidths(userId: string) {
+  const storeKey = `crm_lead_cols_${userId}`;
+  const defaults = Object.fromEntries(COLS.map((c) => [c.key, c.w])) as Record<ColKey, number>;
+  const [widths, setWidths] = useState<Record<ColKey, number>>(() => {
+    try { return { ...defaults, ...JSON.parse(localStorage.getItem(storeKey) ?? '{}') }; } catch { return defaults; }
+  });
+  useEffect(() => { try { localStorage.setItem(storeKey, JSON.stringify(widths)); } catch { /* private mode */ } }, [storeKey, widths]);
+  const startResize = (key: ColKey, e: React.PointerEvent) => {
+    e.preventDefault(); e.stopPropagation();
+    const x0 = e.clientX, w0 = widths[key];
+    const move = (ev: PointerEvent) => setWidths((w) => ({ ...w, [key]: Math.max(MIN_COL, Math.round(w0 + ev.clientX - x0)) }));
+    const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); document.body.classList.remove('col-resizing'); };
+    window.addEventListener('pointermove', move); window.addEventListener('pointerup', up);
+    document.body.classList.add('col-resizing');
+  };
+  const reset = (key: ColKey) => setWidths((w) => ({ ...w, [key]: defaults[key] }));
+  return { widths, startResize, reset };
+}
 
 export default function Leads() {
   const { projects, user, projectId } = useSession();
@@ -29,6 +70,19 @@ export default function Leads() {
   const [reload, setReload] = useState(0);
   const [saving, setSaving] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
+  const cols = useColumnWidths(user.id);
+  const today = now.toDateString();
+
+  const patchLocal = (id: string, p: Partial<Lead>) => setData((d) => d && { ...d, leads: d.leads.map((l) => (l.id === id ? { ...l, ...p } : l)) });
+  const saveField = async (lead: Lead, body: Record<string, unknown>, local: Partial<Lead>) => {
+    const { lead: updated } = await api('PATCH', `/api/leads/${lead.id}`, body);
+    patchLocal(lead.id, { ...local, email_sent_at: updated.email_sent_at });
+  };
+  const toggleSent = async (lead: Lead, on: boolean) => {
+    setError(''); patchLocal(lead.id, { email_sent_at: on ? new Date().toISOString() : null });
+    try { await saveField(lead, { email_sent: on }, {}); }
+    catch (e) { patchLocal(lead.id, { email_sent_at: lead.email_sent_at }); setError((e as Error).message); }
+  };
 
   const changeStatus = async (lead: Lead, to: LeadStatus) => {
     if (lead.status === to) return;
@@ -89,8 +143,14 @@ export default function Leads() {
         {data && data.leads.length === 0 ? (
           <div className="empty">No leads yet. New inquiries from your website show up here, or use Add lead for emails and calls.</div>
         ) : (
-          <table>
-            <thead><tr><th title="Source: R = request, E = email, C = call">Src</th><th>Date</th><th>Name</th><th>Message</th><th>Contact</th><th>From</th><th>Status</th><th>Last activity</th></tr></thead>
+          <table className="lead-grid-t" style={{ width: COLS.reduce((n, c) => n + cols.widths[c.key], 0) }}>
+            <colgroup>{COLS.map((c) => <col key={c.key} style={{ width: cols.widths[c.key] }} />)}</colgroup>
+            <thead><tr>{COLS.map((c) => (
+              <th key={c.key} className={'edit' in c ? 'ed' : undefined} title={'title' in c ? c.title : undefined}>
+                <span className="th-l">{c.label}</span>
+                <span className="col-grip" role="separator" aria-orientation="vertical" aria-label={`Resize ${c.label} column`} title="Drag to resize, double-click to reset"
+                  onPointerDown={(e) => cols.startResize(c.key, e)} onDoubleClick={() => cols.reset(c.key)} onClick={(e) => e.stopPropagation()} />
+              </th>))}</tr></thead>
             <tbody>
               {data?.leads.map((l) => {
                 const area = areaInfo(l.phone);
@@ -99,11 +159,29 @@ export default function Leads() {
                   <td><span className={`src src-${l.channel}`} title={SRC[l.channel]?.[1]}>{SRC[l.channel]?.[0] ?? 'R'}</span></td>
                   <td className="nowrap">{postedDay(l.created_at)}</td>
                   <td><div style={{ fontWeight: 600 }}>{fullName(l)}</div>{l.vehicle_interest && <div className="muted" style={{ fontSize: 12 }}>{l.vehicle_interest}</div>}{(l.open_todos ?? 0) > 0 && <TodoChip n={l.open_todos!} due={l.next_due ?? null} />}</td>
-                  <td>{l.message?.trim() ? <div className="msg-clip" title={l.message}>{l.message}</div> : <span className="muted">-</span>}</td>
-                  <td><div><CopyText text={l.email ?? ''} /></div><div className="muted"><CopyText text={formatPhone(l.phone)} /></div></td>
-                  <td>{area ? <><div>{area.state}</div><div className="muted nowrap">{now.toLocaleTimeString('en-US', { timeZone: area.timeZone, hour: 'numeric', minute: '2-digit' })}</div></> : <span className="muted">-</span>}</td>
+                  <td className="cell-ed"><NoteCell value={l.message ?? ''} label={`Message from ${fullName(l)}`} placeholder="-" className="msg"
+                    save={(v) => saveField(l, { message_edit: v }, { message: v, message_edit: v })} /></td>
+                  <td className="contact-c"><div className="ell" title={l.email ?? ''}><CopyText text={l.email ?? ''} /></div><div className="muted"><CopyText text={formatPhone(l.phone)} /></div>
+                    {area && <div className="muted nowrap" style={{ fontSize: 12 }}>{area.state} · {now.toLocaleTimeString('en-US', { timeZone: area.timeZone, hour: 'numeric', minute: '2-digit' })}</div>}</td>
                   <td><StatusSelect status={l.status} disabled={saving === l.id} onChange={(to) => changeStatus(l, to)} /></td>
-                  <td className="muted">{when(l.last_activity_at)}</td>
+                  <td className="sent-c" onClick={(e) => e.stopPropagation()}>
+                    <input type="checkbox" className="sent-box" checked={!!l.email_sent_at} aria-label={`First email sent to ${fullName(l)}`}
+                      title={l.email_sent_at ? `Sent ${when(l.email_sent_at)}` : 'Not sent yet'} onChange={(e) => toggleSent(l, e.target.checked)} /></td>
+                  <td className="cell-ed"><NoteCell value={l.comment ?? ''} label={`Comment for ${fullName(l)}`} placeholder="Add comment"
+                    save={(v) => saveField(l, { comment: v }, { comment: v })} /></td>
+                  {DAYS.map(([key, field], i) => {
+                    const day = followUpDay(l.created_at, i + 1);
+                    const isToday = day.toDateString() === today;
+                    const future = !isToday && day > now;
+                    return (
+                      <td key={key} className={`cell-ed day${isToday ? ' today' : ''}`}>
+                        <div className="day-d">{isToday ? 'Today · ' : ''}{postedDay(day.toISOString())}</div>
+                        <NoteCell value={l[field] ?? ''} label={`${fullName(l)}, day ${i + 1} follow-up`}
+                          placeholder={isToday ? 'Due today' : future ? 'Not due yet' : 'Add note'}
+                          save={(v) => saveField(l, { [field]: v }, { [field]: v })} />
+                      </td>
+                    );
+                  })}
                 </tr>
                 );
               })}

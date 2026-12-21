@@ -35,6 +35,35 @@ describe('stages, sold dates and phone', () => {
   });
 });
 
+describe('notes typed in the leads list', () => {
+  it('saves the comment and the three follow-up day notes, and lists them', async () => {
+    const { p, lead } = await projectWithLead();
+    expect(lead).toMatchObject({ comment: '', day1_note: '', day2_note: '', day3_note: '' });
+    const r = await s.call(s.adminAuth, 'PATCH', `/api/leads/${lead.id}`, { comment: 'Trade-in Civic', day1_note: 'Left VM' });
+    expect(r.body.lead).toMatchObject({ comment: 'Trade-in Civic', day1_note: 'Left VM', day2_note: '' });
+    await s.call(s.adminAuth, 'PATCH', `/api/leads/${lead.id}`, { day2_note: 'Texted', day1_note: '' });
+    const listed = (await s.call(s.adminAuth, 'GET', `/api/leads?projectId=${p.id}`)).body.leads[0];
+    expect(listed).toMatchObject({ comment: 'Trade-in Civic', day1_note: '', day2_note: 'Texted', day3_note: '' });
+    expect((await s.call(s.adminAuth, 'PATCH', `/api/leads/${lead.id}`, { day3_note: 'x'.repeat(2001) })).status).toBe(400);
+  });
+
+  it('ticks Sent on the first email, lets users change it, and lets them correct the message', async () => {
+    const { p, lead } = await projectWithLead();
+    expect(lead.email_sent_at).toBeNull();
+    await s.call(s.adminAuth, 'POST', `/api/leads/${lead.id}/emails`, { subject: 'Hi', text: 'Hello' });
+    const after = async () => (await s.call(s.adminAuth, 'GET', `/api/leads?projectId=${p.id}`)).body.leads[0];
+    expect((await after()).email_sent_at).toBeTruthy();
+    expect((await s.call(s.adminAuth, 'PATCH', `/api/leads/${lead.id}`, { email_sent: false })).body.lead.email_sent_at).toBeNull();
+    await s.call(s.adminAuth, 'POST', `/api/leads/${lead.id}/emails`, { subject: 'Again', text: 'Second' });
+    expect((await after()).email_sent_at).toBeNull();
+    expect((await s.call(s.adminAuth, 'PATCH', `/api/leads/${lead.id}`, { email_sent: true })).body.lead.email_sent_at).toBeTruthy();
+    await s.call(s.adminAuth, 'PATCH', `/api/leads/${lead.id}`, { message_edit: 'Wants the red one' });
+    expect((await after()).message).toBe('Wants the red one');
+    await s.call(s.adminAuth, 'PATCH', `/api/leads/${lead.id}`, { message_edit: null });
+    expect((await after()).message_edit).toBeNull();
+  });
+});
+
 describe('open tracking', () => {
   it('puts a tracking image in the first email only, and records the first open', async () => {
     const { lead } = await projectWithLead();
@@ -84,6 +113,10 @@ describe('admin metrics and needs attention', () => {
       expect(r.find((x: any) => x.project_id === b.p.id)).toBeUndefined();
     }
     expect((await s.call(s.adminAuth, 'GET', '/api/admin/metrics?days=7')).body.metrics.find((x: any) => x.project_id === b.p.id)).toMatchObject({ received: 1 });
+    // Last 72 hours keeps the lead from 2 days ago and leaves it out at 4 days
+    expect((await s.call(s.adminAuth, 'GET', '/api/admin/metrics?days=3')).body.metrics.find((x: any) => x.project_id === b.p.id)).toMatchObject({ received: 1 });
+    await s.sql`update leads set created_at = now() - interval '4 days' where id = ${b.lead.id}`;
+    expect((await s.call(s.adminAuth, 'GET', '/api/admin/metrics?days=3')).body.metrics.find((x: any) => x.project_id === b.p.id)).toBeUndefined();
 
     const att = (await s.call(s.adminAuth, 'GET', '/api/admin/attention')).body;
     expect(att.pickups.map((l: any) => l.id)).toEqual([a.lead.id]);
