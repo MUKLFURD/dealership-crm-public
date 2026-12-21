@@ -42,12 +42,11 @@ export default function App() {
   const [sideHidden, setSideHidden] = useState(() => localStorage.getItem('crm_side_hidden') === '1');
   const toggleSide = () => setSideHidden((h) => { localStorage.setItem('crm_side_hidden', h ? '0' : '1'); return !h; });
   const signedIn = state !== 'loading' && !!state?.user;
-  const isAdminNow = state !== 'loading' && state?.user.role === 'admin';
   const pid = state && state !== 'loading' ? state.projects.find((p) => p.id === chosen)?.id ?? state.projects[0]?.id ?? null : null;
   useEffect(() => {
     if (!signedIn) return;
     get('/api/leads?status=potential&limit=1').then((r) => setPotential(r.total)).catch(() => {});
-    const q = () => (pid ? get(`/api/drafts/queue?projectId=${pid}${isAdminNow ? '' : '&mine=1'}`).then((r) => setQueued(r.total)).catch(() => {}) : setQueued(0));
+    const q = () => (pid ? get(`/api/drafts/queue?projectId=${pid}`).then((r) => setQueued(r.total)).catch(() => {}) : setQueued(0));
     q();
     window.addEventListener('crm:queue-changed', q);
     return () => window.removeEventListener('crm:queue-changed', q);

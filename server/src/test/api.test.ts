@@ -78,7 +78,7 @@ describe('intake and leads', () => {
     expect(leads.find((l: any) => l.email === 'n@x.com').message ?? '').toBe('');
   });
 
-  it('creates a lead, rotates assignment, and dedupes by email or phone', async () => {
+  it('creates project leads (nobody\'s name on them), and dedupes by email or phone', async () => {
     const p = await project();
     const a = await user('a@test.com', p.id);
     const b = await user('b@test.com', p.id);
@@ -92,10 +92,10 @@ describe('intake and leads', () => {
     expect(r4.json()).toMatchObject({ created: false, leadId: r1.json().leadId });
     const leads = (await s.call(s.adminAuth, 'GET', `/api/leads?projectId=${p.id}`)).body.leads;
     expect(leads).toHaveLength(3);
-    const owners = new Set(leads.map((l: any) => l.assigned_to));
-    expect(owners.size).toBe(3);
-    expect(owners).toContain(a.user.id);
-    expect(owners).toContain(b.user.id);
+    // leads belong to the project, not to a salesperson: nobody gets them by turns
+    expect(leads.every((l: any) => l.assigned_to === null)).toBe(true);
+    // every member of the project sees all of its leads
+    for (const u of [a, b]) expect((await s.call(u.auth, 'GET', `/api/leads?projectId=${p.id}`)).body.leads).toHaveLength(3);
     const maria = leads.find((l: any) => l.email === 'maria@x.com');
     expect(maria.phone).toBe('5551112222');
     expect((await send({ foo: 'bar' })).statusCode).toBe(202);
@@ -130,16 +130,15 @@ describe('intake and leads', () => {
     expect((await s.call(u.auth, 'GET', '/api/leads')).body.leads).toHaveLength(0);
   });
 
-  it('deleting a user hands their open leads to the rotation', async () => {
+  it('deleting a user takes their name off their open leads, which stay in the project', async () => {
     const p = await project();
     const a = await user('a@test.com', p.id);
-    await s.call(s.adminAuth, 'PUT', `/api/projects/${p.id}/members/${s.admin.id}`, { inRotation: false });
     const id = (await s.app.inject({ method: 'POST', url: `/api/intake/${p.intake_token}`, payload: { email: 'q@x.com' } })).json().leadId;
-    expect((await s.call(s.adminAuth, 'GET', `/api/leads/${id}`)).body.lead.assigned_to).toBe(a.user.id);
-    const b = await user('b@test.com', p.id);
+    expect((await s.call(a.auth, 'PATCH', `/api/leads/${id}`, { assigned_to: a.user.id })).status).toBe(200);
     const del = await s.call(s.adminAuth, 'DELETE', `/api/users/${a.user.id}`);
     expect(del.body.leadsReassigned).toBe(1);
-    expect((await s.call(s.adminAuth, 'GET', `/api/leads/${id}`)).body.lead.assigned_to).toBe(b.user.id);
+    const lead = (await s.call(s.adminAuth, 'GET', `/api/leads/${id}`)).body.lead;
+    expect(lead).toMatchObject({ assigned_to: null, project_id: p.id });
   });
 });
 
@@ -396,7 +395,7 @@ describe('global settings', () => {
     const p1 = await project('One');
     const p2 = await project('Two');
     const u = await user('u@test.com', p1.id);
-    await s.call(s.adminAuth, 'PATCH', `/api/users/${s.admin.id}`, { title: 'Sales Manager' }); // the lead goes to Ada by rotation
+    await s.call(s.adminAuth, 'PATCH', `/api/users/${s.admin.id}`, { title: 'Sales Manager' });
     for (const p of [p1, p2]) {
       await s.call(s.adminAuth, 'PUT', `/api/projects/${p.id}/mailbox`, mailbox);
       await s.services.email.poll(p.id);
@@ -417,7 +416,7 @@ describe('global settings', () => {
     await s.app.inject({ method: 'POST', url: `/api/intake/${p1.intake_token}`, payload: { email: 'a@x.com', first_name: 'Ann', phone: '(305) 555-0144', zip: '33101', vehicle: '2022 Honda Civic' } });
     await settle(s);
     const first = s.provider.calls[0].user;
-    expect(first).toContain('Hi Ann (Florida, ZIP 33101). 2022 Honda Civic EX, $21,500, engine 2.0L I4. Warranty: 90 days powertrain. Trade-in: We take trade-ins of any make. APR from 4.9%. Call (214) 555-0100, 2500 Main St, Dallas. From Main St Motors, Sales Manager.');
+    expect(first).toContain('Hi Ann (Florida, ZIP 33101). 2022 Honda Civic EX, $21,500, engine 2.0L I4. Warranty: 90 days powertrain. Trade-in: We take trade-ins of any make. APR from 4.9%. Call (214) 555-0100, 2500 Main St, Dallas. From Main St Motors, [salesperson title].'); // written before anyone picks up the lead
     // empty ones stay as [brackets] for the AI to write around; other brackets are untouched; old names still work
     expect(first).toContain('Shipping: [confirmed shipping policy]. Keep [1] as is. Old Ann.');
     expect(first).toContain('# Confirmed business policies\nTrade-in: We take trade-ins of any make\nAPR: from 4.9%');
@@ -433,6 +432,10 @@ describe('global settings', () => {
     await settle(s);
     expect(s.provider.calls[1].user).toContain('Hi Bo ([Customer Location], ZIP [customer destination postal code]). [year] [car] [trim]');
     expect(s.provider.calls[1].user).not.toContain('Civic');
+
+    // whoever asks for a draft is the salesperson writing it
+    await s.call(s.adminAuth, 'POST', `/api/leads/${lead.id}/drafts`, {});
+    expect(s.provider.calls.at(-1)!.user).toContain('From Main St Motors, Sales Manager.');
   });
 
   it('signatures: 4 styles from the project and the sender, or custom; added as HTML and text', async () => {

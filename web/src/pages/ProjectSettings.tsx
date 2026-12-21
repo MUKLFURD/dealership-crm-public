@@ -433,13 +433,7 @@ function GeneralTab({ project, members, reload }: { project: any; members: Membe
           <div key={m.id} className="list-item">
             <div className="avatar">{m.name[0]?.toUpperCase()}</div>
             <div style={{ flex: 1 }}><div style={{ fontWeight: 600 }}>{m.name}</div><div className="muted">{m.email}</div></div>
-            {admin ? (
-              <>
-                <label className="row muted"><input type="checkbox" style={{ height: 'auto' }} checked={m.in_rotation}
-                  onChange={async (e) => { await api('PUT', `/api/projects/${project.id}/members/${m.id}`, { inRotation: e.target.checked }); reload(); }} /> Gets new leads</label>
-                <button className="btn small danger" onClick={async () => { await api('DELETE', `/api/projects/${project.id}/members/${m.id}`); reload(); }}>Remove</button>
-              </>
-            ) : <span className="muted">{m.in_rotation ? 'Gets new leads' : ''}</span>}
+            {admin && <button className="btn small danger" onClick={async () => { await api('DELETE', `/api/projects/${project.id}/members/${m.id}`); reload(); }}>Remove</button>}
           </div>
         ))}
         {admin && (
@@ -448,7 +442,7 @@ function GeneralTab({ project, members, reload }: { project: any; members: Membe
               <option value="">Add a member…</option>
               {users.filter((u) => !members.some((m) => m.id === u.id)).map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
             </select>
-            <button className="btn" disabled={!add} onClick={async () => { await api('PUT', `/api/projects/${project.id}/members/${add}`, { inRotation: true }); setAdd(''); reload(); }}>Add</button>
+            <button className="btn" disabled={!add} onClick={async () => { await api('PUT', `/api/projects/${project.id}/members/${add}`, {}); setAdd(''); reload(); }}>Add</button>
           </div>
         )}
       </div>

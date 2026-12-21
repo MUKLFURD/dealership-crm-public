@@ -39,7 +39,7 @@ function UsersTab() {
     try { await api('POST', '/api/users', form); setForm(null); setMsg('Member added'); load(); } catch (e) { setErr((e as Error).message); }
   };
   const del = async (u: User) => {
-    if (!confirm(`Delete ${u.name}? Their open leads go to the next person in each project's rotation.`)) return;
+    if (!confirm(`Delete ${u.name}? Their open leads stay in their projects for the rest of the team.`)) return;
     try { const r = await api('DELETE', `/api/users/${u.id}`); setMsg(`${u.name} deleted. ${r.leadsReassigned} lead(s) reassigned.`); load(); }
     catch (e) { setErr((e as Error).message); }
   };
