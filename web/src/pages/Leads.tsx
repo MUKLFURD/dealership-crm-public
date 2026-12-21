@@ -107,7 +107,11 @@ export default function Leads() {
     const was = lead.status;
     setError(''); setSaving(lead.id);
     setData((d) => d && { ...d, leads: d.leads.map((l) => (l.id === lead.id ? { ...l, status: to } : l)) });
-    try { await api('PATCH', `/api/leads/${lead.id}`, { status: to }); }
+    try {
+      await api('PATCH', `/api/leads/${lead.id}`, { status: to });
+      // Lost leads leave the In work list; nothing else moves.
+      if (to === 'lost' && group === 'open' && !lead.returned_at) setData((d) => d && { ...d, total: d.total - 1, leads: d.leads.filter((l) => l.id !== lead.id) });
+    }
     catch (e) {
       setData((d) => d && { ...d, leads: d.leads.map((l) => (l.id === lead.id ? { ...l, status: was } : l)) });
       setError((e as Error).message);
@@ -125,6 +129,7 @@ export default function Leads() {
       else if (group === 'open') { if (status) p.set('status', status); else p.set('open', 'true'); }
     }
     p.set('limit', '5000'); // every lead on one page
+    p.set('order', 'created'); // rows keep their place: newest lead first, edits and emails don't move them
     if (mine) p.set('assignedTo', user.id);
     if (spam) p.set('spam', 'true');
     if (params.get('q')) p.set('q', params.get('q')!);
@@ -158,7 +163,7 @@ export default function Leads() {
         </div>}
         {view === 'list' && group === 'open' && <select value={status} onChange={(e) => set('status', e.target.value)}>
           <option value="">Any stage in work</option>
-          {STATUSES.filter((s) => s !== 'sold' && s !== 'lost').map((s) => <option key={s} value={s}>{statusLabel(s)}</option>)}
+          {STATUSES.filter((s) => s !== 'lost').map((s) => <option key={s} value={s}>{statusLabel(s)}</option>)}
         </select>}
         <label className="row muted"><input type="checkbox" checked={mine} onChange={(e) => set('mine', e.target.checked ? '1' : '')} style={{ height: 'auto' }} /> Only mine</label>
         <label className="row muted"><input type="checkbox" checked={spam} onChange={(e) => set('spam', e.target.checked ? '1' : '')} style={{ height: 'auto' }} /> Spam</label>

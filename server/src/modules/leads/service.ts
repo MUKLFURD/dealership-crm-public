@@ -89,7 +89,9 @@ export class LeadsService {
   }
 
   async list(user: User, f: { projectId?: string; status?: LeadStatus; assignedTo?: string; q?: string;
-    spam?: boolean; /** only leads still in work (not sold or lost) */ open?: boolean; limit?: number; offset?: number }) {
+    spam?: boolean; /** everything but lost leads (a returning lead shows even if lost) */ open?: boolean;
+    /** created: a fixed order, newest lead first, that edits and emails don't change (the leads page). Default: latest activity first. */
+    order?: 'activity' | 'created'; limit?: number; offset?: number }) {
     const ids = await this.core.projectIdsFor(user);
     if (ids !== 'all' && ids.length === 0) return { leads: [], total: 0 };
     if (f.projectId && ids !== 'all' && !ids.includes(f.projectId)) return { leads: [], total: 0 };
@@ -100,7 +102,7 @@ export class LeadsService {
       where true
       ${f.projectId ? sql`and project_id = ${f.projectId}` : ids === 'all' ? sql`` : sql`and project_id in ${sql(ids)}`}
       ${f.status ? sql`and status = ${f.status}` : sql``}
-      ${f.open ? sql`and (status in ${sql(OPEN_STATUSES)} or returned_at is not null)` : sql``}
+      ${f.open ? sql`and (status <> 'lost' or returned_at is not null)` : sql``}
       ${f.assignedTo ? sql`and assigned_to = ${f.assignedTo}` : sql``}
       and is_spam = ${f.spam ?? false}
       ${q ? sql`and (
@@ -119,7 +121,8 @@ export class LeadsService {
         from lead_events e left join users u on u.id = e.user_id
         where e.lead_id = leads.id and e.kind = 'note' order by e.created_at desc, e.id desc limit 1) as last_comment
       from leads ${where}
-      order by (returned_at is not null) desc, email_pinned desc, last_activity_at desc limit ${Math.min(f.limit ?? 50, LIST_MAX)} offset ${f.offset ?? 0}`;
+      order by (returned_at is not null) desc, email_pinned desc,
+        ${f.order === 'created' ? sql`created_at desc, id desc` : sql`last_activity_at desc`} limit ${Math.min(f.limit ?? 50, LIST_MAX)} offset ${f.offset ?? 0}`;
     const [{ n }] = await sql<{ n: number }[]>`select count(*)::int as n from leads ${where}`;
     return { leads, total: n };
   }
