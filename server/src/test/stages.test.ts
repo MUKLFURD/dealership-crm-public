@@ -45,6 +45,12 @@ describe('notes typed in the leads list', () => {
     const listed = (await s.call(s.adminAuth, 'GET', `/api/leads?projectId=${p.id}`)).body.leads[0];
     expect(listed).toMatchObject({ comment: 'Trade-in Civic', day1_note: '', day2_note: 'Texted', day3_note: '' });
     expect((await s.call(s.adminAuth, 'PATCH', `/api/leads/${lead.id}`, { day3_note: 'x'.repeat(2001) })).status).toBe(400);
+    const dated = (await s.call(s.adminAuth, 'GET', `/api/leads?projectId=${p.id}`)).body.leads[0];
+    expect(dated.day1_note_at).toBeNull(); // emptied
+    expect(dated.day2_note_at).toBeTruthy();
+    expect(dated.day3_note_at).toBeNull(); // never written
+    const again = await s.call(s.adminAuth, 'PATCH', `/api/leads/${lead.id}`, { day2_note: 'Texted', comment: 'x' });
+    expect(again.body.lead.day2_note_at).toBe(dated.day2_note_at); // unchanged text keeps its date
   });
 
   it('ticks Sent on the first email, lets users change it, and lets them correct the message', async () => {

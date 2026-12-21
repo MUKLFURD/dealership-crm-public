@@ -25,6 +25,8 @@ export interface Lead {
   channel: LeadChannel;
   /** Notes typed straight into the leads list: a general comment and one per follow-up day. */
   comment: string; day1_note: string; day2_note: string; day3_note: string;
+  /** When each day note was last written; null while the note is empty. */
+  day1_note_at: Date | null; day2_note_at: Date | null; day3_note_at: Date | null;
   /** "Sent" tick in the leads list: set when the first email goes out, or by hand. */
   email_sent_at: Date | null;
   /** The customer's message as corrected by hand; null means show the latest inquiry. */
@@ -232,6 +234,9 @@ export class LeadsService {
       const members = await this.core.members(lead.project_id);
       if (!members.some((m) => m.id === patch.assigned_to)) throw badRequest('That user is not in this project');
     }
+    // A day note's date is when it was last changed; an emptied note has none.
+    const noteAt = (next: string | undefined, prev: string, prevAt: Date | null) =>
+      next === undefined || next === prev ? prevAt : next === '' ? null : new Date();
     const s = this.sql;
     const [updated] = await s<Lead[]>`
       update leads set
@@ -248,6 +253,9 @@ export class LeadsService {
         day1_note = ${patch.day1_note ?? lead.day1_note},
         day2_note = ${patch.day2_note ?? lead.day2_note},
         day3_note = ${patch.day3_note ?? lead.day3_note},
+        day1_note_at = ${noteAt(patch.day1_note, lead.day1_note, lead.day1_note_at)},
+        day2_note_at = ${noteAt(patch.day2_note, lead.day2_note, lead.day2_note_at)},
+        day3_note_at = ${noteAt(patch.day3_note, lead.day3_note, lead.day3_note_at)},
         message_edit = ${patch.message_edit === undefined ? lead.message_edit : patch.message_edit},
         email_sent_at = ${patch.email_sent === undefined ? lead.email_sent_at : patch.email_sent ? (lead.email_sent_at ?? new Date()) : null},
         pickup_date = ${patch.pickup_date === undefined ? lead.pickup_date : patch.pickup_date || null},
