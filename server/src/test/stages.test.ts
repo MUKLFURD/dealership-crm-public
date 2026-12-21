@@ -53,6 +53,18 @@ describe('notes typed in the leads list', () => {
     expect(again.body.lead.day2_note_at).toBe(dated.day2_note_at); // unchanged text keeps its date
   });
 
+  it('lists the newest comment from the lead page', async () => {
+    const { p, lead } = await projectWithLead();
+    const list = async () => (await s.call(s.adminAuth, 'GET', `/api/leads?projectId=${p.id}`)).body.leads[0];
+    expect((await list()).last_comment).toBeNull();
+    await s.call(s.adminAuth, 'POST', `/api/leads/${lead.id}/notes`, { text: 'First call, no answer' });
+    await s.call(s.adminAuth, 'POST', `/api/leads/${lead.id}/notes`, { text: 'Called back, wants Saturday' });
+    const c = (await list()).last_comment;
+    expect(c).toMatchObject({ text: 'Called back, wants Saturday' });
+    expect(c.at).toBeTruthy();
+    expect(c.by).toBeTruthy();
+  });
+
   it('ticks Sent on the first email, lets users change it, and lets them correct the message', async () => {
     const { p, lead } = await projectWithLead();
     expect(lead.email_sent_at).toBeNull();

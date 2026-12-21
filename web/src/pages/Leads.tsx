@@ -27,6 +27,7 @@ const COLS = [
   { key: 'activity', label: 'Last activity', w: 110 },
   { key: 'sent', label: 'Sent', w: 56, title: 'Ticked when the first email goes out. Click to change.' },
   { key: 'comment', label: 'Comment', w: 120, edit: true },
+  { key: 'lastComment', label: 'Last comment', w: 160, title: 'Newest comment written on the lead page' },
   { key: 'day1', label: 'Day 1', w: 120, edit: true },
   { key: 'day2', label: 'Day 2', w: 120, edit: true },
   { key: 'day3', label: 'Day 3', w: 120, edit: true },
@@ -171,6 +172,10 @@ export default function Leads() {
                       title={l.email_sent_at ? `Sent ${when(l.email_sent_at)}` : 'Not sent yet'} onChange={(e) => toggleSent(l, e.target.checked)} /></td>
                   <td className="cell-ed"><NoteCell value={l.comment ?? ''} label={`Comment for ${fullName(l)}`} placeholder="Add comment"
                     save={(v) => saveField(l, { comment: v }, { comment: v })} /></td>
+                  <td className="last-c">{l.last_comment ? <>
+                    <div className="last-c-t">{l.last_comment.text}</div>
+                    <div className="muted" style={{ fontSize: 12 }} title={new Date(l.last_comment.at).toLocaleString()}>{l.last_comment.by ? `${l.last_comment.by} · ` : ''}{when(l.last_comment.at)}</div>
+                  </> : <span className="muted">-</span>}</td>
                   {DAYS.map(([key, field, at], i) => (
                     <td key={key} className="cell-ed day">
                       {l[at] && <div className="day-d" title={new Date(l[at]!).toLocaleString()}>{postedDay(l[at]!)}</div>}
