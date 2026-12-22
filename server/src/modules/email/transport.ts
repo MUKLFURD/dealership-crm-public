@@ -23,6 +23,8 @@ export interface IncomingMail {
 /** The only place that talks to mail servers. Tests swap in a fake. */
 export interface MailTransport {
   send(s: SmtpSettings, mail: OutgoingMail): Promise<{ messageId: string }>;
+  /** Delivers a copy of an email already sent to `copyTo` (the sending mailbox) only. It still reads as addressed to mail.to. */
+  sendCopy(s: SmtpSettings, mail: OutgoingMail, copyTo: string, messageId: string): Promise<void>;
   verify(s: SmtpSettings): Promise<void>;
   /**
    * Messages in INBOX with uid > sinceUid. On the first check (or when the server's
@@ -49,6 +51,13 @@ export const realTransport: MailTransport = {
       inReplyTo: mail.inReplyTo, references: mail.references, attachments: mail.attachments,
     });
     return { messageId: info.messageId };
+  },
+  async sendCopy(s, mail, copyTo, messageId) {
+    await smtp(s).sendMail({
+      envelope: { from: copyTo, to: copyTo }, messageId,
+      from: mail.from, to: mail.to, subject: mail.subject, text: mail.text, html: mail.html,
+      inReplyTo: mail.inReplyTo, references: mail.references, attachments: mail.attachments,
+    });
   },
   async verify(s) {
     await smtp(s).verify();

@@ -21,12 +21,14 @@ export async function freshDb(): Promise<Sql> {
 
 export class FakeTransport implements MailTransport {
   sent: OutgoingMail[] = [];
+  copies: { mail: OutgoingMail; to: string; messageId: string }[] = [];
   inbox: IncomingMail[] = [];
   private n = 0;
   async send(_s: unknown, mail: OutgoingMail) {
     this.sent.push(mail);
     return { messageId: `<out-${++this.n}@crm.test>` };
   }
+  async sendCopy(_s: unknown, mail: OutgoingMail, to: string, messageId: string) { this.copies.push({ mail, to, messageId }); }
   async verify() {}
   async verifyImap() {}
   async fetchNew(_s: unknown, uidValidity: string | null, sinceUid: number) {

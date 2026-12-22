@@ -294,8 +294,11 @@ export class AiService {
         lastIn: { id: w.email_id, subject: w.subject, created_at: w.created_at }, since: w.created_at });
     }
     const waitingIds = new Set(waiting.map((w) => w.lead_id));
+    // someone wrote to the lead themselves after this draft was made: it must not go out as a second first email
+    const lastWrote = await this.email.lastWrote(drafts.map((d) => d.lead_id));
+    const stale = (d: Draft) => +(lastWrote.get(d.lead_id) ?? 0) > +d.created_at;
     for (const d of drafts) {
-      if (d.kind === 'first' && !waitingIds.has(d.lead_id)) items.push({ section: 'first', lead: leads.get(d.lead_id)!, draft: d, lastIn: null, since: d.created_at });
+      if (d.kind === 'first' && !waitingIds.has(d.lead_id) && !stale(d) && leads.get(d.lead_id)?.status !== 'lost') items.push({ section: 'first', lead: leads.get(d.lead_id)!, draft: d, lastIn: null, since: d.created_at });
     }
     return items
       .filter((r) => r.lead && r.lead.email && !r.lead.is_spam && (!f.mine || r.lead.assigned_to === user.id))

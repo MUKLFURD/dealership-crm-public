@@ -18,6 +18,9 @@ if (config.bootstrapAdmin && (await services.core.countUsers()) === 0) {
   app.log.info(`Created admin ${config.bootstrapAdmin.email}`);
 }
 
+const interrupted = await services.email.recoverInterrupted();
+if (interrupted) app.log.warn(`${interrupted} scheduled email(s) were cut off by a restart`);
+
 // Check every project mailbox for replies.
 let polling = false;
 const timer = setInterval(async () => {

@@ -132,6 +132,17 @@ export class EmailService {
     return s;
   }
 
+  /**
+   * Run once when the server starts: an email still marked as being sent was cut off by a restart. It may or may not
+   * have gone out, so it is not sent again by itself; it shows as not sent, for someone to check and send or cancel.
+   */
+  async recoverInterrupted(): Promise<number> {
+    const rows = await this.sql`update scheduled_emails set status = 'failed',
+      error = 'The CRM restarted while this was being sent. Check the mailbox to see if it went out before sending it again.'
+      where status = 'sending' returning id`;
+    return rows.length;
+  }
+
   /** Sends scheduled emails whose time has come. Each is claimed first, so two servers cannot send one twice. */
   async sendDue(now = new Date()): Promise<number> {
     const due = await this.sql<ScheduledEmail[]>`update scheduled_emails set status = 'sending'
@@ -215,7 +226,18 @@ export class EmailService {
         order by lead_id, created_at desc) last
       where direction = 'in'
         and not exists (select 1 from leads l where l.id = last.lead_id and l.email_archived_at is not null)
-        and not exists (select 1 from scheduled_emails s where s.lead_id = last.lead_id and s.status in ('scheduled', 'sending'))`;
+        and not exists (select 1 from scheduled_emails s where s.lead_id = last.lead_id and s.status in ('scheduled', 'sending')
+          and s.created_at > last.created_at)`; // a follow-up planned before they wrote does not answer them
+  }
+
+  /** When we last wrote to each of these leads: sent an email, or scheduled one that is still to go out. */
+  async lastWrote(leadIds: string[]): Promise<Map<string, Date>> {
+    if (!leadIds.length) return new Map();
+    const rows = await this.sql<{ lead_id: string; at: Date }[]>`select lead_id, max(created_at) as at from (
+        select lead_id, created_at from emails where direction = 'out' and lead_id in ${this.sql(leadIds)}
+        union all select lead_id, created_at from scheduled_emails where status in ('scheduled', 'sending') and lead_id in ${this.sql(leadIds)}
+      ) x group by lead_id`;
+    return new Map(rows.map((r) => [r.lead_id, r.at]));
   }
 
   /** Public view of the mailbox settings; passwords are never returned. */
@@ -315,17 +337,22 @@ export class EmailService {
     const pixel = openToken
       ? `<img src="${this.publicUrl.replace(/\/$/, '')}/api/o/${openToken}.gif" width="1" height="1" alt="" style="display:block;border:0;width:1px;height:1px">` : '';
     const bodyHtml = msg.html?.trim() ? wrapHtml(cleanEmailHtml(msg.html)) : null;
-    const html = bodyHtml || sig?.html || pixel ? (bodyHtml ?? textToHtml(msg.text.trim())) + (sig?.html ? `<br>${sig.html}` : sig?.text.trim() ? `<br>${textToHtml(sig.text.trim())}` : '') + pixel : undefined;
+    const html = bodyHtml || sig?.html || pixel ? (bodyHtml ?? textToHtml(msg.text.trim())) + (sig?.html ? `<br>${sig.html}` : sig?.text.trim() ? `<br>${textToHtml(sig.text.trim())}` : '') : undefined;
+    const mail = { from, to: lead.email, subject: msg.subject, text, html, inReplyTo, references,
+      attachments: files.map((f) => ({ filename: f.filename, content: f.content, contentType: f.contentType })) };
     let messageId: string;
     try {
-      ({ messageId } = await this.transport.send(this.smtp(r), {
-        // a copy to the project's own mailbox, so every email sent from the CRM is there too
-        from, to: lead.email, bcc: r.email, subject: msg.subject, text, html, inReplyTo, references,
-        attachments: files.map((f) => ({ filename: f.filename, content: f.content, contentType: f.contentType })),
-      }));
+      // a copy goes to the project's own mailbox, so every email sent from the CRM is there too. A tracked email's
+      // copy is sent separately, without the tracking image: opening it there must not count as the customer opening it.
+      ({ messageId } = await this.transport.send(this.smtp(r), pixel ? { ...mail, html: (html ?? '') + pixel } : { ...mail, bcc: r.email }));
     } catch (e) {
       // show the mail server's reason instead of a generic error, so the user can fix the mailbox settings
       throw new HttpError(502, `The email could not be sent: ${(e as Error).message || 'mail server error'}`);
+    }
+    if (pixel) {
+      // the customer already has the email, so a failed copy is only logged, and nobody waits for it
+      void this.transport.sendCopy(this.smtp(r), mail, r.email, messageId)
+        .catch((e) => this.log(`The mailbox copy of an email to lead ${lead.id} could not be sent`, e));
     }
     const [email] = await this.sql<Email[]>`insert into emails (project_id, lead_id, direction, message_id, in_reply_to,
         refs, from_addr, to_addrs, subject, text_body, html_body, sent_by, open_token, attachments)
