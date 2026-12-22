@@ -58,15 +58,14 @@ export default function App() {
     window.addEventListener('crm:review-changed', load);
     return () => { clearInterval(t); window.removeEventListener('crm:review-changed', load); };
   }, [signedIn, pid, location.pathname]);
-  const isAdmin = state !== 'loading' && state?.user.role === 'admin';
   useEffect(() => {
-    if (!isAdmin) return;
-    const load = () => get('/api/admin/attention').then((d) => setAttention(attentionCount(d))).catch(() => {});
+    if (!signedIn) return;
+    const load = () => get('/api/attention').then((d) => setAttention(attentionCount(d))).catch(() => {});
     load();
     const t = setInterval(load, 5 * 60_000);
     window.addEventListener('crm:attention-changed', load);
     return () => { clearInterval(t); window.removeEventListener('crm:attention-changed', load); };
-  }, [isAdmin, location.pathname]);
+  }, [signedIn, location.pathname]);
   /** Picking a project in the sidebar shows that project's version of the page you're on. */
   const switchProject = (id: string) => {
     setProjectId(id);
@@ -104,7 +103,7 @@ export default function App() {
             <NavLink to="/library">Car library</NavLink>
             <NavLink to="/projects" end>All projects</NavLink>
             <NavLink to="/helper">AI helper</NavLink>
-            {user.role === 'admin' && <NavLink to="/attention">Needs attention{attention > 0 && <span className="nav-badge">{attention}</span>}</NavLink>}
+            <NavLink to="/attention">Needs attention{attention > 0 && <span className="nav-badge">{attention}</span>}</NavLink>
             {user.role === 'admin' && <NavLink to="/admin">Admin</NavLink>}
           </nav>
           <div className="widgets">
@@ -137,7 +136,7 @@ export default function App() {
             <Route path="/helper" element={<Helper />} />
             <Route path="/helper/:chatId" element={<Helper />} />
             {user.role === 'admin' && <Route path="/admin" element={<Admin />} />}
-            {user.role === 'admin' && <Route path="/attention" element={<Attention />} />}
+            <Route path="/attention" element={<Attention />} />
             <Route path="*" element={<div className="empty">Page not found</div>} />
           </Routes>
         </main>

@@ -157,14 +157,14 @@ describe('open tracking', () => {
 });
 
 describe('admin metrics and needs attention', () => {
-  it('counts per project and lists pick-ups, deliveries and deals; admins only', async () => {
+  it('counts per project and lists pick-ups, deliveries and deals; users see their own projects', async () => {
     const a = await projectWithLead('One', 'a@x.com');
     await s.app.inject({ method: 'POST', url: `/api/intake/${a.p.intake_token}`, payload: { email: 'b@x.com' } });
     const b = await projectWithLead('Two', 'c@x.com');
     await s.call(s.adminAuth, 'POST', `/api/leads/${a.lead.id}/emails`, { subject: 'Hi', text: 'Hello' });
     await s.app.inject({ method: 'GET', url: new URL(s.transport.sent[0].html!.match(/src="([^"]+)"/)![1]).pathname });
 
-    const { today, tomorrow } = (await s.call(s.adminAuth, 'GET', '/api/admin/attention')).body;
+    const { today, tomorrow } = (await s.call(s.adminAuth, 'GET', '/api/attention')).body;
     await s.call(s.adminAuth, 'PATCH', `/api/leads/${a.lead.id}`, { status: 'sold', pickup_date: tomorrow, delivery_date: today, answered_phone: true });
     await s.call(s.adminAuth, 'PATCH', `/api/leads/${b.lead.id}`, { status: 'deal' });
 
@@ -184,7 +184,7 @@ describe('admin metrics and needs attention', () => {
     await s.sql`update leads set created_at = now() - interval '4 days' where id = ${b.lead.id}`;
     expect((await s.call(s.adminAuth, 'GET', '/api/admin/metrics?days=3')).body.metrics.find((x: any) => x.project_id === b.p.id)).toBeUndefined();
 
-    const att = (await s.call(s.adminAuth, 'GET', '/api/admin/attention')).body;
+    const att = (await s.call(s.adminAuth, 'GET', '/api/attention')).body;
     expect(att.pickups.map((l: any) => l.id)).toEqual([a.lead.id]);
     expect(att.pickups[0].pickup_date).toBe(tomorrow);
     expect(att.deliveries.map((l: any) => l.id)).toEqual([a.lead.id]);
@@ -193,7 +193,22 @@ describe('admin metrics and needs attention', () => {
 
     await s.call(s.adminAuth, 'POST', '/api/users', { email: 'u@test.com', name: 'u', password: 'user-password-1', role: 'user', projectIds: [a.p.id] });
     const u = await s.login('u@test.com', 'user-password-1');
-    expect((await s.call(u, 'GET', '/api/admin/attention')).status).toBe(403);
+    // a user gets the same lists for their own projects only (project Two's deal and to-do stay hidden)
+    for (const id of [a.lead.id, b.lead.id]) await s.call(s.adminAuth, 'POST', `/api/leads/${id}/todos`, { text: 'Call', due_date: today });
+    expect((await s.call(s.adminAuth, 'GET', '/api/attention')).body.todosDue).toHaveLength(2);
+    const mine = (await s.call(u, 'GET', '/api/attention')).body;
+    expect(mine.pickups.map((l: any) => l.id)).toEqual([a.lead.id]);
+    expect(mine.deliveries.map((l: any) => l.id)).toEqual([a.lead.id]);
+    expect(mine.todosDue.map((t: any) => t.id)).toEqual([a.lead.id]);
+    expect(mine.deals).toEqual([]);
+    await s.call(s.adminAuth, 'PATCH', `/api/leads/${b.lead.id}`, { status: 'sold' });
+    expect((await s.call(s.adminAuth, 'GET', '/api/attention')).body.soldNoDate).toHaveLength(1);
+    expect((await s.call(u, 'GET', '/api/attention')).body.soldNoDate).toEqual([]);
+    // someone in no project gets empty lists; signed out gets nothing
+    await s.call(s.adminAuth, 'POST', '/api/users', { email: 'none@test.com', name: 'n', password: 'user-password-1', role: 'user' });
+    const none = (await s.call(await s.login('none@test.com', 'user-password-1'), 'GET', '/api/attention')).body;
+    expect([none.pickups, none.deliveries, none.upcoming, none.soldNoDate, none.deals, none.todosDue].flat()).toEqual([]);
+    expect((await s.call(null, 'GET', '/api/attention')).status).toBe(401);
     expect((await s.call(u, 'GET', '/api/admin/metrics')).status).toBe(403);
   });
 });
@@ -262,7 +277,7 @@ describe('potential stage and mailbox servers', () => {
 describe('to-dos on leads', () => {
   it('adds, ticks off and deletes to-dos; due ones show in Needs attention; counts in the list', async () => {
     const { p, lead } = await projectWithLead();
-    const { today } = (await s.call(s.adminAuth, 'GET', '/api/admin/attention')).body;
+    const { today } = (await s.call(s.adminAuth, 'GET', '/api/attention')).body;
     const a = await s.call(s.adminAuth, 'POST', `/api/leads/${lead.id}/todos`, { text: '  Send trade-in photos ', due_date: today });
     expect(a.status).toBe(201);
     expect(a.body.todo).toMatchObject({ text: 'Send trade-in photos', due_date: today, done_at: null });
@@ -271,7 +286,7 @@ describe('to-dos on leads', () => {
 
     const list = (await s.call(s.adminAuth, 'GET', `/api/leads?projectId=${p.id}`)).body.leads[0];
     expect(list).toMatchObject({ open_todos: 2, next_due: today });
-    const att = (await s.call(s.adminAuth, 'GET', '/api/admin/attention')).body;
+    const att = (await s.call(s.adminAuth, 'GET', '/api/attention')).body;
     expect(att.todosDue.map((t: any) => t.todo_text)).toEqual(['Send trade-in photos']);
 
     const done = (await s.call(s.adminAuth, 'PATCH', `/api/todos/${a.body.todo.id}`, { done: true })).body.todo;
@@ -279,7 +294,7 @@ describe('to-dos on leads', () => {
     const detail = (await s.call(s.adminAuth, 'GET', `/api/leads/${lead.id}`)).body;
     expect(detail.todos.map((t: any) => t.text)).toEqual(['Call back after 5pm', 'Send trade-in photos']); // open first
     expect(detail.timeline.map((e: any) => e.kind)).toEqual(expect.arrayContaining(['todo_added', 'todo_done']));
-    expect((await s.call(s.adminAuth, 'GET', '/api/admin/attention')).body.todosDue).toHaveLength(0);
+    expect((await s.call(s.adminAuth, 'GET', '/api/attention')).body.todosDue).toHaveLength(0);
 
     // someone outside the project can't see or change them
     const other = (await s.call(s.adminAuth, 'POST', '/api/projects', { name: 'Other' })).body.project;

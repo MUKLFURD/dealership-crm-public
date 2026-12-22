@@ -337,28 +337,30 @@ export class LeadsService {
       group by project_id`;
   }
 
-  /** Admin "Needs attention", across every project. */
-  async attention() {
+  /** "Needs attention" across the projects this person can see: every project for admins, their own for users. */
+  async attention(user: User) {
     const sql = this.sql;
+    const ids = await this.core.projectIdsFor(user);
+    const visible = ids === 'all' ? sql`not leads.is_spam` : sql`not leads.is_spam and leads.project_id = any(${ids}::uuid[])`;
     const [{ today, tomorrow }] = await sql<{ today: string; tomorrow: string }[]>`
       select to_char((now() at time zone ${BUSINESS_TZ})::date, 'YYYY-MM-DD') as today,
              to_char((now() at time zone ${BUSINESS_TZ})::date + 1, 'YYYY-MM-DD') as tomorrow`;
     const cols = sql`id, project_id, first_name, last_name, phone, email, vehicle_interest, status, assigned_to,
       to_char(pickup_date, 'YYYY-MM-DD') as pickup_date, to_char(delivery_date, 'YYYY-MM-DD') as delivery_date, last_activity_at`;
-    const pickups = await sql`select ${cols} from leads where not is_spam and pickup_date between ${today}::date and ${tomorrow}::date order by pickup_date, last_name`;
-    const deliveries = await sql`select ${cols} from leads where not is_spam and delivery_date between ${today}::date and ${tomorrow}::date order by delivery_date, last_name`;
-    const upcoming = await sql`select ${cols} from leads where not is_spam and status = 'sold' and pickup_date > ${tomorrow}::date order by pickup_date limit 100`;
-    const soldNoDate = await sql`select ${cols} from leads where not is_spam and status = 'sold' and pickup_date is null order by last_activity_at desc limit 100`;
+    const pickups = await sql`select ${cols} from leads where ${visible} and pickup_date between ${today}::date and ${tomorrow}::date order by pickup_date, last_name`;
+    const deliveries = await sql`select ${cols} from leads where ${visible} and delivery_date between ${today}::date and ${tomorrow}::date order by delivery_date, last_name`;
+    const upcoming = await sql`select ${cols} from leads where ${visible} and status = 'sold' and pickup_date > ${tomorrow}::date order by pickup_date limit 100`;
+    const soldNoDate = await sql`select ${cols} from leads where ${visible} and status = 'sold' and pickup_date is null order by last_activity_at desc limit 100`;
     const deals = await sql`select ${cols},
         (select json_build_object('kind', e.kind, 'body', e.body, 'at', e.created_at) from lead_events e
           where e.lead_id = leads.id order by e.created_at desc, e.id desc limit 1) as last_event
-      from leads where not is_spam and status = 'deal' order by last_activity_at desc limit 200`;
-    // open to-dos due today or earlier, in every project
+      from leads where ${visible} and status = 'deal' order by last_activity_at desc limit 200`;
+    // open to-dos due today or earlier
     const todosDue = await sql`select t.id as todo_id, t.text as todo_text, to_char(t.due_date, 'YYYY-MM-DD') as due_date, leads.id,
         leads.project_id, leads.first_name, leads.last_name, leads.phone, leads.email, leads.vehicle_interest, leads.status,
         leads.assigned_to, leads.last_activity_at
       from lead_todos t join leads on leads.id = t.lead_id
-      where t.done_at is null and t.due_date <= ${today}::date and not leads.is_spam
+      where t.done_at is null and t.due_date <= ${today}::date and ${visible}
       order by t.due_date, leads.last_name limit 200`;
     return { today, tomorrow, pickups, deliveries, upcoming, soldNoDate, deals, todosDue };
   }
