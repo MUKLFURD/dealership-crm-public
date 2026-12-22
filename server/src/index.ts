@@ -12,9 +12,9 @@ const { app, services } = await buildApp({
   sql, config, logger: true, webDir: resolve(process.env.WEB_DIR ?? '../web/dist'),
 });
 
-// First start: create the admin account from the environment.
+// First start: create the general admin account from the environment.
 if (config.bootstrapAdmin && (await services.core.countUsers()) === 0) {
-  await services.core.createUser({ ...config.bootstrapAdmin, name: 'Admin', role: 'admin' });
+  await services.core.createUser({ ...config.bootstrapAdmin, name: 'Admin', role: 'admin', workspaceId: null });
   app.log.info(`Created admin ${config.bootstrapAdmin.email}`);
 }
 

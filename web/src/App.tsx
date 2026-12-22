@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { NavLink, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
-import { api, ApiError, get, syncClock, type ProjectRef, type User } from './api';
+import { api, ApiError, get, setShownWorkspace, syncClock, type ProjectRef, type User, type WorkspaceRef } from './api';
 import { SessionContext } from './session';
 import Login from './pages/Login';
 import Leads from './pages/Leads';
@@ -17,22 +17,40 @@ import Helper from './pages/Helper';
 import CarLibrary from './pages/CarLibrary';
 import NotInLeads, { notInLeadsCount } from './pages/NotInLeads';
 import Contacts from './pages/Contacts';
+import Workspaces from './pages/Workspaces';
+
+interface Me { user: User; projects: ProjectRef[]; workspace: WorkspaceRef; workspaces: WorkspaceRef[] }
+/** Each workspace remembers its own last project in this browser. */
+const projectKey = (workspaceId: string) => `crm_project_${workspaceId}`;
 
 export default function App() {
-  const [state, setState] = useState<{ user: User; projects: ProjectRef[] } | null | 'loading'>('loading');
+  const [state, setState] = useState<Me | null | 'loading'>('loading');
 
+  const [chosen, setChosen] = useState<string | null>(null);
   const reload = useCallback(async () => {
     try {
-      setState(await get('/api/me'));
+      const me = await get<Me>('/api/me');
+      setShownWorkspace(me.workspace.id);
+      setChosen(localStorage.getItem(projectKey(me.workspace.id)) ?? localStorage.getItem('crm_project'));
+      setState(me);
     } catch (e) {
-      if (e instanceof ApiError && e.status === 401) setState(null);
+      if (e instanceof ApiError && e.status === 401) { setShownWorkspace(null); setState(null); }
+      else if (e instanceof ApiError && e.status === 409) return; // the "opened in another tab" message is showing
       else throw e;
     }
   }, []);
   useEffect(() => { reload(); }, [reload]);
   useEffect(() => { syncClock(); const t = setInterval(syncClock, 10 * 60_000); return () => clearInterval(t); }, []);
-  const [chosen, setChosen] = useState<string | null>(() => localStorage.getItem('crm_project'));
-  const setProjectId = (id: string) => { localStorage.setItem('crm_project', id); setChosen(id); };
+  const setProjectId = (id: string) => {
+    if (state && state !== 'loading') localStorage.setItem(projectKey(state.workspace.id), id);
+    setChosen(id);
+  };
+  const [movedAway, setMovedAway] = useState(false);
+  useEffect(() => {
+    const on = () => setMovedAway(true);
+    window.addEventListener('crm:workspace-changed', on);
+    return () => window.removeEventListener('crm:workspace-changed', on);
+  }, []);
   const navigate = useNavigate();
   const location = useLocation();
   const [attention, setAttention] = useState(0);
@@ -75,18 +93,38 @@ export default function App() {
 
   if (state === 'loading') return null;
   if (!state) return <Login onDone={reload} />;
-  const { user, projects } = state;
+  const { user, projects, workspace, workspaces } = state;
   const projectId = projects.find((p) => p.id === chosen)?.id ?? projects[0]?.id ?? null;
 
-  const logout = async () => { await api('POST', '/api/auth/logout'); setState(null); };
+  const logout = async () => { await api('POST', '/api/auth/logout'); setShownWorkspace(null); setState(null); };
+  /** Starts the app fresh in the other workspace, so nothing from this one stays on screen. */
+  const openWorkspace = async (id: string) => { await api('POST', `/api/workspaces/${id}/open`); window.location.assign('/leads'); };
+  const stayHere = async () => { await api('POST', `/api/workspaces/${workspace.id}/open`); setMovedAway(false); };
 
   return (
-    <SessionContext.Provider value={{ ...state, reload, projectId, setProjectId }}>
+    <SessionContext.Provider value={{ ...state, reload, openWorkspace, projectId, setProjectId }}>
+      {movedAway && (
+        <div className="moved" role="alertdialog" aria-label="Another workspace is open">
+          <div className="card">
+            <h2>Another workspace is open</h2>
+            <div className="muted">You opened a different workspace in another tab. This tab still shows <b>{workspace.name}</b>.</div>
+            <div className="row"><button className="btn primary" onClick={stayHere}>Go back to {workspace.name}</button>
+              <button className="btn" onClick={() => window.location.assign('/leads')}>Show the other one here</button></div>
+          </div>
+        </div>
+      )}
       <div className={`shell${sideHidden ? ' side-hidden' : ''}`}>
         {sideHidden && <button className="side-open" onClick={toggleSide} title="Show menu" aria-label="Show menu">☰</button>}
         <aside className="side">
           <div className="brand"><div className="logo">D</div>Dealership CRM<div className="grow" />
             <button className="side-close" onClick={toggleSide} title="Hide menu" aria-label="Hide menu">«</button></div>
+          {user.general ? (
+            <label className="f" style={{ padding: '0 6px', fontSize: 12 }}>Workspace
+              <select value={workspace.id} onChange={(e) => openWorkspace(e.target.value)}>
+                {workspaces.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
+              </select>
+            </label>
+          ) : <div className="muted" style={{ padding: '0 6px' }}>{workspace.name}</div>}
           {projects.length > 0 && (
             <label className="f" style={{ padding: '0 6px', fontSize: 12 }}>Project
               <select value={projectId ?? ''} onChange={(e) => switchProject(e.target.value)}>
@@ -105,6 +143,7 @@ export default function App() {
             <NavLink to="/helper">AI helper</NavLink>
             <NavLink to="/attention">Needs attention{attention > 0 && <span className="nav-badge">{attention}</span>}</NavLink>
             {user.role === 'admin' && <NavLink to="/admin">Admin</NavLink>}
+            {user.general && <NavLink to="/workspaces">Workspaces</NavLink>}
           </nav>
           <div className="widgets">
             <MiniCalendar />
@@ -115,7 +154,7 @@ export default function App() {
             <div className="avatar">{user.name[0]?.toUpperCase()}</div>
             <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0, flex: 1 }}>
               <span style={{ fontSize: 14, fontWeight: 600 }}>{user.name}</span>
-              <span className="muted" style={{ fontSize: 12 }}>{user.role === 'admin' ? 'Admin' : 'User'}</span>
+              <span className="muted" style={{ fontSize: 12 }}>{user.general ? 'General admin' : user.role === 'admin' ? 'Admin' : 'User'}</span>
             </div>
             <button className="btn small" onClick={logout}>Log out</button>
           </div>
@@ -136,6 +175,7 @@ export default function App() {
             <Route path="/helper" element={<Helper />} />
             <Route path="/helper/:chatId" element={<Helper />} />
             {user.role === 'admin' && <Route path="/admin" element={<Admin />} />}
+            {user.general && <Route path="/workspaces" element={<Workspaces />} />}
             <Route path="/attention" element={<Attention />} />
             <Route path="*" element={<div className="empty">Page not found</div>} />
           </Routes>

@@ -110,6 +110,15 @@ export async function buildApp(deps: AppDeps): Promise<{ app: FastifyInstance; s
     }
   });
 
+  // The general admin has one workspace open per login. A browser tab still showing another one is told so,
+  // instead of quietly reading or changing the wrong workspace. Logging out and switching always work.
+  app.addHook('preHandler', async (req, reply) => {
+    const showing = req.headers['x-workspace'];
+    if (!req.user?.general || !showing || showing === req.user.workspace_id) return;
+    if (req.url.startsWith('/api/auth/') || /^\/api\/workspaces\/[^/]+\/open$/.test(req.url)) return;
+    return reply.code(409).send({ error: 'You opened another workspace in a different tab', code: 'workspace_changed' });
+  });
+
   app.setErrorHandler((err, req, reply) => {
     if (err instanceof HttpError) return reply.code(err.statusCode).send({ error: err.message });
     const status = (err as { statusCode?: number }).statusCode;

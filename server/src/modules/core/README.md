@@ -1,5 +1,13 @@
 # core
-Users, logins (argon2 passwords, cookie sessions), projects, project members, CRM settings, audit log.
+Workspaces, users, logins (argon2 passwords, cookie sessions), projects, project members, workspace settings, audit log.
+
+Workspaces: each has its own projects (and so leads, emails, contacts, cars), members, car library, default templates, AI settings and AI helper chats. Nothing is shared.
+- Everyone belongs to one workspace, except the one **general admin** (`users.general`), who can open any of them. The open one is kept per login (`sessions.workspace_id`).
+- A **local admin** is a user with role `admin`: admin rights inside their own workspace only.
+- On a request, `req.user.workspace_id` is the workspace the person is in; use `workspaceOf(user)`. New code must limit what admins see with `projectIdsFor`, `assertProjectAccess`, `managedUser` or `workspaceOf`: role `admin` alone never means "everything".
+- Per-workspace settings: `getWorkspaceSetting` / `setWorkspaceSetting`. `crm_settings` is only for things about the whole CRM.
+- The web app sends the workspace it is showing as `X-Workspace`; if the general admin switched in another tab, the server answers 409 `workspace_changed`.
+- `test/workspaces.test.ts` tries every address with another workspace's ids. Add new routes there.
 - Public interface: `CoreService` in `service.ts`.
 - Other modules ask core "can this user see this project?" (`assertProjectAccess`) and never read these tables directly.
-- Events: emits `project.created`, `project.deleted`.
+- Events: emits `workspace.created`, `project.created`, `project.deleted`.

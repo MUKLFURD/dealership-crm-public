@@ -214,15 +214,14 @@ export class EmailService {
   }
 
   /**
-   * Leads whose latest email is from the customer: they are waiting for an answer.
-   * projectIds 'all' means every project.
+   * Leads in these projects whose latest email is from the customer: they are waiting for an answer.
    */
-  async awaitingReply(projectIds: string[] | 'all'): Promise<{ lead_id: string; email_id: string; subject: string; created_at: Date }[]> {
-    if (projectIds !== 'all' && !projectIds.length) return [];
+  async awaitingReply(projectIds: string[]): Promise<{ lead_id: string; email_id: string; subject: string; created_at: Date }[]> {
+    if (!projectIds.length) return [];
     const sql = this.sql;
     return sql`select lead_id, id as email_id, subject, created_at from (
         select distinct on (lead_id) lead_id, id, subject, created_at, direction from emails
-        where lead_id is not null ${projectIds === 'all' ? sql`` : sql`and project_id in ${sql(projectIds)}`}
+        where lead_id is not null and project_id in ${sql(projectIds)}
         order by lead_id, created_at desc) last
       where direction = 'in'
         and not exists (select 1 from leads l where l.id = last.lead_id and l.email_archived_at is not null)

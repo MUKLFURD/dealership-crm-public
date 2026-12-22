@@ -1,29 +1,37 @@
 import type { Sql } from '../../db.js';
 import type { EventBus } from '../../shared/events.js';
 import { notFound } from '../../shared/errors.js';
+import { STARTER_TEMPLATES } from './starters.js';
 
 export interface Template {
-  id: string; project_id: string | null; name: string; subject: string; body: string;
+  id: string; project_id: string | null; /** set on default templates only */ workspace_id: string | null; name: string; subject: string; body: string;
   copied_from: string | null; customized: boolean; updated_at: Date;
 }
 
 export interface ProjectSignature { style: string; body: string; edits: Record<string, string>; html_body: string; custom_format: 'text' | 'html' }
 
-/** Templates (basic and per project) and the one signature each project has. */
+/** Whose templates: a project's own, or a workspace's defaults. */
+export type TemplateOwner = { projectId: string } | { workspaceId: string };
+
+/** Templates (each workspace's defaults and per project) and the one signature each project has. */
 export class TemplatesService {
   constructor(private sql: Sql, events: EventBus) {
+    events.on('workspace.created', async ({ workspaceId }) => {
+      await this.sql`insert into templates ${this.sql(STARTER_TEMPLATES.map((t) => ({ ...t, workspace_id: workspaceId })))}`;
+    });
     events.on('project.created', ({ projectId }) => this.copyBasicsInto(projectId));
   }
 
   async copyBasicsInto(projectId: string) {
     await this.sql`insert into templates (project_id, name, subject, body, copied_from)
-      select ${projectId}, name, subject, body, id from templates where project_id is null`;
+      select ${projectId}, name, subject, body, id from templates
+      where workspace_id = (select workspace_id from projects where id = ${projectId})`;
   }
 
-  list(projectId: string | null): Promise<Template[]> {
-    return projectId
-      ? this.sql<Template[]>`select * from templates where project_id = ${projectId} order by name`
-      : this.sql<Template[]>`select * from templates where project_id is null order by name`;
+  list(owner: TemplateOwner): Promise<Template[]> {
+    return 'projectId' in owner
+      ? this.sql<Template[]>`select * from templates where project_id = ${owner.projectId} order by name`
+      : this.sql<Template[]>`select * from templates where workspace_id = ${owner.workspaceId} order by name`;
   }
 
   async get(id: string): Promise<Template | null> {
@@ -31,9 +39,9 @@ export class TemplatesService {
     return t ?? null;
   }
 
-  async create(projectId: string | null, userId: string, t: { name: string; subject: string; body: string }) {
-    const [r] = await this.sql<Template[]>`insert into templates (project_id, name, subject, body, updated_by)
-      values (${projectId}, ${t.name}, ${t.subject}, ${t.body}, ${userId}) returning *`;
+  async create(owner: TemplateOwner, userId: string, t: { name: string; subject: string; body: string }) {
+    const [r] = await this.sql<Template[]>`insert into templates (project_id, workspace_id, name, subject, body, updated_by)
+      values (${'projectId' in owner ? owner.projectId : null}, ${'workspaceId' in owner ? owner.workspaceId : null}, ${t.name}, ${t.subject}, ${t.body}, ${userId}) returning *`;
     return r;
   }
 
@@ -57,9 +65,10 @@ export class TemplatesService {
     await this.sql.begin(async (tx) => {
       await tx`delete from templates where project_id = ${projectId} and copied_from is not null`;
       await tx`insert into templates (project_id, name, subject, body, copied_from)
-        select ${projectId}, name, subject, body, id from templates where project_id is null`;
+        select ${projectId}, name, subject, body, id from templates
+      where workspace_id = (select workspace_id from projects where id = ${projectId})`;
     });
-    return this.list(projectId);
+    return this.list({ projectId });
   }
 
   /** Deleting a project's copy removes it from that project only. */

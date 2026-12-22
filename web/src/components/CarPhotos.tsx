@@ -1,3 +1,4 @@
+import { workspaceHeader } from '../api';
 import { useRef, useState } from 'react';
 
 export interface Photo { id: string; car_id: string; file_name: string; size_bytes: number }
@@ -16,14 +17,14 @@ export default function CarPhotos({ carId, photos, onChange }: { carId: string; 
     const form = new FormData();
     for (const f of Array.from(files)) form.append('file', f, f.name);
     try {
-      const res = await fetch(`/api/cars/${carId}/photos`, { method: 'POST', body: form, credentials: 'same-origin' });
+      const res = await fetch(`/api/cars/${carId}/photos`, { method: 'POST', body: form, credentials: 'same-origin', headers: workspaceHeader() });
       if (!res.ok) setErr((await res.json().catch(() => null))?.error ?? 'Upload failed');
       onChange();
     } finally { setBusy(false); if (input.current) input.current.value = ''; }
   };
   const remove = async (p: Photo) => {
     if (!confirm('Delete this photo?')) return;
-    await fetch(`/api/car-photos/${p.id}`, { method: 'DELETE', credentials: 'same-origin' });
+    await fetch(`/api/car-photos/${p.id}`, { method: 'DELETE', credentials: 'same-origin', headers: workspaceHeader() });
     onChange();
   };
   return (

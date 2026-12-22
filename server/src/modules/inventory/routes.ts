@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { MAX_PHOTOS_PER_CAR, type InventoryService } from './service.js';
-import type { CoreService } from '../core/service.js';
+import { workspaceOf, type CoreService } from '../core/service.js';
 import { idParam, parse, requireUser } from '../../shared/http.js';
 import { badRequest, forbidden, notFound } from '../../shared/errors.js';
 import type { User } from '../core/service.js';
@@ -91,20 +91,20 @@ export function inventoryRoutes(app: FastifyInstance, inventory: InventoryServic
   });
 
   // ---- car library ----
-  /** A user sees a library car if they're an admin, saved it, or it's in one of their projects. */
+  /** A user sees a library car in their workspace if they're an admin, saved it, or it's in one of their projects. */
   const libraryAccess = async (user: User, libraryCarId: string) => {
     const car = await inventory.getLibraryCar(libraryCarId);
-    if (!car) throw notFound('Car not found in the library');
+    if (!car || car.workspace_id !== workspaceOf(user)) throw notFound('Car not found in the library');
     if (user.role === 'admin' || car.created_by === user.id) return car;
     const mine = await core.projectIdsFor(user);
     const inProjects = await inventory.libraryCarProjects(car.id);
-    if (mine !== 'all' && !inProjects.some((p) => mine.includes(p))) throw forbidden('You cannot see this car');
+    if (!inProjects.some((p) => mine.includes(p))) throw forbidden('You cannot see this car');
     return car;
   };
 
   app.get('/api/library/cars', async (req) => {
     const user = requireUser(req);
-    return { cars: await inventory.library(await core.projectIdsFor(user), user.id) };
+    return { cars: await inventory.library(workspaceOf(user), await core.projectIdsFor(user), user.id, user.role === 'admin') };
   });
 
   const assignBody = z.object({ projectId: z.uuid(), carIds: z.array(z.uuid()).min(1).max(200) });

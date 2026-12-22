@@ -1,8 +1,8 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import type { CoreService } from './service.js';
-import { idParam, parse, requireAdmin, requireUser, SESSION_COOKIE } from '../../shared/http.js';
-import { notFound } from '../../shared/errors.js';
+import { workspaceOf, type CoreService } from './service.js';
+import { idParam, parse, requireAdmin, requireGeneral, requireUser, SESSION_COOKIE } from '../../shared/http.js';
+import { badRequest, notFound } from '../../shared/errors.js';
 import { FailureLimiter } from '../../shared/ratelimit.js';
 import { normalizeEmail } from '../../shared/phone.js';
 
@@ -51,13 +51,55 @@ export function coreRoutes(app: FastifyInstance, core: CoreService, opts: { secu
   app.get('/api/me', async (req) => {
     const user = requireUser(req);
     const projects = await core.projectsFor(user);
-    return { user, projects: projects.map((p) => ({ id: p.id, name: p.name })) };
+    const workspace = await core.getWorkspace(workspaceOf(user));
+    return {
+      user, projects: projects.map((p) => ({ id: p.id, name: p.name })),
+      workspace: { id: workspace!.id, name: workspace!.name },
+      // only the general admin can switch, and only they learn which other workspaces exist
+      workspaces: user.general ? (await core.workspaces()).map((w) => ({ id: w.id, name: w.name })) : [],
+    };
+  });
+
+  // ---- workspaces (general admin) ----
+  app.get('/api/workspaces', async (req) => {
+    requireGeneral(req);
+    return { workspaces: await core.workspaces() };
+  });
+  app.post('/api/workspaces', async (req) => {
+    const user = requireGeneral(req);
+    const body = parse(z.object({
+      name: z.string().max(100),
+      admin: z.object({ name: z.string().trim().min(1, 'Name is required'), email: z.string(), password: z.string().min(10) }).optional(),
+    }), req.body);
+    const workspace = await core.createWorkspace(body.name, body.admin);
+    await core.audit(user.id, 'workspace.create', workspace.id, { name: workspace.name });
+    return { workspace };
+  });
+  app.patch('/api/workspaces/:id', async (req) => {
+    const user = requireGeneral(req);
+    const { id } = parse(idParam, req.params);
+    const workspace = await core.renameWorkspace(id, parse(z.object({ name: z.string().max(100) }), req.body).name);
+    await core.audit(user.id, 'workspace.rename', id, { name: workspace.name });
+    return { workspace };
+  });
+  app.delete('/api/workspaces/:id', async (req) => {
+    const user = requireGeneral(req);
+    const { id } = parse(idParam, req.params);
+    if (id === user.workspace_id) throw badRequest('Open another workspace first, then delete this one');
+    await core.deleteWorkspace(id);
+    await core.audit(user.id, 'workspace.delete', id);
+    return { ok: true };
+  });
+  app.post('/api/workspaces/:id/open', async (req) => {
+    requireGeneral(req);
+    const { id } = parse(idParam, req.params);
+    return { workspace: await core.openWorkspace(req.cookies[SESSION_COOKIE]!, id) };
   });
 
   // ---- users (admin) ----
   app.get('/api/users', async (req) => {
-    requireAdmin(req);
-    return { users: await core.listUsers() };
+    const admin = requireAdmin(req);
+    return { users: await core.listUsers(workspaceOf(admin), admin.general) };
   });
 
   app.post('/api/users', async (req) => {
@@ -66,7 +108,8 @@ export function coreRoutes(app: FastifyInstance, core: CoreService, opts: { secu
       email: z.string(), name: z.string().min(1), password: z.string().min(10), role: z.enum(['admin', 'user']),
       projectIds: z.array(z.uuid()).optional(),
     }), req.body);
-    const user = await core.createUser(body);
+    for (const pid of body.projectIds ?? []) await core.assertProjectAccess(admin, pid);
+    const user = await core.createUser({ ...body, workspaceId: workspaceOf(admin) });
     for (const pid of body.projectIds ?? []) await core.addMember(pid, user.id);
     await core.audit(admin.id, 'user.create', user.id);
     return { user };
@@ -79,6 +122,8 @@ export function coreRoutes(app: FastifyInstance, core: CoreService, opts: { secu
       name: z.string().min(1).optional(), title: z.string().max(100).optional(), role: z.enum(['admin', 'user']).optional(),
       active: z.boolean().optional(), password: z.string().min(10).optional(),
     }), req.body);
+    const target = await core.managedUser(admin, id);
+    if (target.general && ((body.role && body.role !== 'admin') || body.active === false)) throw badRequest('The general admin cannot be turned off');
     const user = await core.updateUser(id, body);
     await core.audit(admin.id, 'user.update', id, { ...body, password: body.password ? '***' : undefined });
     return { user };
@@ -127,6 +172,7 @@ export function coreRoutes(app: FastifyInstance, core: CoreService, opts: { secu
   app.delete('/api/projects/:id', async (req) => {
     const admin = requireAdmin(req);
     const { id } = parse(idParam, req.params);
+    await core.assertProjectAccess(admin, id);
     await core.deleteProject(id);
     await core.audit(admin.id, 'project.delete', id);
     return { ok: true };
@@ -136,6 +182,8 @@ export function coreRoutes(app: FastifyInstance, core: CoreService, opts: { secu
     const admin = requireAdmin(req);
     const p = parse(z.object({ id: z.uuid(), userId: z.uuid() }), req.params);
     const body = parse(z.object({ inRotation: z.boolean().default(true) }), req.body ?? {});
+    await core.assertProjectAccess(admin, p.id);
+    await core.managedUser(admin, p.userId);
     await core.addMember(p.id, p.userId, body.inRotation);
     await core.audit(admin.id, 'project.member.add', p.id, { userId: p.userId });
     return { members: await core.members(p.id) };
@@ -144,6 +192,7 @@ export function coreRoutes(app: FastifyInstance, core: CoreService, opts: { secu
   app.delete('/api/projects/:id/members/:userId', async (req) => {
     const admin = requireAdmin(req);
     const p = parse(z.object({ id: z.uuid(), userId: z.uuid() }), req.params);
+    await core.assertProjectAccess(admin, p.id);
     await core.removeMember(p.id, p.userId);
     await core.audit(admin.id, 'project.member.remove', p.id, { userId: p.userId });
     return { members: await core.members(p.id) };

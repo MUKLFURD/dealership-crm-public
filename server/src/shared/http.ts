@@ -22,6 +22,13 @@ export function requireAdmin(req: FastifyRequest): User {
   return u;
 }
 
+/** The admin over every workspace. */
+export function requireGeneral(req: FastifyRequest): User {
+  const u = requireUser(req);
+  if (!u.general) throw forbidden('Only the general admin can do this');
+  return u;
+}
+
 export function parse<T extends z.ZodType>(schema: T, data: unknown): z.infer<T> {
   const r = schema.safeParse(data);
   if (!r.success) throw badRequest(r.error.issues.map((i) => `${i.path.join('.') || 'body'}: ${i.message}`).join('; '));

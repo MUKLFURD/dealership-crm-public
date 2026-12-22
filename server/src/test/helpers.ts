@@ -75,7 +75,7 @@ export async function setup() {
   const weather = new FakeWeather();
   const { app, services } = await buildApp({ sql, config, transport, providerFactory: () => provider, weatherFetch: weather.fetch });
   await app.ready();
-  const admin = await services.core.createUser({ email: 'admin@test.com', name: 'Ada Admin', password: 'admin-password-1', role: 'admin' });
+  const admin = await services.core.createUser({ email: 'admin@test.com', name: 'Ada Admin', password: 'admin-password-1', role: 'admin', workspaceId: null });
   const login = async (email: string, password: string) => {
     const r = await app.inject({ method: 'POST', url: '/api/auth/login', payload: { email, password } });
     if (r.statusCode !== 200) throw new Error(`login failed: ${r.body}`);

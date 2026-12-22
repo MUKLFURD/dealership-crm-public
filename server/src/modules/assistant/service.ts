@@ -1,6 +1,6 @@
 import type { Sql } from '../../db.js';
 import type { SecretBox } from '../../shared/crypto.js';
-import type { CoreService, User } from '../core/service.js';
+import { workspaceOf, type CoreService, type User } from '../core/service.js';
 import type { AiSettings } from '../ai/service.js';
 import { DEFAULT_MODELS } from '../ai/providers.js';
 import { badRequest, HttpError, notFound } from '../../shared/errors.js';
@@ -80,30 +80,30 @@ export class AssistantService {
     private crm: CrmTools | null = null,
   ) {}
 
-  // ---- web search settings (admin) ----
-  async webSettings(): Promise<WebSettings> {
-    return (await this.core.getSetting<WebSettings>('assistant_web')) ?? { backend: 'duckduckgo', apiKeyEnc: null };
+  // ---- web search settings (each workspace has its own; admin) ----
+  async webSettings(workspaceId: string): Promise<WebSettings> {
+    return (await this.core.getWorkspaceSetting<WebSettings>(workspaceId, 'assistant_web')) ?? { backend: 'duckduckgo', apiKeyEnc: null };
   }
 
-  async publicWebSettings() {
-    const s = await this.webSettings();
+  async publicWebSettings(workspaceId: string) {
+    const s = await this.webSettings(workspaceId);
     return { backend: s.backend, has_api_key: !!s.apiKeyEnc };
   }
 
-  async saveWebSettings(input: { backend: SearchBackend; apiKey?: string }) {
+  async saveWebSettings(workspaceId: string, input: { backend: SearchBackend; apiKey?: string }) {
     if (!SEARCH_BACKENDS.includes(input.backend)) throw badRequest('Unknown search service');
-    const cur = await this.webSettings();
+    const cur = await this.webSettings(workspaceId);
     const keyNeeded = input.backend === 'brave' || input.backend === 'tavily';
     const keepKey = input.backend === cur.backend ? cur.apiKeyEnc : null;
     const apiKeyEnc = input.apiKey?.trim() ? this.box.encrypt(input.apiKey.trim()) : keyNeeded ? keepKey : null;
     if (keyNeeded && !apiKeyEnc) throw badRequest('Paste the API key for this search service');
-    await this.core.setSetting('assistant_web', { backend: input.backend, apiKeyEnc } satisfies WebSettings);
-    return this.publicWebSettings();
+    await this.core.setWorkspaceSetting(workspaceId, 'assistant_web', { backend: input.backend, apiKeyEnc } satisfies WebSettings);
+    return this.publicWebSettings(workspaceId);
   }
 
   /** Runs one search with the saved settings, to check they work. */
-  async testSearch(query = 'car dealership') {
-    const s = await this.webSettings();
+  async testSearch(workspaceId: string, query = 'car dealership') {
+    const s = await this.webSettings(workspaceId);
     try {
       const results = await search(s.backend, s.apiKeyEnc ? this.box.decrypt(s.apiKeyEnc) : '', query, this.web.searchFetch);
       return { ok: true, results };
@@ -114,28 +114,28 @@ export class AssistantService {
 
   // ---- chat ----
   // ---- chats ----
-  async chats(userId: string): Promise<HelperChat[]> {
+  async chats(user: User): Promise<HelperChat[]> {
     return this.sql<HelperChat[]>`select id, title, instructions, created_at, updated_at from assistant_chats
-      where user_id = ${userId} order by updated_at desc`;
+      where user_id = ${user.id} and workspace_id = ${workspaceOf(user)} order by updated_at desc`;
   }
 
-  /** One of the user's own chats; anyone else's is "not found". */
-  async chat(userId: string, chatId: string): Promise<HelperChat> {
+  /** One of the user's own chats in the workspace they are in; any other is "not found". */
+  async chat(user: User, chatId: string): Promise<HelperChat> {
     const [c] = await this.sql<HelperChat[]>`select id, title, instructions, created_at, updated_at from assistant_chats
-      where id = ${chatId} and user_id = ${userId}`;
+      where id = ${chatId} and user_id = ${user.id} and workspace_id = ${workspaceOf(user)}`;
     if (!c) throw notFound('Chat not found');
     return c;
   }
 
-  async createChat(userId: string, input: { title?: string; instructions?: string } = {}): Promise<HelperChat> {
-    const [c] = await this.sql<HelperChat[]>`insert into assistant_chats (user_id, title, instructions)
-      values (${userId}, ${input.title?.trim() ?? ''}, ${input.instructions?.trim() ?? ''})
+  async createChat(user: User, input: { title?: string; instructions?: string } = {}): Promise<HelperChat> {
+    const [c] = await this.sql<HelperChat[]>`insert into assistant_chats (user_id, workspace_id, title, instructions)
+      values (${user.id}, ${workspaceOf(user)}, ${input.title?.trim() ?? ''}, ${input.instructions?.trim() ?? ''})
       returning id, title, instructions, created_at, updated_at`;
     return c;
   }
 
-  async updateChat(userId: string, chatId: string, patch: { title?: string; instructions?: string }): Promise<HelperChat> {
-    await this.chat(userId, chatId);
+  async updateChat(user: User, chatId: string, patch: { title?: string; instructions?: string }): Promise<HelperChat> {
+    await this.chat(user, chatId);
     const [c] = await this.sql<HelperChat[]>`update assistant_chats set
         title = coalesce(${patch.title?.trim() ?? null}, title),
         instructions = coalesce(${patch.instructions?.trim() ?? null}, instructions)
@@ -143,8 +143,8 @@ export class AssistantService {
     return c;
   }
 
-  async deleteChat(userId: string, chatId: string) {
-    await this.chat(userId, chatId);
+  async deleteChat(user: User, chatId: string) {
+    await this.chat(user, chatId);
     if (this.running.has(chatId)) throw new HttpError(409, 'Wait for the current answer to finish');
     await this.sql`delete from assistant_chats where id = ${chatId}`;
   }
@@ -166,8 +166,8 @@ export class AssistantService {
   }
 
 
-  private async model(): Promise<ChatModel> {
-    const s = (await this.core.getSetting<AiSettings>('ai')) ?? { provider: 'claude', model: DEFAULT_MODELS.claude, apiKeyEnc: null };
+  private async model(workspaceId: string): Promise<ChatModel> {
+    const s = (await this.core.getWorkspaceSetting<AiSettings>(workspaceId, 'ai')) ?? { provider: 'claude', model: DEFAULT_MODELS.claude, apiKeyEnc: null };
     if (!s.apiKeyEnc) throw badRequest('An admin needs to add an AI API key in Admin settings');
     return this.modelFactory({ provider: s.provider, model: s.model, apiKey: this.box.decrypt(s.apiKeyEnc), baseUrl: s.baseUrl });
   }
@@ -177,8 +177,8 @@ export class AssistantService {
    * and nothing more is asked of the AI. Returns once the chat is free for the next message.
    * With a token, only the message sent with that token is stopped, even if it has not reached the server yet.
    */
-  async stop(userId: string, chatId: string, token = ''): Promise<{ chat: HelperChat }> {
-    await this.chat(userId, chatId);
+  async stop(user: User, chatId: string, token = ''): Promise<{ chat: HelperChat }> {
+    await this.chat(user, chatId);
     const run = this.running.get(chatId);
     if (run && (!token || run.token === token)) {
       run.ctrl.abort();
@@ -188,13 +188,13 @@ export class AssistantService {
       for (const [t, at] of this.earlyStops) if (now - at > 10 * 60_000) this.earlyStops.delete(t);
       this.earlyStops.set(token, now);
     }
-    return { chat: await this.chat(userId, chatId) };
+    return { chat: await this.chat(user, chatId) };
   }
 
   /** Saves the user's message, gets the AI's answer (searching the web as needed) and saves that too. */
   async send(user: User, chatId: string, text: string, images: ImageUpload[] = [], token = ''): Promise<
     { question: HelperMessage; answer: HelperMessage; chat: HelperChat; stopped?: false } | { stopped: true; chat: HelperChat }> {
-    const chat = await this.chat(user.id, chatId);
+    const chat = await this.chat(user, chatId);
     const content = text.trim();
     if (!content && !images.length) throw badRequest('Type a message');
     if (images.length > MAX_IMAGES) throw badRequest(`Up to ${MAX_IMAGES} pictures per message`);
@@ -213,8 +213,8 @@ export class AssistantService {
     let question: HelperMessage | undefined;
     try {
       if (signal.aborted) return { stopped: true, chat };
-      const model = await this.model();
-      const web = await this.webSettings();
+      const model = await this.model(workspaceOf(user));
+      const web = await this.webSettings(workspaceOf(user));
       const webOn = web.backend !== 'off';
       const webKey = web.apiKeyEnc ? this.box.decrypt(web.apiKeyEnc) : '';
       // Only admins' helpers can read the CRM.
@@ -298,7 +298,7 @@ export class AssistantService {
           await tx`delete from assistant_messages where id = ${question!.id}`;
           await tx`update assistant_chats set title = ${chat.title} where id = ${chatId}`;
         });
-        return { stopped: true, chat: await this.chat(user.id, chatId) };
+        return { stopped: true, chat: await this.chat(user, chatId) };
       }
       const [answer] = await this.sql<HelperMessage[]>`
         insert into assistant_messages (user_id, chat_id, role, content, steps, error, model)
@@ -306,7 +306,7 @@ export class AssistantService {
         returning id, role, content, steps, error, model, created_at`;
       answer.images = [];
       await this.sql`update assistant_chats set updated_at = now() where id = ${chatId}`;
-      return { question, answer, chat: await this.chat(user.id, chatId) };
+      return { question, answer, chat: await this.chat(user, chatId) };
     } finally {
       this.running.delete(chatId);
       finished();

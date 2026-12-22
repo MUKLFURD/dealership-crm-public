@@ -3,6 +3,7 @@
  * instead of reading each other's tables.
  */
 export interface EventMap {
+  'workspace.created': { workspaceId: string };
   'project.created': { projectId: string; ownerId: string };
   'project.deleted': { projectId: string };
   'inquiry.received': { inquiryId: string; projectId: string };

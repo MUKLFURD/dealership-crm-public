@@ -1,7 +1,7 @@
 import type { Sql } from '../../db.js';
 import type { EventBus } from '../../shared/events.js';
 import type { SecretBox } from '../../shared/crypto.js';
-import type { CoreService, User } from '../core/service.js';
+import { workspaceOf, type CoreService, type User } from '../core/service.js';
 import type { LeadsService, Lead } from '../leads/service.js';
 import { MAX_ATTACHMENT_BYTES, type EmailService } from '../email/service.js';
 import { htmlToText } from '../email/html.js';
@@ -68,18 +68,18 @@ export class AiService {
     while (this.pending.size) await Promise.allSettled([...this.pending]);
   }
 
-  // ---- settings (admin) ----
-  async settings(): Promise<AiSettings> {
-    return (await this.core.getSetting<AiSettings>('ai')) ?? { provider: 'claude', model: DEFAULT_MODELS.claude, apiKeyEnc: null };
+  // ---- settings (each workspace has its own; admin) ----
+  async settings(workspaceId: string): Promise<AiSettings> {
+    return (await this.core.getWorkspaceSetting<AiSettings>(workspaceId, 'ai')) ?? { provider: 'claude', model: DEFAULT_MODELS.claude, apiKeyEnc: null };
   }
 
-  async publicSettings() {
-    const s = await this.settings();
+  async publicSettings(workspaceId: string) {
+    const s = await this.settings(workspaceId);
     return { provider: s.provider, model: s.model, base_url: s.baseUrl ?? '', has_api_key: !!s.apiKeyEnc };
   }
 
-  async saveSettings(input: { provider: ProviderName; model?: string; apiKey?: string; baseUrl?: string }) {
-    const cur = await this.settings();
+  async saveSettings(workspaceId: string, input: { provider: ProviderName; model?: string; apiKey?: string; baseUrl?: string }) {
+    const cur = await this.settings(workspaceId);
     let baseUrl = '';
     if (input.provider === 'custom') {
       baseUrl = (input.baseUrl ?? cur.baseUrl ?? '').trim().replace(/\/+$/, '').replace(/\/chat\/completions$/, '');
@@ -89,21 +89,21 @@ export class AiService {
     if (endpointChanged && !input.apiKey) throw badRequest('Paste the API key for this provider');
     const model = input.model?.trim() || (input.provider !== cur.provider ? DEFAULT_MODELS[input.provider] : cur.model);
     if (!model) throw badRequest('Enter a model name');
-    await this.core.setSetting('ai', {
+    await this.core.setWorkspaceSetting(workspaceId, 'ai', {
       provider: input.provider, model, baseUrl: baseUrl || undefined,
       apiKeyEnc: input.apiKey ? this.box.encrypt(input.apiKey.trim()) : cur.apiKeyEnc,
     } satisfies AiSettings);
-    return this.publicSettings();
+    return this.publicSettings(workspaceId);
   }
 
-  private async provider(): Promise<LlmProvider> {
-    const s = await this.settings();
+  private async provider(workspaceId: string): Promise<LlmProvider> {
+    const s = await this.settings(workspaceId);
     if (!s.apiKeyEnc) throw badRequest('An admin needs to add an AI API key in Admin settings');
     return this.providerFactory({ provider: s.provider, model: s.model, apiKey: this.box.decrypt(s.apiKeyEnc), baseUrl: s.baseUrl });
   }
 
-  async testProvider() {
-    const provider = await this.provider();
+  async testProvider(workspaceId: string) {
+    const provider = await this.provider(workspaceId);
     try {
       const out = await provider.draft({ system: SYSTEM_PROMPT, user: '# Task\nThis is a settings test. Write a two-sentence email thanking a customer named Sam for their interest in a used sedan.' });
       return { ok: true, subject: out.subject, body: out.body };
@@ -112,13 +112,13 @@ export class AiService {
     }
   }
 
-  // ---- global instructions (every project; any user can read and change them) ----
-  async globalInstructions(): Promise<string> {
-    return (await this.core.getSetting<string>('ai_global_instructions')) ?? '';
+  // ---- global instructions (every project in the workspace; admins change them) ----
+  async globalInstructions(workspaceId: string): Promise<string> {
+    return (await this.core.getWorkspaceSetting<string>(workspaceId, 'ai_global_instructions')) ?? '';
   }
 
-  async saveGlobalInstructions(text: string) {
-    await this.core.setSetting('ai_global_instructions', text);
+  async saveGlobalInstructions(workspaceId: string, text: string) {
+    await this.core.setWorkspaceSetting(workspaceId, 'ai_global_instructions', text);
     return text;
   }
 
@@ -275,13 +275,13 @@ export class AiService {
    */
   async queue(user: User, f: { projectId?: string; mine?: boolean }): Promise<QueueItem[]> {
     const ids = await this.core.projectIdsFor(user);
-    if (ids !== 'all' && ids.length === 0) return [];
-    if (f.projectId && ids !== 'all' && !ids.includes(f.projectId)) return [];
-    const scope: string[] | 'all' = f.projectId ? [f.projectId] : ids;
+    if (ids.length === 0) return [];
+    if (f.projectId && !ids.includes(f.projectId)) return [];
+    const scope = f.projectId ? [f.projectId] : ids;
     const sql = this.sql;
     const [drafts, waiting] = await Promise.all([
       sql<Draft[]>`select distinct on (lead_id) * from ai_drafts
-        where status = 'ready' ${scope === 'all' ? sql`` : sql`and project_id in ${sql(scope)}`}
+        where status = 'ready' and project_id in ${sql(scope)}
         order by lead_id, created_at desc`,
       this.email.awaitingReply(scope),
     ]);
@@ -348,7 +348,8 @@ export class AiService {
     const lead = await this.leads.get(leadId);
     if (!lead?.email || lead.is_spam) return;
     if (!(await this.email.isReady(lead.project_id))) return;
-    if (!(await this.settings()).apiKeyEnc) return;
+    const project = await this.core.getProject(lead.project_id);
+    if (!project || !(await this.settings(project.workspace_id)).apiKeyEnc) return;
     await this.background(lead, kind, replyToEmailId);
   }
 
@@ -374,7 +375,7 @@ export class AiService {
   async refreshFirstDrafts(user: User, f: { projectId: string; mine?: boolean }): Promise<{ drafting: number }> {
     if (!(await this.core.canAccessProject(user, f.projectId))) throw notFound('Project not found');
     if (!(await this.email.isReady(f.projectId))) throw badRequest('Set up the project mailbox first');
-    await this.provider(); // fail fast if no key
+    await this.provider(workspaceOf(user)); // fail fast if no key
     const sql = this.sql;
     const stuck = new Date(Date.now() - STUCK_MS);
     const ids = await sql<{ id: string }[]>`select l.id from leads l
@@ -398,7 +399,7 @@ export class AiService {
     current?: { subject: string; body: string }; photoIds?: string[] }) {
     const lead = await this.leads.getForUser(user, leadId);
     if (!lead.email) throw badRequest('This lead has no email address');
-    await this.provider(); // fail fast if no key
+    await this.provider(workspaceOf(user)); // fail fast if no key
     const emails = await this.email.forLead(leadId);
     const lastIn = [...emails].reverse().find((e) => e.direction === 'in') ?? null;
     const kind = opts.kind ?? (lastIn ? 'reply' : 'first');
@@ -482,7 +483,9 @@ export class AiService {
   private async fill(draftId: string, lead: Lead, kind: 'first' | 'reply', replyToEmailId: string | null,
     instructions: string, user: User | null, current: { subject: string; body: string } | null = null, tries = 1) {
     try {
-      const provider = await this.provider();
+      const project = await this.core.getProject(lead.project_id);
+      if (!project) throw notFound('Project not found');
+      const provider = await this.provider(project.workspace_id);
       const [row] = await this.sql<{ photo_ids: string[] }[]>`select photo_ids from ai_drafts where id = ${draftId}`;
       const user_prompt = await this.buildPrompt(lead, kind, replyToEmailId, instructions, user, row?.photo_ids ?? [], current);
       await this.sql`update ai_drafts set prompt = ${user_prompt} where id = ${draftId}`;
@@ -510,9 +513,9 @@ export class AiService {
     const project = await this.core.getProject(lead.project_id);
     if (!project) throw notFound('Project not found');
     const [guide, templates, cars, timeline, emails, global] = await Promise.all([
-      this.guide(lead.project_id), this.templates.list(lead.project_id),
+      this.guide(lead.project_id), this.templates.list({ projectId: lead.project_id }),
       this.inventory.list(lead.project_id, true), this.leads.timeline(lead.id), this.email.forLead(lead.id),
-      this.globalInstructions(),
+      this.globalInstructions(project.workspace_id),
     ]);
     const assigned = user ?? (lead.assigned_to ? await this.core.getUser(lead.assigned_to) : null);
     const vars = await this.valuesFor(project, assigned, lead);

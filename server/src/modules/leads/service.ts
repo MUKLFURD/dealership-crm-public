@@ -93,14 +93,14 @@ export class LeadsService {
     /** created: a fixed order, newest lead first, that edits and emails don't change (the leads page). Default: latest activity first. */
     order?: 'activity' | 'created'; limit?: number; offset?: number }) {
     const ids = await this.core.projectIdsFor(user);
-    if (ids !== 'all' && ids.length === 0) return { leads: [], total: 0 };
-    if (f.projectId && ids !== 'all' && !ids.includes(f.projectId)) return { leads: [], total: 0 };
+    if (ids.length === 0) return { leads: [], total: 0 };
+    if (f.projectId && !ids.includes(f.projectId)) return { leads: [], total: 0 };
     const sql = this.sql;
     const q = f.q?.trim();
     const qDigits = q?.replace(/\D/g, '');
     const where = sql`
       where true
-      ${f.projectId ? sql`and project_id = ${f.projectId}` : ids === 'all' ? sql`` : sql`and project_id in ${sql(ids)}`}
+      ${f.projectId ? sql`and project_id = ${f.projectId}` : sql`and project_id in ${sql(ids)}`}
       ${f.status ? sql`and status = ${f.status}` : sql``}
       ${f.open ? sql`and (status <> 'lost' or returned_at is not null)` : sql``}
       ${f.assignedTo ? sql`and assigned_to = ${f.assignedTo}` : sql``}
@@ -243,8 +243,8 @@ export class LeadsService {
   /** Deletes a lead for good, with its timeline, emails and drafts (admins only). */
   async remove(by: User, id: string) {
     if (by.role !== 'admin') throw forbidden('Only admins can delete leads');
-    const [lead] = await this.sql<Lead[]>`delete from leads where id = ${id} returning *`;
-    if (!lead) throw notFound('Lead not found');
+    const lead = await this.getForUser(by, id);
+    await this.sql`delete from leads where id = ${id}`;
     await this.core.audit(by.id, 'lead.delete', id, { name: [lead.first_name, lead.last_name].filter(Boolean).join(' '), email: lead.email, phone: lead.phone });
     await this.events.emit('lead.deleted', { leadId: id, projectId: lead.project_id });
   }
@@ -321,8 +321,9 @@ export class LeadsService {
     if (l) await this.addEvent(leadId, 'email_opened', { emailId });
   }
 
-  /** Lead numbers per project, for leads received in the period (the shared date filter). */
-  async metrics(period: Period | number) {
+  /** Lead numbers for each project this person can see, for leads received in the period (the shared date filter). */
+  async metrics(user: User, period: Period | number) {
+    const ids = await this.core.projectIdsFor(user);
     const since = await periodSince(this.sql, period);
     return this.sql<{ project_id: string; received: number; reached: number; answered_phone: number; potential: number; deal: number; sold: number; lost: number }[]>`
       select project_id,
@@ -333,15 +334,15 @@ export class LeadsService {
         count(*) filter (where status = 'deal')::int as deal,
         count(*) filter (where status = 'sold')::int as sold,
         count(*) filter (where status = 'lost')::int as lost
-      from leads where not is_spam and created_at >= ${since}
+      from leads where not is_spam and project_id = any(${ids}::uuid[]) and created_at >= ${since}
       group by project_id`;
   }
 
-  /** "Needs attention" across the projects this person can see: every project for admins, their own for users. */
+  /** "Needs attention" across the projects this person can see: every project in the workspace for admins, their own for users. */
   async attention(user: User) {
     const sql = this.sql;
     const ids = await this.core.projectIdsFor(user);
-    const visible = ids === 'all' ? sql`not leads.is_spam` : sql`not leads.is_spam and leads.project_id = any(${ids}::uuid[])`;
+    const visible = sql`not leads.is_spam and leads.project_id = any(${ids}::uuid[])`;
     const [{ today, tomorrow }] = await sql<{ today: string; tomorrow: string }[]>`
       select to_char((now() at time zone ${BUSINESS_TZ})::date, 'YYYY-MM-DD') as today,
              to_char((now() at time zone ${BUSINESS_TZ})::date + 1, 'YYYY-MM-DD') as tomorrow`;

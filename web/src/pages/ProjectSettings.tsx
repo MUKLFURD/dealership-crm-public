@@ -81,7 +81,7 @@ function GlobalInstructions() {
   return (
     <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
       <div><h2 style={{ margin: 0 }}>Instructions for all projects</h2>
-        <div className="muted">The AI follows these in every project, and they win if this project's guide says something different. Use [variables] for anything that changes per project or lead, like [dealership name] or [customer first name]. They fill in by themselves.</div></div>
+        <div className="muted">The AI follows these in every project of this workspace, and they win if this project's guide says something different. Use [variables] for anything that changes per project or lead, like [dealership name] or [customer first name]. They fill in by themselves.</div></div>
       <VariableHelp />
       <textarea rows={10} value={text} onChange={(e) => setText(e.target.value)}
         placeholder={'Example:\n- Invite [customer first name] to visit [dealership name] at [dealership street address], [dealership city].\n- Mention the [year] [car] and its price, [price].\n- Always give our phone number, [dealership phone].'} />

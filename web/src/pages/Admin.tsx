@@ -9,9 +9,10 @@ type Tab = 'users' | 'metrics' | 'ai' | 'helper' | 'templates';
 
 export default function Admin() {
   const [tab, setTab] = useState<Tab>('users');
+  const { workspace } = useSession();
   return (
     <>
-      <div className="head"><h1>Admin</h1></div>
+      <div className="head"><h1>Admin</h1><span className="muted">{workspace.name}</span></div>
       <div className="tabs">
         {([['users', 'Members'], ['metrics', 'Metrics'], ['ai', 'AI settings'], ['helper', 'AI helper'], ['templates', 'Default templates']] as [Tab, string][]).map(([t, l]) => (
           <button key={t} className={tab === t ? 'on' : ''} onClick={() => setTab(t)}>{l}</button>
@@ -21,7 +22,7 @@ export default function Admin() {
       {tab === 'metrics' && <Metrics />}
       {tab === 'ai' && <AiTab />}
       {tab === 'helper' && <HelperSettings />}
-      {tab === 'templates' && <TemplateEditor listUrl="/api/basic-templates" title="Default templates" help="Every project starts with these and can edit its own copy. A change here also updates projects that haven't edited that template, and any project can restore the defaults." />}
+      {tab === 'templates' && <TemplateEditor listUrl="/api/basic-templates" title="Default templates" help="Every project in this workspace starts with these and can edit its own copy. A change here also updates projects that haven't edited that template, and any project can restore the defaults." />}
     </>
   );
 }
@@ -77,7 +78,7 @@ function UsersTab() {
         {users.map((u) => (
           <div key={u.id} className="list-item">
             <div className="avatar">{u.name[0]?.toUpperCase()}</div>
-            <div style={{ flex: 1 }}><div style={{ fontWeight: 600 }}>{u.name}{!u.active && <span className="muted"> (off)</span>}</div><div className="muted">{u.email} · {u.role === 'admin' ? 'Admin' : 'User'}</div></div>
+            <div style={{ flex: 1 }}><div style={{ fontWeight: 600 }}>{u.name}{!u.active && <span className="muted"> (off)</span>}</div><div className="muted">{u.email} · {u.general ? 'General admin' : u.role === 'admin' ? 'Admin' : 'User'}</div></div>
             <input className="title-input" placeholder="Title, e.g. Sales Manager" defaultValue={u.title} title="Used in signatures and [salesperson title]"
               onBlur={async (e) => { if (e.target.value !== u.title) { await api('PATCH', `/api/users/${u.id}`, { title: e.target.value }); setMsg(`Title saved for ${u.name}`); load(); } }} />
             <button className="btn small" onClick={() => resetPw(u)}>Reset password</button>
@@ -117,7 +118,7 @@ function AiTab() {
   };
   return (
     <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 12, maxWidth: 680 }}>
-      <div><h2 style={{ margin: 0 }}>AI provider</h2><div className="muted">Used for every project's email drafts. Change it any time.</div></div>
+      <div><h2 style={{ margin: 0 }}>AI provider</h2><div className="muted">Used for email drafts and the AI helper in this workspace. Each workspace has its own key.</div></div>
       <label className="f">Provider<select value={s.provider} onChange={(e) => {
         const provider = e.target.value as Provider;
         setS({ ...s, provider, model: provider === saved.provider ? s.model : provider === 'claude' ? 'claude-opus-5-5' : '' });

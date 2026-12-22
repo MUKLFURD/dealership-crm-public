@@ -1,11 +1,11 @@
-import type { CoreService, User } from '../core/service.js';
+import { workspaceOf, type CoreService, type User } from '../core/service.js';
 import type { LeadsService, LeadStatus } from '../leads/service.js';
 import { LEAD_STATUSES } from '../leads/service.js';
 import type { EmailService } from '../email/service.js';
 import type { ToolDef } from './chat.js';
 
 /**
- * Read-only CRM lookups for admins' AI helper. Nothing here can change data or send anything.
+ * Read-only CRM lookups for admins' AI helper, limited to the workspace the admin is in. Nothing here can change data or send anything.
  * Members' helpers never get these tools.
  */
 export const CRM_TOOLS: ToolDef[] = [
@@ -59,8 +59,8 @@ export class CrmTools {
     return 'Checked Needs attention';
   }
 
-  private async names() {
-    const [users, projects] = await Promise.all([this.core.listUsers(), this.core.projectsFor({ role: 'admin' } as User)]);
+  private async names(admin: User) {
+    const [users, projects] = await Promise.all([this.core.listUsers(workspaceOf(admin), true), this.core.projectsFor(admin)]);
     return {
       user: new Map(users.map((u) => [u.id, u.name])),
       project: new Map(projects.map((p) => [p.id, p.name])),
@@ -71,7 +71,7 @@ export class CrmTools {
   /** Runs one CRM tool for an admin and returns plain text for the AI. */
   async run(admin: User, name: string, args: Record<string, unknown>): Promise<string> {
     if (admin.role !== 'admin') return 'Error: CRM data is for admins only.';
-    const n = await this.names();
+    const n = await this.names(admin);
     if (name === 'crm_find_leads') {
       const status = LEAD_STATUSES.includes(args.status as LeadStatus) ? (args.status as LeadStatus) : undefined;
       let projectId: string | undefined;
@@ -96,7 +96,7 @@ export class CrmTools {
       const id = String(args.lead_id ?? '');
       if (!UUID.test(id)) return 'Error: give a lead id from crm_find_leads.';
       const lead = await this.leads.get(id);
-      if (!lead) return 'Lead not found.';
+      if (!lead || !n.project.has(lead.project_id)) return 'Lead not found.';
       const [events, emails] = await Promise.all([this.leads.timeline(id), this.email.forLead(id)]);
       const lines = [
         `Lead: ${[lead.first_name, lead.last_name].filter(Boolean).join(' ') || 'No name'} (id ${lead.id})`,
@@ -125,7 +125,7 @@ export class CrmTools {
     }
     if (name === 'crm_metrics') {
       const days = Number(args.days) > 0 ? Math.min(3650, Math.round(Number(args.days))) : null;
-      const rows = await this.leads.metrics(days ?? 'all');
+      const rows = await this.leads.metrics(admin, days ?? 'all');
       const members = await Promise.all(n.projects.map((p) => this.core.members(p.id)));
       const head = days ? `Leads received in the last ${days} days` : 'Leads received, all time';
       return `${head} (spam left out):\n` + n.projects.map((p, i) => {
