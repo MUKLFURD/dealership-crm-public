@@ -136,7 +136,12 @@ describe('open tracking', () => {
     await s.call(s.adminAuth, 'POST', `/api/leads/${lead.id}/emails`, { subject: 'Hi', text: 'Hello <Ann>\nSee you' });
     await s.call(s.adminAuth, 'POST', `/api/leads/${lead.id}/emails`, { subject: 'Again', text: 'Second' });
     const [first, second] = s.transport.sent;
-    expect(first.bcc).toBe('sales@dealer.test'); // a copy in the project's own mailbox
+    // a copy in the project's own mailbox, without the tracking image: staff opening it is not the customer opening it
+    expect(first.bcc).toBeUndefined();
+    expect(s.transport.copies).toMatchObject([{ to: 'sales@dealer.test', messageId: '<out-1@crm.test>', mail: { to: first.to, subject: 'Hi' } }]);
+    expect(s.transport.copies[0].mail.html).toContain('Hello &lt;Ann&gt;<br>See you');
+    expect(s.transport.copies[0].mail.html).not.toContain('/api/o/');
+    expect(second.bcc).toBe('sales@dealer.test');
     expect(first.text.startsWith('Hello <Ann>\nSee you\n\n')).toBe(true); // then the signature
     expect(first.html).toContain('Hello &lt;Ann&gt;<br>See you');
     const src = first.html!.match(/src="([^"]+)"/)![1];

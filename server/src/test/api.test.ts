@@ -394,6 +394,42 @@ describe('AI email drafts (gate 1)', () => {
     expect(s.transport.sent).toHaveLength(1);
   });
 
+  it('a scheduled email cut off by a restart shows as not sent, is not sent twice, and can be cancelled', async () => {
+    const p = await ready();
+    const id = (await s.app.inject({ method: 'POST', url: `/api/intake/${p.intake_token}`, payload: { name: 'Maria', email: 'maria@x.com' } })).json().leadId;
+    await settle(s);
+    const at = new Date(Date.now() + 3600_000).toISOString();
+    const c = (await s.call(s.adminAuth, 'POST', `/api/leads/${id}/scheduled`, { subject: 'Hi', text: 'Hi', sendAt: at })).body.scheduled;
+    await s.sql`update scheduled_emails set status = 'sending' where id = ${c.id}`;
+    expect(await s.services.email.recoverInterrupted()).toBe(1);
+    expect((await s.call(s.adminAuth, 'GET', `/api/leads/${id}/scheduled`)).body.scheduled[0]).toMatchObject({ status: 'failed', error: expect.stringContaining('restarted') });
+    expect(await s.services.email.sendDue(new Date(Date.now() + 2 * 3600_000))).toBe(0);
+    expect((await s.call(s.adminAuth, 'DELETE', `/api/scheduled/${c.id}`)).status).toBe(200);
+  });
+
+  it('send queue: a reply shows even with an older follow-up planned; no first email once we wrote by hand or the lead is lost', async () => {
+    const p = await ready();
+    const add = async (name: string) => (await s.app.inject({ method: 'POST', url: `/api/intake/${p.intake_token}`, payload: { name, email: `${name}@x.com` } })).json().leadId;
+    const [maria, bob, cat] = [await add('maria'), await add('bob'), await add('cat')];
+    await settle(s);
+    const queue = async () => (await s.call(s.adminAuth, 'GET', `/api/drafts/queue?projectId=${p.id}`)).body.queue.map((i: any) => `${i.lead.first_name}:${i.section}`).sort();
+    expect(await queue()).toEqual(['bob:first', 'cat:first', 'maria:first']);
+    // typed by hand instead of using the draft, then a follow-up planned
+    await s.call(s.adminAuth, 'POST', `/api/leads/${maria}/emails`, { subject: 'Hello', text: 'Hi Maria' });
+    await s.call(s.adminAuth, 'PATCH', `/api/leads/${bob}`, { status: 'lost' });
+    expect(await queue()).toEqual(['cat:first']);
+    const at = new Date(Date.now() + 86400_000).toISOString();
+    await s.call(s.adminAuth, 'POST', `/api/leads/${maria}/scheduled`, { subject: 'Still interested?', text: 'Hi', sendAt: at });
+    s.transport.inbox.push({ uid: 1, messageId: '<in-1@x.com>', inReplyTo: null, references: '', fromAddr: 'maria@x.com',
+      toAddrs: 'sales@mainst.test', subject: 'Re: Hello', text: 'Yes!', html: null, date: new Date() });
+    await s.services.email.poll(p.id);
+    await settle(s);
+    expect(await queue()).toEqual(['cat:first', 'maria:reply']);
+    // an answer planned after they wrote does take it off
+    await s.call(s.adminAuth, 'POST', `/api/leads/${maria}/scheduled`, { subject: 'Re: Hello', text: 'Great', sendAt: at });
+    expect(await queue()).toEqual(['cat:first']);
+  });
+
   it('a user can ask for a new draft with extra instructions', async () => {
     const p = await ready();
     await s.call(s.adminAuth, 'PUT', `/api/projects/${p.id}/ai-guide`, { auto_first_draft: false });

@@ -14,7 +14,7 @@ One mailbox per project: SMTP to send, IMAP to read replies. Passwords are store
 
 Open tracking: the first email to a lead also gets an HTML part with a 1x1 image at `/api/o/<token>.gif` (public).
 Loading it sets `emails.opened_at` and tells the leads module. Apple Mail and some others load images by themselves, and some
-people block images, so opens are a good sign, not proof.
+people block images, so opens are a good sign, not proof. The copy for the project's own mailbox has no tracking image.
 
 Formatted emails: the editor sends HTML; `html.ts` keeps only basic formatting (bold, italic, underline, lists, links,
 size, colour) and makes the plain-text part from it. Sent HTML is kept in `emails.html_body`.
@@ -32,4 +32,5 @@ conversations stay off the Send queue. Pinned leads come first in the leads list
 Scheduled emails: `POST /api/leads/:id/scheduled` stores the email; `sendDue()` runs with the mailbox check (every
 `IMAP_POLL_SECONDS`), claims each due email so it is sent once, and adds the sender's signature and the attachments then.
 A failed one stays on the conversation as "Not sent" until someone edits or cancels it (`DELETE /api/scheduled/:id`).
-A lead with a scheduled email is not listed under Replies in the Send queue.
+One cut off by a server restart shows as "Not sent" too (`recoverInterrupted()`), because it may already have gone out.
+A lead whose email was scheduled after they last wrote is not listed under Replies in the Send queue.
