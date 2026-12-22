@@ -1,0 +1,293 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { api, fullName, get, when, type Draft, type Email, type Lead, type LeadEvent, type MailMessage, type MailThread, type Member } from '../api';
+import { useSession } from '../session';
+import { areaInfo, timeIn } from '../lib/areaCodes';
+import { useServerNow } from '../components/ClockStrip';
+import EmailComposer from '../components/EmailComposer';
+import Conversation from '../components/Conversation';
+import MailMessages, { MailFiles } from '../components/MailMessages';
+import MailComposer from '../components/MailComposer';
+import PersonMail from '../components/PersonMail';
+
+interface Item {
+  section: 'first' | 'reply'; lead: Lead; draft: Draft | null;
+  lastIn: { id: string; subject: string; created_at: string } | null; since: string;
+}
+
+/** Which queue entry this is. The selection follows this, not the position in the list, so it stays put when entries above it are sent and leave. */
+const keyOf = (x: Item) => `${x.lead.id}:${x.draft?.id ?? ''}:${x.lastIn?.id ?? ''}`;
+
+type View = 'inbox' | 'replies' | 'sent' | 'starred' | 'archived';
+const VIEWS: [View, string][] = [['inbox', 'Inbox'], ['replies', 'Replies'], ['sent', 'Sent'], ['starred', 'Starred'], ['archived', 'Archived']];
+
+/**
+ * The project's mail. On top, new leads with an AI first email to send. Under them the whole mailbox: every
+ * conversation, with leads and with anyone else, and "Replies" for customers waiting for an answer.
+ * Send & next goes through new leads and replies one after another. Nothing is sent without a click.
+ */
+export default function Mail() {
+  const { projects, projectId } = useSession();
+  const [items, setItems] = useState<Item[] | null>(null);
+  const [mine, setMine] = useState(false);
+  const [sel, setSel] = useState('');
+  const [emails, setEmails] = useState<Email[]>([]);
+  const [lead, setLead] = useState<Lead | null>(null);
+  const [members, setMembers] = useState<Member[]>([]);
+  const [message, setMessage] = useState('');
+  const [err, setErr] = useState('');
+  const [sentCount, setSentCount] = useState(0);
+  const [drafting, setDrafting] = useState(0);
+  const [checking, setChecking] = useState(false);
+  const [note, setNote] = useState('');
+  const now = useServerNow();
+  // the mailbox list, and what is open when it is not a queue entry: a conversation, or a new email
+  const [view, setView] = useState<View>('inbox');
+  const [search, setSearch] = useState('');
+  const [q, setQ] = useState('');
+  const [limit, setLimit] = useState(50);
+  const [threads, setThreads] = useState<MailThread[] | null>(null);
+  const [more, setMore] = useState(false);
+  const [open, setOpen] = useState<MailThread | 'new' | null>(null);
+  const [extra, setExtra] = useState<{ messages: MailMessage[]; files: { email_id: string; id: string; files: { name: string; size: number }[] }[] } | null>(null);
+  const [checkingMail, setCheckingMail] = useState(false);
+
+  const i = items && !open ? items.findIndex((x) => keyOf(x) === sel) : -1;
+  const cur = i >= 0 ? items![i] : undefined;
+  const curKey = cur ? keyOf(cur) : '';
+  const curRef = useRef('');
+  curRef.current = curKey;
+  const itemsRef = useRef<Item[] | null>(null);
+  itemsRef.current = items;
+  const openRef = useRef(open);
+  openRef.current = open;
+  const thread = open && open !== 'new' ? open : null;
+  /** The lead whose conversation is open, from the queue or from the mailbox. */
+  const leadId = cur?.lead.id ?? thread?.lead_id ?? null;
+
+  // keep: stay on the email that is open (a refresh while someone is typing must not jump to another lead)
+  const load = useCallback((keep = false) => {
+    if (!projectId) return;
+    // one project at a time: the one picked in the sidebar
+    const q = new URLSearchParams({ projectId });
+    if (mine) q.set('mine', '1');
+    get<{ queue: Item[]; drafting: number }>(`/api/drafts/queue?${q}`).then((r) => {
+      const stay = keep && r.queue.some((x) => keyOf(x) === curRef.current);
+      setItems(r.queue);
+      // start on the first new lead; replies wait in the list until someone opens them. After that, as in the queue: on to the next one
+      if (!stay && !openRef.current) {
+        const next = curRef.current ? r.queue[0] : r.queue.find((x) => x.section === 'first');
+        setSel(next ? keyOf(next) : '');
+      } setDrafting(r.drafting ?? 0);
+      if (!r.drafting) setNote((n) => (n.startsWith('Writing') ? 'Done. The new first emails are in the queue.' : n));
+      window.dispatchEvent(new Event('crm:queue-changed'));
+    }, (e) => setErr(e.message));
+  }, [mine, projectId]);
+  useEffect(() => { load(); }, [load]);
+
+  const seq = useRef(0);
+  const loadThreads = useCallback(() => {
+    if (!projectId || view === 'replies') return;
+    const n = ++seq.current;
+    const p = new URLSearchParams({ view, limit: String(limit) });
+    if (q) p.set('q', q);
+    if (mine) p.set('mine', '1');
+    get<{ threads: MailThread[]; more: boolean }>(`/api/projects/${projectId}/mail?${p}`)
+      .then((r) => { if (n === seq.current) { setThreads(r.threads); setMore(r.more); } }, (e) => setErr(e.message));
+  }, [projectId, view, q, mine, limit]);
+  useEffect(() => { loadThreads(); }, [loadThreads]);
+  useEffect(() => { const t = setTimeout(() => setQ(search.trim()), 300); return () => clearTimeout(t); }, [search]);
+  // new mail shows by itself; the queue is left alone while one of its emails is open, so nothing moves under someone typing
+  useEffect(() => {
+    const t = setInterval(() => { loadThreads(); if (!curRef.current) load(true); }, 60_000);
+    return () => clearInterval(t);
+  }, [loadThreads, load]);
+  const refresh = () => { load(true); loadThreads(); };
+  const checkMail = async () => {
+    setCheckingMail(true); setErr('');
+    try { await api('POST', `/api/projects/${projectId}/mail/check`); refresh(); }
+    catch (e) { setErr((e as Error).message); } finally { setCheckingMail(false); }
+  };
+  const openQueue = (x: Item) => { setOpen(null); setSel(keyOf(x)); setErr(''); };
+  const openThread = (t: MailThread) => {
+    // waiting for an answer or a first email: open it with the AI's draft
+    const waiting = t.lead_id && items?.find((x) => x.lead.id === t.lead_id);
+    if (waiting) openQueue(waiting); else { setSel(''); setErr(''); setOpen(t); }
+  };
+  const close = () => { setOpen(null); setSel(''); refresh(); };
+
+  // while the AI is still writing first emails, check back every few seconds
+  useEffect(() => {
+    if (!drafting) return;
+    const t = setTimeout(() => load(true), 4000);
+    return () => clearTimeout(t);
+  }, [drafting, items, load]);
+
+  const checkMissing = async () => {
+    if (!projectId) return;
+    setChecking(true); setNote('');
+    try {
+      const r = await api<{ drafting: number }>('POST', '/api/drafts/queue/refresh', { projectId, mine });
+      setNote(r.drafting ? `Writing ${r.drafting} missing first email${r.drafting === 1 ? '' : 's'}…` : 'Every new lead already has a first email.');
+      load(true);
+    } catch (e) { setNote((e as Error).message); } finally { setChecking(false); }
+  };
+  const leadRef = useRef<string | null>(null);
+  leadRef.current = leadId;
+  // the conversation, the lead as it is now (starred, pinned...) and what they wrote in the inquiry
+  const loadLead = useCallback(async (leadId: string) => {
+    const [e, r, x] = await Promise.all([get(`/api/leads/${leadId}/emails`), get(`/api/leads/${leadId}`), get(`/api/leads/${leadId}/mail`)]);
+    if (leadRef.current !== leadId) return; // someone clicked on already
+    setExtra(x);
+    setEmails(e.emails); setLead(r.lead); setMembers(r.members ?? []);
+    const m = [...(r.timeline as LeadEvent[])].reverse().find((x) => x.kind === 'inquiry' && String(x.body.message ?? '').trim());
+    setMessage(m ? String(m.body.message) : '');
+  }, []);
+  useEffect(() => {
+    if (!leadId) return;
+    setEmails([]); setLead(null); setMessage(''); setExtra(null); setErr('');
+    loadLead(leadId).catch((e) => setErr(e.message));
+  }, [curKey, leadId]);
+
+  // take one entry out of the list. A send can finish after someone has already clicked on to another lead:
+  // only when the one that left is the one open do we move on to the next, otherwise the selection stays where it is.
+  const drop = (key: string) => {
+    const list = itemsRef.current ?? [];
+    const at = list.findIndex((x) => keyOf(x) === key);
+    if (at < 0) return;
+    const next = list[at + 1] ?? list[at - 1];
+    setSel((s) => (s === key ? (next ? keyOf(next) : '') : s));
+    setItems((r) => r && r.filter((x) => keyOf(x) !== key));
+    window.dispatchEvent(new Event('crm:queue-changed'));
+    loadThreads();
+  };
+
+  const project = (id: string) => projects.find((p) => p.id === id)?.name ?? '';
+  // what the queue knows is shown at once; a conversation from the mailbox waits for its lead
+  const shown = cur?.lead ?? (lead?.id === leadId ? lead : null);
+  const area = shown ? areaInfo(shown.phone) : null;
+  const firsts = (items ?? []).map((r, k) => ({ r, k })).filter((x) => x.r.section === 'first');
+  const replies = (items ?? []).map((r, k) => ({ r, k })).filter((x) => x.r.section === 'reply');
+  const entry = ({ r, k }: { r: Item; k: number }) => (
+    <button key={`${r.lead.id}-${k}`} className={`queue-item${k === i ? ' on' : ''}`} onClick={() => openQueue(r)}>
+      <div style={{ fontWeight: 600 }}>{fullName(r.lead)}</div>
+      <div className="muted" style={{ fontSize: 12 }}>{r.section === 'reply' ? r.lastIn?.subject : r.lead.vehicle_interest || r.draft?.subject}</div>
+      <div className="muted" style={{ fontSize: 11 }}>
+        {r.section === 'reply' ? (r.draft ? 'AI reply ready' : 'Needs a reply') : 'First email'} · {when(r.since)}
+      </div>
+    </button>
+  );
+
+  const waitingFor = new Map((items ?? []).map((x) => [x.lead.id, x]));
+  const row = (t: MailThread) => {
+    const w = t.lead_id ? waitingFor.get(t.lead_id) : undefined;
+    const on = t.lead_id ? t.lead_id === leadId : thread?.key === t.key;
+    return (
+      <button key={t.key} className={`queue-item${on ? ' on' : ''}${t.unread ? ' unread' : ''}`} onClick={() => openThread(t)}>
+        <div className="ml"><span className="t">{t.starred && <span className="lead-flag star">★</span>}{t.name}{t.count > 1 && <span className="muted"> {t.count}</span>}</span>
+          {t.has_files && <span className="d">📎</span>}<span className="d">{when(t.last_at)}</span></div>
+        <div className="ml sub"><span className="t">{t.subject || '(no subject)'}</span>
+          {w?.section === 'reply' && <span className="mail-tag">{w.draft ? 'AI reply ready' : 'Needs a reply'}</span>}</div>
+        <div className="ml snip"><span className="t">{t.direction === 'out' ? 'You: ' : ''}{t.snippet}</span></div>
+      </button>
+    );
+  };
+  const files = Object.fromEntries((extra?.files ?? []).map((f) => [f.email_id, <MailFiles key={f.id} id={f.id} files={f.files} />]));
+
+  return (
+    <div className="mail-page">
+      <div className="head"><h1>Mail</h1>
+        {projectId && <span className="pill">{project(projectId)}</span>}
+        <span className="muted">
+          {items ? `${firsts.length} new · ${replies.length} repl${replies.length === 1 ? 'y' : 'ies'}` : ''}{sentCount ? ` · ${sentCount} sent` : ''}
+        </span>
+        <div className="grow" />
+        {(note || drafting > 0) && <span className="muted" style={{ fontSize: 13 }}>{note || `AI is writing ${drafting} first email${drafting === 1 ? '' : 's'}…`}</span>}
+        <label className="row muted"><input type="checkbox" checked={mine} onChange={(e) => setMine(e.target.checked)} style={{ height: 'auto' }} /> Only my leads</label>
+        <button className="btn small" onClick={checkMissing} disabled={checking || !projectId}
+          title="Find new leads that have no first email in the queue and have the AI write one">
+          {checking ? 'Checking…' : 'Check for missing first emails'}
+        </button>
+        <button className="btn small" onClick={checkMail} disabled={checkingMail || !projectId} title="New mail also comes in by itself every minute">{checkingMail ? 'Checking…' : 'Check mail'}</button>
+        <button className="btn small primary" onClick={() => { setSel(''); setOpen('new'); setErr(''); }} disabled={!projectId}>New email</button>
+      </div>
+      <div className="mail-panes">
+        <div className="mail-list">
+          <div className="mail-firsts">
+            <div className="queue-sec">New leads (first email) <span>{firsts.length}</span></div>
+            {firsts.length ? firsts.map(entry) : <div className="muted queue-none">None waiting</div>}
+          </div>
+          <div className="mail-tools">
+            {view !== 'replies' && <input type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search mail" aria-label="Search mail" />}
+            <div className="mail-views">
+              {VIEWS.map(([v, label]) => (
+                <button key={v} className={view === v ? 'on' : ''} onClick={() => { if (v !== view) { setView(v); setThreads(null); setLimit(50); } }}>
+                  {label}{v === 'replies' && replies.length > 0 ? ` ${replies.length}` : ''}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="mail-rows">
+            {view === 'replies' ? (replies.length ? replies.map(entry) : <div className="empty">No one is waiting for a reply.</div>) : (
+              <>
+                {threads?.map(row)}
+                {threads?.length === 0 && <div className="empty">{q ? 'Nothing found.' : 'No emails here.'}</div>}
+                {more && <button className="btn small" style={{ margin: 12 }} onClick={() => setLimit((n) => Math.min(1000, n + 50))}>Show more</button>}
+              </>
+            )}
+          </div>
+        </div>
+        <div className="mail-main">
+          {err && <div className="err">{err}</div>}
+          {open === 'new' && projectId ? (
+            <>
+              <h2 style={{ margin: 0 }}>New email</h2>
+              <MailComposer projectId={projectId} onSent={() => { setView('sent'); setLimit(50); close(); }} />
+            </>
+          ) : thread && !thread.lead_id && projectId ? (
+            <PersonMail key={thread.key} projectId={projectId} thread={thread} onChanged={loadThreads} onGone={close} />
+          ) : shown ? (
+            <>
+              <div className="row">
+                <div>
+                  <h2 style={{ margin: 0 }}>{fullName(shown)} <span className="muted" style={{ fontWeight: 400, fontSize: 14 }}>{shown.email}</span></h2>
+                  <div className="muted" style={{ fontSize: 13 }}>
+                    {[project(shown.project_id), shown.vehicle_interest, area && `${area.stateName} | ${timeIn(area.timeZone, now)}`].filter(Boolean).join(' · ')}
+                  </div>
+                </div>
+                <div style={{ flex: 1 }} />
+                {cur && <span className="muted">{i + 1} of {items!.length}</span>}
+                <Link className="btn small" to={`/leads/${shown.id}`}>Open lead</Link>
+              </div>
+              {cur?.section === 'first' && message && <div className="queue-msg"><div className="muted" style={{ fontSize: 12, marginBottom: 2 }}>Their inquiry</div>{message}</div>}
+              {extra && extra.messages.length > 0 && (
+                <details key={shown.id} open={!emails.length && !cur}>
+                  <summary className="muted" style={{ cursor: 'pointer', marginBottom: 8 }}>{extra.messages.length} more email{extra.messages.length === 1 ? '' : 's'} with them in the mailbox</summary>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}><MailMessages messages={extra.messages} /></div>
+                </details>
+              )}
+              {lead?.id === shown.id && (
+                <Conversation key={curKey || lead.id} embedded lead={lead} emails={emails} members={members} files={files}
+                  onChanged={() => { loadLead(lead.id).catch(() => {}); refresh(); }}
+                  composer={cur && (({ replyTo, onScheduled }) => (
+                    <div className="draft" id="reply-box">
+                      <div className="row">
+                        {cur.draft ? <span className="badge-ai">AI {cur.draft.kind === 'reply' ? 'suggested reply' : 'first email'}</span>
+                          : <strong>{replyTo ? 'Reply to' : 'Email'} {cur.lead.first_name || 'this lead'}</strong>}
+                        <span className="muted">to {cur.lead.email}</span>
+                      </div>
+                      <EmailComposer key={curKey} lead={cur.lead} draft={cur.draft} replyTo={replyTo} lockSubject
+                        sendLabel="Send & next"
+                        onSent={() => { setSentCount((c) => c + 1); drop(curKey); }}
+                        onScheduled={() => { onScheduled(); drop(curKey); }}
+                        onDiscard={() => { if (cur.section === 'first') drop(curKey); }} />
+                    </div>
+                  ))} />
+              )}
+            </>
+          ) : !leadId && items && <div className="empty">Pick an email to read it, or write a new one.</div>}
+        </div>
+      </div>
+    </div>
+  );
+}

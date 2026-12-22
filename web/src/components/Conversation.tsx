@@ -26,14 +26,16 @@ const KEEP_LATEST = 3;
  * the subject as the title, older emails as one-line rows (the middle ones folded), the newest open,
  * scheduled emails, and the reply box at the bottom.
  */
-export default function Conversation({ lead, emails, members, onChanged, composer, embedded = false }: {
+export default function Conversation({ lead, emails, members, onChanged, composer, files, embedded = false }: {
   lead: Lead; emails: Email[]; members: Member[]; onChanged: () => Promise<void> | void;
   /**
    * The reply box under the conversation. Default: the lead page's (AI draft or blank email).
-   * The Send queue passes its own (Send & next). replyTo is the latest email, with the conversation's subject.
+   * The Mail page passes its own (Send & next). replyTo is the latest email, with the conversation's subject.
    */
   composer?: (p: { replyTo: { id: string; subject: string } | null; onScheduled: () => void }) => ReactNode;
-  /** Inside another card (the Send queue): no border of its own. */
+  /** Files that came with the customer's emails, by email id (Mail page). */
+  files?: Record<string, ReactNode>;
+  /** Inside the Mail page: no border of its own. */
   embedded?: boolean;
 }) {
   const list = [...emails].sort((a, b) => (a.created_at < b.created_at ? -1 : a.created_at > b.created_at ? 1 : 0));
@@ -112,6 +114,7 @@ export default function Conversation({ lead, emails, members, onChanged, compose
             </div>
           </div>
           <pre className="msg-body">{m.text_body}</pre>
+          {files?.[m.id]}
         </div>
       );
     }

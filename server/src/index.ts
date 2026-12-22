@@ -34,8 +34,17 @@ const timer = setInterval(async () => {
   finally { polling = false; }
 }, config.imapPollSeconds * 1000);
 
+// Copy the mailboxes for the Mail page. On its own timer: the first copy can take minutes and must not hold up new leads' mail.
+let copying = false;
+const copyTimer = setInterval(async () => {
+  if (copying) return;
+  copying = true;
+  try { await services.mail.syncAll(); } catch (e) { app.log.error(e, 'mailbox copy failed'); } finally { copying = false; }
+}, config.imapPollSeconds * 1000);
+
 const shutdown = async () => {
   clearInterval(timer);
+  clearInterval(copyTimer);
   await app.close();
   await services.ai.idle();
   await sql.end();

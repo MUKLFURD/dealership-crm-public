@@ -35,7 +35,19 @@ export interface MailTransport {
   fetchNew(s: ImapSettings, uidValidity: string | null, sinceUid: number, since?: Date | null):
     Promise<{ uidValidity: string; latestUid: number; messages: IncomingMail[] }>;
   verifyImap(s: ImapSettings): Promise<void>;
+  /**
+   * For the copy of the mailbox: opens the Inbox or the Sent folder, asks `pick` which of the messages since `since`
+   * it wants (by uid), and hands them over one at a time. Does nothing if the mailbox has no such folder.
+   */
+  copyFolder(s: ImapSettings, folder: MailFolder, since: Date,
+    pick: (uidValidity: string, uids: number[]) => Promise<number[]>, each: (m: FolderMail) => Promise<void>): Promise<void>;
+  /** One file of a message in the mailbox, or null when the message or file is no longer there. */
+  fetchFile(s: ImapSettings, folder: MailFolder, uidValidity: string, uid: number, index: number):
+    Promise<{ filename: string; content: Buffer } | null>;
 }
+
+export type MailFolder = 'inbox' | 'sent';
+export interface FolderMail extends IncomingMail { fromName: string; seen: boolean; files: { name: string; size: number }[] }
 
 const smtp = (s: SmtpSettings) => nodemailer.createTransport({
   host: s.host, port: s.port, secure: s.secure, auth: { user: s.user, pass: s.pass },
@@ -107,7 +119,57 @@ export const realTransport: MailTransport = {
       await c.logout().catch(() => {});
     }
   },
+  async copyFolder(s, folder, since, pick, each) {
+    await inFolder(s, folder, async (c, uidValidity) => {
+      const found = await c.search({ since }, { uid: true });
+      for (const uid of await pick(uidValidity, found || [])) {
+        const msg = await c.fetchOne(String(uid), { uid: true, source: true, flags: true }, { uid: true });
+        if (!msg || !msg.source) continue;
+        const { fromName, files } = await parseExtras(msg.source);
+        await each({ ...await parseMail(uid, msg.source), fromName, files: files.map((f) => ({ name: f.filename, size: f.content.length })),
+          seen: !!msg.flags?.has('\\Seen') });
+      }
+    });
+  },
+  async fetchFile(s, folder, uidValidity, uid, index) {
+    let file: { filename: string; content: Buffer } | null = null;
+    await inFolder(s, folder, async (c, v) => {
+      if (v !== uidValidity) return;
+      const msg = await c.fetchOne(String(uid), { uid: true, source: true }, { uid: true });
+      if (msg && msg.source) file = (await parseExtras(msg.source)).files[index] ?? null;
+    });
+    return file;
+  },
 };
+
+/** Logs in, opens the folder and always logs out again. The Sent folder's name differs per mail provider. */
+async function inFolder(s: ImapSettings, folder: MailFolder, run: (c: ImapFlow, uidValidity: string) => Promise<void>) {
+  const c = imap(s);
+  await c.connect();
+  try {
+    let path = 'INBOX';
+    if (folder === 'sent') {
+      const boxes = await c.list();
+      const sent = boxes.find((b) => b.specialUse === '\\Sent') ?? boxes.find((b) => /^sent( (items|messages|mail))?$/i.test(b.name));
+      if (!sent) return;
+      path = sent.path;
+    }
+    const lock = await c.getMailboxLock(path);
+    try { await run(c, String((c.mailbox as { uidValidity: bigint }).uidValidity)); } finally { lock.release(); }
+  } finally {
+    await c.logout().catch(() => {});
+  }
+}
+
+/** The sender's name and the attached files (pictures inside the text too). None when the message cannot be read. */
+async function parseExtras(source: Buffer): Promise<{ fromName: string; files: { filename: string; content: Buffer }[] }> {
+  try {
+    const p = await simpleParser(source);
+    return { fromName: p.from?.value[0]?.name ?? '', files: p.attachments.map((a, i) => ({ filename: a.filename || `file-${i + 1}`, content: a.content })) };
+  } catch {
+    return { fromName: '', files: [] };
+  }
+}
 
 /** One message as IncomingMail. A message the parser cannot read is kept as raw text instead of stopping the check. */
 export async function parseMail(uid: number, source: Buffer): Promise<IncomingMail> {

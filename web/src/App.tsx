@@ -12,7 +12,7 @@ import ClockStrip from './components/ClockStrip';
 import WeatherWidget from './components/WeatherWidget';
 import MiniCalendar from './components/MiniCalendar';
 import Attention, { attentionCount } from './pages/Attention';
-import SendQueue from './pages/SendQueue';
+import Mail from './pages/Mail';
 import Helper from './pages/Helper';
 import CarLibrary from './pages/CarLibrary';
 import NotInLeads, { notInLeadsCount } from './pages/NotInLeads';
@@ -134,7 +134,7 @@ export default function App() {
           )}
           <nav className="nav">
             <NavLink to="/leads">Leads</NavLink>
-            <NavLink to="/send">Send queue{queued > 0 && <span className="nav-badge nav-badge-blue">{queued}</span>}</NavLink>
+            <NavLink to="/mail">Mail{queued > 0 && <span className="nav-badge nav-badge-blue">{queued}</span>}</NavLink>
             <NavLink to="/not-in-leads">Not in leads{notInLeads > 0 && <span className="nav-badge">{notInLeads}</span>}</NavLink>
             <NavLink to="/contacts">Contacts</NavLink>
             {projectId && <NavLink to={`/projects/${projectId}`}>Project settings</NavLink>}
@@ -168,7 +168,8 @@ export default function App() {
             <Route path="/potential" element={<Navigate to="/leads?show=potential" replace />} />
             <Route path="/contacts" element={<Contacts />} />
             <Route path="/not-in-leads" element={<NotInLeads />} />
-            <Route path="/send" element={<SendQueue />} />
+            <Route path="/mail" element={<Mail key={projectId} />} />
+            <Route path="/send" element={<Navigate to="/mail" replace />} />
             <Route path="/projects" element={<Projects />} />
             <Route path="/projects/:id" element={<ProjectSettings />} />
             <Route path="/library" element={<CarLibrary />} />

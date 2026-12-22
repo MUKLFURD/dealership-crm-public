@@ -15,7 +15,7 @@ export const textToHtml = (t: string) => esc(t.trim()).replace(/\r?\n/g, '<br>')
 const SIZES = [{ v: '2', label: 'Small' }, { v: '3', label: 'Normal' }, { v: '4', label: 'Large' }, { v: '5', label: 'Larger' }, { v: '6', label: 'Huge' }];
 
 /**
- * The email editor, the same on a lead and in the Send queue: subject, formatted text, insert a template at the cursor,
+ * The email editor, the same on a lead and on the Mail page: subject, formatted text, insert a template at the cursor,
  * ask the AI to write or change it, the car photos a first email starts with (removable, or swapped for another
  * car's photos when the wrong car was picked), pictures from the computer
  * (paper clip), Send and Discard. The signature is not shown; the server adds it when sending.

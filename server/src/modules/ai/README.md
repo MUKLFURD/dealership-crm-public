@@ -5,7 +5,7 @@ AI email drafts. Nothing is ever sent without a person clicking Send.
 - `prompt.ts`: fixed system prompt (cached) + per-draft context: project details, AI email guide, templates, available cars, inquiries, email history.
 - `service.ts`: drafts. Listens for `lead.created` (first-email draft) and `email.received` (reply draft); both can be switched off per project.
   Background drafts run two at a time and are retried up to 3 times, so a burst of new leads does not hit the AI's rate limits.
-  `refreshFirstDrafts()` ("Check for missing first emails" in the Send queue) writes a first email for new leads from the last 30 days that never got an email and have no ready draft (failed, cut off by a restart, or came in before AI was set up).
+  `refreshFirstDrafts()` ("Check for missing first emails" on the Mail page) writes a first email for new leads from the last 30 days that never got an email and have no ready draft (failed, cut off by a restart, or came in before AI was set up).
   The project signature is added at send time.
 - Global AI instructions (`/api/ai/global-instructions`) apply to every project in the workspace; any user can read them, admins change them. They win over a project's guide.
 - `{{variables}}` (`variables.ts`) in the global instructions, project guides and templates fill in automatically from the lead, the matched car, the salesperson, the project and its mailbox (`GET /api/ai/variables` lists them). Any other placeholder is left for the AI, which fills it from the rules and guide or leaves the detail out. The old `project_variables` table and the `ai_default_variables` setting are no longer read; their data is kept.

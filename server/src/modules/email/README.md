@@ -12,6 +12,16 @@ One mailbox per project: SMTP to send, IMAP to read replies. Passwords are store
 - The server checks every mailbox every `IMAP_POLL_SECONDS` (default 60).
 - Events: emits `email.received`, `email.sent`.
 
+Mail page (`mail.ts`, `mail-routes.ts`): a copy of the project's Inbox and Sent folder, last 90 days, in `mailbox_messages`.
+- The copy is only for reading. `emails` still drives leads, AI drafts, Replies and metrics, so copying old mail never touches a lead.
+- `sync()` runs on its own timer every `IMAP_POLL_SECONDS`: new mail first, then older mail, newest first, 200 emails a round.
+- The list is one row per person: a lead (their `emails` plus copied mail with their address), or an address that is not a lead.
+  An email that is in both shows once (by Message-ID). Star, archive and read marks stay in the CRM; the mailbox is not changed.
+- Files are not stored. `GET /api/mail/:id/files/:n` fetches one from the mailbox, always as a download.
+- `POST /api/projects/:id/mail` writes to anyone. To a lead it goes through `sendToLead()`, like any other email to them.
+
+"Send queue" below is the New leads and Replies part of the Mail page.
+
 Open tracking: the first email to a lead also gets an HTML part with a 1x1 image at `/api/o/<token>.gif` (public).
 Loading it sets `emails.opened_at` and tells the leads module. Apple Mail and some others load images by themselves, and some
 people block images, so opens are a good sign, not proof. The copy for the project's own mailbox has no tracking image.

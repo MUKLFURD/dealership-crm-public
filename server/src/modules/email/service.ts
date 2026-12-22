@@ -19,7 +19,7 @@ export interface MailboxInput {
   enabled: boolean;
 }
 
-interface MailboxRow {
+export interface MailboxRow {
   project_id: string; from_name: string; email: string;
   smtp_host: string; smtp_port: number; smtp_secure: boolean; smtp_user: string; smtp_pass_enc: string;
   imap_host: string; imap_port: number; imap_secure: boolean; imap_user: string; imap_pass_enc: string;
@@ -87,12 +87,18 @@ export class EmailService {
 
   /** Removes the lead's emails from the CRM (not from the mailbox). The lead and its timeline stay. */
   async deleteConversation(leadId: string): Promise<number> {
+    // also out of the copy of the mailbox on the Mail page, or they would show there again
+    await this.sql`update mailbox_messages m set hidden_at = now() from leads l
+      where l.id = ${leadId} and m.project_id = l.project_id and m.hidden_at is null
+        and (m.addr = l.email or m.message_id in (select message_id from emails where lead_id = l.id))`;
     const rows = await this.sql`delete from emails where lead_id = ${leadId} returning id`;
     await this.sql`update leads set email_unread = false, email_archived_at = null where id = ${leadId}`;
     return rows.length;
   }
 
   async deleteEmail(id: string) {
+    await this.sql`update mailbox_messages m set hidden_at = now() from emails e
+      where e.id = ${id} and m.project_id = e.project_id and m.message_id = e.message_id`;
     await this.sql`delete from emails where id = ${id}`;
   }
 
@@ -247,7 +253,8 @@ export class EmailService {
     return { ...pub, has_smtp_pass: !!smtp_pass_enc, has_imap_pass: !!imap_pass_enc };
   }
 
-  private async row(projectId: string): Promise<MailboxRow | null> {
+  /** The mailbox with its (encrypted) passwords. Only for this module; never send it to the browser. */
+  async row(projectId: string): Promise<MailboxRow | null> {
     const [r] = await this.sql<MailboxRow[]>`select * from project_mailboxes where project_id = ${projectId}`;
     return r ?? null;
   }
@@ -280,10 +287,10 @@ export class EmailService {
     return this.mailbox(projectId);
   }
 
-  private smtp(r: MailboxRow) {
+  smtp(r: MailboxRow) {
     return { host: r.smtp_host, port: r.smtp_port, secure: r.smtp_secure, user: r.smtp_user, pass: this.box.decrypt(r.smtp_pass_enc) };
   }
-  private imap(r: MailboxRow) {
+  imap(r: MailboxRow) {
     return { host: r.imap_host, port: r.imap_port, secure: r.imap_secure, user: r.imap_user, pass: this.box.decrypt(r.imap_pass_enc) };
   }
 
