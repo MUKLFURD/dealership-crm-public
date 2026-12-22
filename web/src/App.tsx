@@ -12,7 +12,6 @@ import ClockStrip from './components/ClockStrip';
 import WeatherWidget from './components/WeatherWidget';
 import MiniCalendar from './components/MiniCalendar';
 import Attention, { attentionCount } from './pages/Attention';
-import Potential from './pages/Potential';
 import SendQueue from './pages/SendQueue';
 import Helper from './pages/Helper';
 import CarLibrary from './pages/CarLibrary';
@@ -37,7 +36,6 @@ export default function App() {
   const navigate = useNavigate();
   const location = useLocation();
   const [attention, setAttention] = useState(0);
-  const [potential, setPotential] = useState(0);
   const [queued, setQueued] = useState(0);
   const [notInLeads, setNotInLeads] = useState(0);
   const [sideHidden, setSideHidden] = useState(() => localStorage.getItem('crm_side_hidden') === '1');
@@ -46,7 +44,6 @@ export default function App() {
   const pid = state && state !== 'loading' ? state.projects.find((p) => p.id === chosen)?.id ?? state.projects[0]?.id ?? null : null;
   useEffect(() => {
     if (!signedIn) return;
-    get('/api/leads?status=potential&limit=1').then((r) => setPotential(r.total)).catch(() => {});
     const q = () => (pid ? get(`/api/drafts/queue?projectId=${pid}`).then((r) => setQueued(r.total)).catch(() => {}) : setQueued(0));
     q();
     window.addEventListener('crm:queue-changed', q);
@@ -103,7 +100,6 @@ export default function App() {
             <NavLink to="/send">Send queue{queued > 0 && <span className="nav-badge nav-badge-blue">{queued}</span>}</NavLink>
             <NavLink to="/not-in-leads">Not in leads{notInLeads > 0 && <span className="nav-badge">{notInLeads}</span>}</NavLink>
             <NavLink to="/contacts">Contacts</NavLink>
-            <NavLink to="/potential">Potential{potential > 0 && <span className="nav-badge nav-badge-soft">{potential}</span>}</NavLink>
             {projectId && <NavLink to={`/projects/${projectId}`}>Project settings</NavLink>}
             <NavLink to="/library">Car library</NavLink>
             <NavLink to="/projects" end>All projects</NavLink>
@@ -130,7 +126,8 @@ export default function App() {
             <Route path="/" element={<Navigate to="/leads" replace />} />
             <Route path="/leads" element={<Leads />} />
             <Route path="/leads/:id" element={<LeadDetail />} />
-            <Route path="/potential" element={<Potential />} />
+            {/* Potential is a button on the leads page now */}
+            <Route path="/potential" element={<Navigate to="/leads?show=potential" replace />} />
             <Route path="/contacts" element={<Contacts />} />
             <Route path="/not-in-leads" element={<NotInLeads />} />
             <Route path="/send" element={<SendQueue />} />
