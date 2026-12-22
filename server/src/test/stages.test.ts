@@ -73,6 +73,20 @@ describe('notes typed in the leads list', () => {
     expect(renamed.body.lead).toMatchObject({ first_name: 'Anna', last_name: 'Berg' });
   });
 
+  it('lists ongoing deals first, then potential, then the rest, newest first in each', async () => {
+    const { p } = await projectWithLead('One', 'a@x.com');
+    for (const e of ['b@x.com', 'c@x.com', 'd@x.com', 'e@x.com']) await s.app.inject({ method: 'POST', url: `/api/intake/${p.intake_token}`, payload: { email: e, first_name: 'X' } });
+    await settle(s);
+    const all = (await s.call(s.adminAuth, 'GET', `/api/leads?projectId=${p.id}`)).body.leads;
+    const id = (e: string) => all.find((l: any) => l.email === e).id;
+    await s.call(s.adminAuth, 'PATCH', `/api/leads/${id('a@x.com')}`, { status: 'deal' });
+    await s.call(s.adminAuth, 'PATCH', `/api/leads/${id('b@x.com')}`, { status: 'potential' });
+    await s.call(s.adminAuth, 'PATCH', `/api/leads/${id('d@x.com')}`, { status: 'potential' });
+    await s.call(s.adminAuth, 'PATCH', `/api/leads/${id('c@x.com')}`, { status: 'working' });
+    const list = (await s.call(s.adminAuth, 'GET', `/api/leads?projectId=${p.id}&open=true&order=created`)).body.leads;
+    expect(list.map((l: any) => l.email)).toEqual(['a@x.com', 'd@x.com', 'b@x.com', 'e@x.com', 'c@x.com']);
+  });
+
   it('brings a returning lead to the top, marked, keeping its notes, until dismissed or emailed', async () => {
     const { p, lead } = await projectWithLead('One', 'a@x.com');
     await s.app.inject({ method: 'POST', url: `/api/intake/${p.intake_token}`, payload: { email: 'b@x.com', first_name: 'Bo' } });
