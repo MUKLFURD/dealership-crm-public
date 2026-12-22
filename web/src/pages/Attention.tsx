@@ -20,14 +20,15 @@ const EVENT: Record<string, string> = {
   pickup_date: 'Pick-up date set', delivery_date: 'Delivery date set',
 };
 
-/** Admin: what needs attention across every project. */
+/** What needs attention across the projects you can see: all of them for admins, your own for users. */
 export default function Attention() {
-  const { projects } = useSession();
+  const { projects, user } = useSession();
+  const isAdmin = user.role === 'admin';
   const [d, setD] = useState<Data | null>(null);
   const [err, setErr] = useState('');
   const [confirm, setConfirm] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const load = () => get<Data>('/api/admin/attention').then(setD, (e) => setErr(e.message));
+  const load = () => get<Data>('/api/attention').then(setD, (e) => setErr(e.message));
   useEffect(() => { load(); }, []);
   const remove = async (id: string) => {
     setBusy(true); setErr('');
@@ -56,11 +57,11 @@ export default function Attention() {
               {cols === 'sold' && <><td>{day(l.pickup_date) || <span className="muted">-</span>}</td><td>{day(l.delivery_date) || <span className="muted">-</span>}</td></>}
               {cols === 'deal' && <><td>{l.last_event ? EVENT[l.last_event.kind] ?? l.last_event.kind : '-'}{l.last_event?.kind === 'note' && <div className="muted msg-clip">{l.last_event.body.text}</div>}</td><td className="muted nowrap">{when(l.last_activity_at)}</td></>}
               <td className="nowrap" style={{ textAlign: 'right' }}>
-                {confirm === `${section}:${l.id}`
+                {isAdmin && (confirm === `${section}:${l.id}`
                   ? <span className="row" style={{ justifyContent: 'flex-end' }}><span className="err" style={{ fontSize: 13 }}>Delete for good?</span>
                       <button className="btn small danger" disabled={busy} onClick={() => remove(l.id)}>Yes, delete</button>
                       <button className="btn small" disabled={busy} onClick={() => setConfirm(null)}>No</button></span>
-                  : <button className="btn small" title="Delete this lead" onClick={() => setConfirm(`${section}:${l.id}`)}>Delete</button>}
+                  : <button className="btn small" title="Delete this lead" onClick={() => setConfirm(`${section}:${l.id}`)}>Delete</button>)}
               </td>
             </tr>
           ))}
@@ -70,7 +71,7 @@ export default function Attention() {
 
   return (
     <>
-      <div className="head"><h1>Needs attention</h1><span className="muted">All projects</span></div>
+      <div className="head"><h1>Needs attention</h1><span className="muted">{isAdmin ? 'All projects' : 'Your projects'}</span></div>
       {err && <div className="err">{err}</div>}
       {d && (
         <>

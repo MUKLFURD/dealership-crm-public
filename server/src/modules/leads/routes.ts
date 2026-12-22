@@ -88,16 +88,14 @@ export function leadsRoutes(app: FastifyInstance, leads: LeadsService, core: Cor
     return { lead: await leads.update(user, id, body as any) };
   });
 
-  // ---- admin: numbers and what needs attention, across all projects ----
+  // ---- admin: numbers across all projects ----
   app.get('/api/admin/metrics', async (req) => {
     requireAdmin(req);
     const { days } = parse(z.object({ days: periodSchema.default('30') }), req.query);
     return { metrics: await leads.metrics(days) };
   });
-  app.get('/api/admin/attention', async (req) => {
-    requireAdmin(req);
-    return leads.attention();
-  });
+  // What needs attention, for everyone: admins get every project, users the projects they are in.
+  app.get('/api/attention', async (req) => leads.attention(requireUser(req)));
 
   app.post('/api/leads/:id/notes', async (req) => {
     const user = requireUser(req);

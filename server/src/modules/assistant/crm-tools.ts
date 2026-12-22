@@ -35,7 +35,7 @@ export const CRM_TOOLS: ToolDef[] = [
   },
   {
     name: 'crm_needs_attention',
-    description: 'The admin "Needs attention" list: pick-ups and deliveries today and tomorrow, upcoming pick-ups, sold leads without a date, and open deals with their latest activity.',
+    description: 'The "Needs attention" list: pick-ups and deliveries today and tomorrow, upcoming pick-ups, sold leads without a date, and open deals with their latest activity.',
     parameters: { type: 'object', properties: {}, additionalProperties: false },
   },
 ];
@@ -135,7 +135,7 @@ export class CrmTools {
       }).join('\n');
     }
     if (name === 'crm_needs_attention') {
-      const a = await this.leads.attention();
+      const a = await this.leads.attention(admin);
       const row = (l: any) => `- ${[l.first_name, l.last_name].filter(Boolean).join(' ') || 'No name'} (id ${l.id}) · ${n.project.get(l.project_id) ?? '?'} · ${l.vehicle_interest || '-'} · salesperson: ${l.assigned_to ? n.user.get(l.assigned_to) ?? '?' : 'none'}${l.pickup_date ? ` · pick-up ${l.pickup_date}` : ''}${l.delivery_date ? ` · delivery ${l.delivery_date}` : ''}`;
       const section = (title: string, list: any[], extra?: (l: any) => string) =>
         `## ${title} (${list.length})\n${list.slice(0, 40).map((l) => row(l) + (extra ? extra(l) : '')).join('\n') || 'none'}`;
