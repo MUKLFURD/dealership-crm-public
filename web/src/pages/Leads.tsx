@@ -66,7 +66,7 @@ export default function Leads() {
   const [q, setQ] = useState(params.get('q') ?? '');
   const status = params.get('status') ?? '';
   /** Which leads the list shows: still in work (default), sold, lost, or all. Search looks through all of them. */
-  const group = (['sold', 'lost', 'all'].includes(params.get('show') ?? '') ? params.get('show') : 'open') as 'open' | 'sold' | 'lost' | 'all';
+  const group = (['potential', 'sold', 'lost', 'all'].includes(params.get('show') ?? '') ? params.get('show') : 'open') as 'open' | 'potential' | 'sold' | 'lost' | 'all';
   const mine = params.get('mine') === '1';
   const spam = params.get('spam') === '1';
   const [view, setView] = useState<'list' | 'board'>(() => (localStorage.getItem('crm_leads_view') === 'board' ? 'board' : 'list'));
@@ -125,7 +125,7 @@ export default function Leads() {
     const p = new URLSearchParams();
     p.set('projectId', projectId);
     if (view === 'list' && !params.get('q')) {
-      if (group === 'sold' || group === 'lost') p.set('status', group);
+      if (group === 'potential' || group === 'sold' || group === 'lost') p.set('status', group);
       else if (group === 'open') { if (status) p.set('status', status); else p.set('open', 'true'); }
     }
     p.set('limit', '5000'); // every lead on one page
@@ -156,7 +156,7 @@ export default function Leads() {
           <button className={view === 'board' ? 'on' : ''} onClick={() => switchView('board')}>Board</button>
         </div>
         {view === 'list' && <div className="view-toggle" role="group" aria-label="Which leads">
-          {([['open', 'In work'], ['sold', 'Sold'], ['lost', 'Lost'], ['all', 'All']] as const).map(([g, label]) => (
+          {([['open', 'In work'], ['potential', 'Potential'], ['sold', 'Sold'], ['lost', 'Lost'], ['all', 'All']] as const).map(([g, label]) => (
             <button key={g} className={group === g ? 'on' : ''} aria-pressed={group === g}
               onClick={() => { const p = new URLSearchParams(params); if (g === 'open') p.delete('show'); else p.set('show', g); p.delete('status'); setParams(p, { replace: true }); }}>{label}</button>
           ))}
