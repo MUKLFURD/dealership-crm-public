@@ -27,7 +27,6 @@ const COLS = [
   { key: 'activity', label: 'Last activity', w: 110 },
   { key: 'sent', label: 'Sent', w: 56, title: 'Ticked when the first email goes out. Click to change.' },
   { key: 'comment', label: 'Comment', w: 120, edit: true },
-  { key: 'lastComment', label: 'Last comment', w: 160, edit: true, title: 'Newest comment on the lead page. Type over it to change it, or + New to add one.' },
   { key: 'day1', label: 'Day 1', w: 120, edit: true },
   { key: 'day2', label: 'Day 2', w: 120, edit: true },
   { key: 'day3', label: 'Day 3', w: 120, edit: true },
@@ -208,7 +207,6 @@ export default function Leads() {
                       title={l.email_sent_at ? `Sent ${when(l.email_sent_at)}` : 'Not sent yet'} onChange={(e) => toggleSent(l, e.target.checked)} /></td>
                   <td className="cell-ed"><NoteCell value={l.comment ?? ''} label={`Comment for ${fullName(l)}`} placeholder="Add comment"
                     save={(v) => saveField(l, { comment: v }, { comment: v })} /></td>
-                  <td className="cell-ed last-c"><LastComment lead={l} userName={user.name} onSaved={(c) => patchLocal(l.id, { last_comment: c })} /></td>
                   {DAYS.map(([key, field, at], i) => (
                     <td key={key} className="cell-ed day">
                       {l[at] && <div className="day-d" title={new Date(l[at]!).toLocaleString()}>{postedDay(l[at]!)}</div>}
@@ -224,44 +222,6 @@ export default function Leads() {
         )}
       </HScroll>
       )}
-    </>
-  );
-}
-
-/**
- * The newest lead-page comment, editable right in the list: type over it to change it,
- * or "+ New" to add another comment (it shows on the lead page too).
- */
-function LastComment({ lead, userName, onSaved }: { lead: Lead; userName: string; onSaved: (c: NonNullable<Lead['last_comment']>) => void }) {
-  const c = lead.last_comment;
-  const [adding, setAdding] = useState(false);
-  const add = async (text: string) => {
-    if (!text) { setAdding(false); return; }
-    const { event } = await api('POST', `/api/leads/${lead.id}/notes`, { text });
-    onSaved({ id: event.id, text: event.body.text, at: event.created_at, by: userName });
-    setAdding(false);
-  };
-  const edit = async (text: string) => {
-    if (!c) return add(text);
-    if (!text) throw new Error('A comment cannot be empty. Use the lead page to see all comments.');
-    const { event } = await api('PATCH', `/api/leads/${lead.id}/notes/${c.id}`, { text });
-    onSaved({ ...c, text: event.body.text });
-  };
-  if (adding || !c) {
-    return (
-      <>
-        <NoteCell key="new" value="" label={`New comment for ${fullName(lead)}`} placeholder="Add comment" save={add} autoFocus={adding} />
-        {adding && <button type="button" className="link-btn" onMouseDown={(e) => e.preventDefault()} onClick={(e) => { e.stopPropagation(); setAdding(false); }}>Cancel</button>}
-      </>
-    );
-  }
-  return (
-    <>
-      <NoteCell key={`edit-${c.id}`} value={c.text} label={`Last comment for ${fullName(lead)}`} placeholder="Add comment" save={edit} />
-      <div className="last-c-meta">
-        <span className="muted" title={new Date(c.at).toLocaleString()}>{c.by ? `${c.by} · ` : ''}{when(c.at)}</span>
-        <button type="button" className="link-btn" onClick={(e) => { e.stopPropagation(); setAdding(true); }}>+ New</button>
-      </div>
     </>
   );
 }
