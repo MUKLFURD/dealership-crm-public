@@ -121,7 +121,8 @@ export class LeadsService {
         from lead_events e left join users u on u.id = e.user_id
         where e.lead_id = leads.id and e.kind = 'note' order by e.created_at desc, e.id desc limit 1) as last_comment
       from leads ${where}
-      order by (returned_at is not null) desc, email_pinned desc,
+      order by ${f.order === 'created' ? sql`(case status when 'deal' then 0 when 'potential' then 1 else 2 end),` : sql``}
+        (returned_at is not null) desc, email_pinned desc,
         ${f.order === 'created' ? sql`created_at desc, id desc` : sql`last_activity_at desc`} limit ${Math.min(f.limit ?? 50, LIST_MAX)} offset ${f.offset ?? 0}`;
     const [{ n }] = await sql<{ n: number }[]>`select count(*)::int as n from leads ${where}`;
     return { leads, total: n };
