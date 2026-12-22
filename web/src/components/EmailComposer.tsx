@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { loadVariables } from './VariableHelp';
-import { api, get, type Draft, type Lead } from '../api';
+import { workspaceHeader, api, get, type Draft, type Lead } from '../api';
 import { thumbUrl, photoUrl } from './CarPhotos';
 
 interface Upload { id: string; file_name: string; size_bytes: number }
@@ -136,7 +136,7 @@ export default function EmailComposer({ lead, draft, replyTo, sendLabel = 'Send'
     try {
       const form = new FormData();
       for (const f of Array.from(files)) form.append('file', f, f.name);
-      const res = await fetch(`/api/leads/${lead.id}/uploads`, { method: 'POST', body: form, credentials: 'same-origin' });
+      const res = await fetch(`/api/leads/${lead.id}/uploads`, { method: 'POST', body: form, credentials: 'same-origin', headers: workspaceHeader() });
       const data = await res.json().catch(() => null);
       if (!res.ok) throw new Error(data?.error ?? 'Upload failed');
       setUploads((u) => [...u, ...data.uploads]);

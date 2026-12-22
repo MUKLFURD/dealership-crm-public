@@ -88,13 +88,13 @@ export function leadsRoutes(app: FastifyInstance, leads: LeadsService, core: Cor
     return { lead: await leads.update(user, id, body as any) };
   });
 
-  // ---- admin: numbers across all projects ----
+  // ---- admin: numbers across the workspace's projects ----
   app.get('/api/admin/metrics', async (req) => {
-    requireAdmin(req);
+    const admin = requireAdmin(req);
     const { days } = parse(z.object({ days: periodSchema.default('30') }), req.query);
-    return { metrics: await leads.metrics(days) };
+    return { metrics: await leads.metrics(admin, days) };
   });
-  // What needs attention, for everyone: admins get every project, users the projects they are in.
+  // What needs attention, for everyone: admins get every project in the workspace, users the projects they are in.
   app.get('/api/attention', async (req) => leads.attention(requireUser(req)));
 
   app.post('/api/leads/:id/notes', async (req) => {
@@ -116,6 +116,7 @@ export function leadsRoutes(app: FastifyInstance, leads: LeadsService, core: Cor
     const admin = requireAdmin(req);
     const { id } = parse(idParam, req.params);
     if (id === admin.id) throw badRequest('You cannot delete yourself');
+    await core.managedUser(admin, id);
     const moved = await leads.reassignOpenLeadsOf(id);
     await core.deleteUser(id);
     await core.audit(admin.id, 'user.delete', id, { leadsReassigned: moved });

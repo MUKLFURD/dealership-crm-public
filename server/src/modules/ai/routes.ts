@@ -1,40 +1,38 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { POLICY_FIELDS, type AiService } from './service.js';
-import type { CoreService } from '../core/service.js';
+import { workspaceOf, type CoreService } from '../core/service.js';
 import type { TemplatesService } from '../templates/service.js';
 import type { LeadsService } from '../leads/service.js';
 import { idParam, parse, requireAdmin, requireUser } from '../../shared/http.js';
 
 export function aiRoutes(app: FastifyInstance, ai: AiService, core: CoreService, templates: TemplatesService, leads: LeadsService) {
-  app.get('/api/admin/ai', async (req) => { requireAdmin(req); return { settings: await ai.publicSettings() }; });
+  app.get('/api/admin/ai', async (req) => ({ settings: await ai.publicSettings(workspaceOf(requireAdmin(req))) }));
   app.put('/api/admin/ai', async (req) => {
     const admin = requireAdmin(req);
     const body = parse(z.object({
       provider: z.enum(['claude', 'openai', 'custom']), model: z.string().max(200).optional(),
       apiKey: z.string().max(1000).optional(), baseUrl: z.string().max(500).optional(),
     }), req.body);
-    const settings = await ai.saveSettings(body);
+    const settings = await ai.saveSettings(workspaceOf(admin), body);
     await core.audit(admin.id, 'ai.settings', '', { provider: body.provider, model: settings.model, baseUrl: settings.base_url, keyChanged: !!body.apiKey });
     return { settings };
   });
 
   /** Writes a sample draft without saving or sending anything, to check the AI settings work. */
   app.post('/api/admin/ai/test', async (req) => {
-    requireAdmin(req);
-    return ai.testProvider();
+    return ai.testProvider(workspaceOf(requireAdmin(req)));
   });
 
-  // Global AI instructions: everyone can read them; only admins change them.
+  // Global AI instructions, for every project in the workspace: everyone can read them; only admins change them.
   app.get('/api/ai/global-instructions', async (req) => {
-    requireUser(req);
-    return { instructions: await ai.globalInstructions() };
+    return { instructions: await ai.globalInstructions(workspaceOf(requireUser(req))) };
   });
   app.put('/api/ai/global-instructions', async (req) => {
     const user = requireAdmin(req);
     const { instructions } = parse(z.object({ instructions: z.string().max(20000) }), req.body);
     await core.audit(user.id, 'ai.global_instructions', '');
-    return { instructions: await ai.saveGlobalInstructions(instructions) };
+    return { instructions: await ai.saveGlobalInstructions(workspaceOf(user), instructions) };
   });
 
   /** The {{variables}} the CRM fills in by itself, for the help lists next to templates and instructions. */

@@ -3,14 +3,23 @@ export class ApiError extends Error {
   constructor(public status: number, message: string) { super(message); }
 }
 
+/**
+ * The workspace this tab is showing, sent with every request. If the general admin opens another one in a different tab,
+ * the server refuses this tab's requests (409) instead of working in the wrong workspace, and the app says so.
+ */
+let shownWorkspace: string | null = null;
+export const setShownWorkspace = (id: string | null) => { shownWorkspace = id; };
+export const workspaceHeader = (): Record<string, string> => (shownWorkspace ? { 'x-workspace': shownWorkspace } : {});
+
 export async function api<T = any>(method: string, url: string, body?: unknown): Promise<T> {
   const res = await fetch(url, {
     method,
     credentials: 'same-origin',
-    headers: body !== undefined ? { 'content-type': 'application/json' } : {},
+    headers: { ...workspaceHeader(), ...(body !== undefined ? { 'content-type': 'application/json' } : {}) },
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
   const data = res.status === 204 ? null : await res.json().catch(() => null);
+  if (data?.code === 'workspace_changed') window.dispatchEvent(new Event('crm:workspace-changed'));
   if (!res.ok) throw new ApiError(res.status, data?.error ?? `Request failed (${res.status})`);
   return data as T;
 }
@@ -18,7 +27,11 @@ export async function api<T = any>(method: string, url: string, body?: unknown):
 export const get = <T = any>(url: string) => api<T>('GET', url);
 
 export type Role = 'admin' | 'user';
-export interface User { id: string; email: string; name: string; title: string; role: Role; active: boolean }
+export interface User { id: string; email: string; name: string; title: string; role: Role; active: boolean;
+  /** The admin over every workspace, who can switch between them. */
+  general: boolean;
+}
+export interface WorkspaceRef { id: string; name: string }
 export interface ProjectRef { id: string; name: string }
 export type LeadStatus = 'new' | 'working' | 'potential' | 'deal' | 'sold' | 'lost';
 export interface Lead {

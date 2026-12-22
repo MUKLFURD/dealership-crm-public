@@ -72,9 +72,10 @@ async function start() {
     },
   });
   await app.ready();
-  await services.core.createUser({ email: 'admin@test.com', name: 'Ada Admin', password: 'admin-password-1', role: 'admin' });
-  await services.core.createUser({ email: 'u@test.com', name: 'Uma User', password: 'user-password-1', role: 'user' });
-  await services.core.createUser({ email: 'v@test.com', name: 'Val User', password: 'user-password-1', role: 'user' });
+  await services.core.createUser({ email: 'admin@test.com', name: 'Ada Admin', password: 'admin-password-1', role: 'admin', workspaceId: null });
+  const [main] = await sql<{ id: string }[]>`select id from workspaces`;
+  await services.core.createUser({ email: 'u@test.com', name: 'Uma User', password: 'user-password-1', role: 'user', workspaceId: main.id });
+  await services.core.createUser({ email: 'v@test.com', name: 'Val User', password: 'user-password-1', role: 'user', workspaceId: main.id });
   const login = async (email: string, password: string) => {
     const r = await app.inject({ method: 'POST', url: '/api/auth/login', payload: { email, password } });
     return `crm_session=${r.cookies.find((c) => c.name === 'crm_session')!.value}`;
@@ -339,7 +340,7 @@ describe('saved chats', () => {
 
   it('moves an existing conversation into a first chat', async () => {
     const { migrate } = await import('../migrate.js');
-    await s.sql`delete from schema_migrations where id = 'assistant/003_chats.sql'`;
+    await s.sql`delete from schema_migrations where id in ('assistant/003_chats.sql', 'assistant/004_workspaces.sql')`;
     await s.sql`drop table assistant_chats cascade`;
     await s.sql`drop index assistant_messages_chat`;
     await s.sql`alter table assistant_messages drop column chat_id`;

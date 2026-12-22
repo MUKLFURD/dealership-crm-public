@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { api, formatPhone, fullName, get, when, type Lead, type LeadStatus } from '../api';
 import { useSession } from '../session';
 import { STATUSES, StatusSelect, statusLabel } from '../components/StatusPill';
@@ -136,7 +136,7 @@ export default function Leads() {
     get(`/api/leads?${p}`).then(setData, (e) => setError(e.message));
   }, [projectId, status, group, mine, spam, params, user.id, view, reload]);
 
-  if (!projectId) return <div className="empty">You are not in any project yet. Ask an admin to add you.</div>;
+  if (!projectId) return <div className="empty">{user.role === 'admin' ? <>No projects in this workspace yet. <Link to="/projects">Create the first one</Link></> : 'You are not in any project yet. Ask an admin to add you.'}</div>;
 
   return (
     <>

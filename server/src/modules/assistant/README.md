@@ -1,7 +1,7 @@
 # assistant
 The AI helper: a chat box where each user talks to the AI. Each user has any number of private saved chats (`assistant_chats`), each with its own history (`assistant_messages`) and optional notes on what the chat is for, which go into the prompt. A new chat is named after its first message and can be renamed or deleted. One answer at a time per chat.
 - Members' helpers have **no access to CRM data**. The prompt only has the user's first name and today's date; the AI sees only what the user types.
-- Admins' helpers also get read-only CRM tools (`crm-tools.ts`): find leads, a lead's details with timeline and emails, metrics per project, and Needs attention. They can't change anything. What they read goes to the AI provider, as with drafts.
+- Admins' helpers also get read-only CRM tools (`crm-tools.ts`), limited to the workspace they are in: find leads, a lead's details with timeline and emails, metrics per project, and Needs attention. They can't change anything. What they read goes to the AI provider, as with drafts.
   Because customer emails and web pages could carry instructions, an admin's helper only opens links that came back from a search or that the admin typed, so it can't be talked into sending CRM data to a made-up link.
 - It uses the same AI provider, model and key as the drafts (Admin → AI settings).
 - `chat.ts`: tool-calling loop for OpenAI-format services (OpenAI and `custom`) and Claude. If a third-party service rejects tools, the answer is written without the web and says so.

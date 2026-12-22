@@ -22,8 +22,8 @@ export interface Car {
 }
 export type CarInput = Partial<Omit<Car, 'id' | 'project_id' | 'library_car_id'>>;
 
-/** A car saved in the CRM-wide library. Same details as a project car, not tied to a project. */
-export type LibraryCar = Omit<Car, 'project_id' | 'library_car_id'> & { created_by: string | null; created_at: string; updated_at: string };
+/** A car saved in its workspace's library. Same details as a project car, not tied to a project. */
+export type LibraryCar = Omit<Car, 'project_id' | 'library_car_id'> & { workspace_id: string; created_by: string | null; created_at: string; updated_at: string };
 export interface LibraryPhoto {
   id: string; library_car_id: string; file_name: string; stored_name: string; mime: string;
   size_bytes: number; width: number | null; height: number | null; position: number;
@@ -205,11 +205,17 @@ export class InventoryService {
     return c ?? null;
   }
 
-  /** Adds a car to a project and saves it in the library too. */
+  private async workspaceOfProject(projectId: string): Promise<string> {
+    const [p] = await this.sql<{ workspace_id: string }[]>`select workspace_id from projects where id = ${projectId}`;
+    if (!p) throw notFound('Project not found');
+    return p.workspace_id;
+  }
+
+  /** Adds a car to a project and saves it in its workspace's library too. */
   async create(projectId: string, input: CarInput, createdBy: string | null = null): Promise<Car> {
     const fields: Record<string, unknown> = {};
     for (const f of FIELDS) if (input[f] !== undefined) fields[f] = input[f];
-    const [lib] = await this.sql<LibraryCar[]>`insert into library_cars ${this.sql({ ...fields, created_by: createdBy })} returning *`;
+    const [lib] = await this.sql<LibraryCar[]>`insert into library_cars ${this.sql({ ...fields, workspace_id: await this.workspaceOfProject(projectId), created_by: createdBy })} returning *`;
     const [c] = await this.sql<Car[]>`insert into cars ${this.sql({ ...fields, project_id: projectId, library_car_id: lib.id })} returning *`;
     return c;
   }
@@ -247,22 +253,21 @@ export class InventoryService {
   }
 
   /**
-   * The library, newest first. projectIds limits which projects are shown on each car, and (for 'all' = admins)
-   * every car shows; otherwise only cars in those projects or saved by this user.
+   * The workspace's library, newest first. projectIds limits which projects are shown on each car.
+   * everyCar (admins) shows the whole library; otherwise only cars in those projects or saved by this user.
    */
-  async library(projectIds: string[] | 'all', userId: string): Promise<LibraryEntry[]> {
-    const all = projectIds === 'all';
-    const ids = all ? [] : projectIds;
+  async library(workspaceId: string, projectIds: string[], userId: string, everyCar: boolean): Promise<LibraryEntry[]> {
+    const inProjects = this.sql`c.project_id = any(${projectIds}::uuid[])`;
     const cars = await this.sql<LibraryCar[]>`select * from library_cars l
-      ${all ? this.sql`` : this.sql`where l.created_by = ${userId}
-        or exists (select 1 from cars c where c.library_car_id = l.id and c.project_id in ${this.sql(ids.length ? ids : ['00000000-0000-0000-0000-000000000000'])})`}
+      where l.workspace_id = ${workspaceId} ${everyCar ? this.sql`` : this.sql`and (l.created_by = ${userId}
+        or exists (select 1 from cars c where c.library_car_id = l.id and ${inProjects}))`}
       order by l.created_at desc`;
     if (!cars.length) return [];
     const libIds = cars.map((c) => c.id);
     const photos = await this.sql<LibraryPhoto[]>`select * from library_car_photos where library_car_id in ${this.sql(libIds)} order by position, created_at`;
     const links = await this.sql<{ library_car_id: string; project_id: string; project_name: string; car_id: string }[]>`
       select c.library_car_id, c.project_id, p.name as project_name, c.id as car_id from cars c join projects p on p.id = c.project_id
-      where c.library_car_id in ${this.sql(libIds)} ${all ? this.sql`` : this.sql`and c.project_id in ${this.sql(ids.length ? ids : ['00000000-0000-0000-0000-000000000000'])}`}
+      where c.library_car_id in ${this.sql(libIds)} and ${inProjects}
       order by p.name`;
     return cars.map((c) => ({
       ...c,
@@ -334,7 +339,7 @@ export class InventoryService {
     if (done) return 0;
     const cars = await this.sql<Car[]>`select * from cars where library_car_id is null order by updated_at`;
     for (const car of cars) {
-      const fields: Record<string, unknown> = {};
+      const fields: Record<string, unknown> = { workspace_id: await this.workspaceOfProject(car.project_id) };
       for (const f of FIELDS) fields[f] = car[f];
       const [lib] = await this.sql<LibraryCar[]>`insert into library_cars ${this.sql(fields)} returning *`;
       const [linked] = await this.sql<Car[]>`update cars set library_car_id = ${lib.id} where id = ${car.id} returning *`;
