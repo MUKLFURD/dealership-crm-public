@@ -303,7 +303,7 @@ export class AiService {
       .slice(0, 300);
   }
 
-  /** First emails the AI is still writing in a project (the Send queue checks back until they are done). */
+  /** First emails the AI is still writing in a project (the Mail page checks back until they are done). */
   async draftingCount(user: User, projectId: string): Promise<number> {
     if (!(await this.core.canAccessProject(user, projectId))) return 0;
     const [r] = await this.sql<{ n: number }[]>`select count(*)::int as n from ai_drafts
@@ -364,7 +364,7 @@ export class AiService {
   }
 
   /**
-   * "Check for missing first emails" in the Send queue: new leads that never got an email and have no
+   * "Check for missing first emails" on the Mail page: new leads that never got an email and have no
    * first email ready (the AI failed, it was cut off, or the lead came in before AI was set up) get one written now.
    * Only leads from the last 30 days, at most 100 per press. Returns how many are being written.
    */

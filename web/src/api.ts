@@ -56,6 +56,15 @@ export interface Email {
   sent_by: string | null; created_at: string; opened_at?: string | null;
   attachments?: { filename: string; size: number; photoId?: string; uploadId?: string }[];
 }
+/** One conversation in the Mail list. key: the lead's id, or the address of someone who is not a lead. */
+export interface MailThread {
+  key: string; lead_id: string | null; addr: string; name: string; subject: string; snippet: string; direction: 'in' | 'out';
+  last_at: string; count: number; has_files: boolean; unread: boolean; starred: boolean; archived: boolean;
+}
+export interface MailMessage {
+  id: string; direction: 'in' | 'out'; from_name: string; from_addr: string; to_addrs: string; subject: string;
+  text_body: string; html_body: string | null; files: { name: string; size: number }[]; created_at: string; can_download: boolean;
+}
 export interface Draft {
   id: string; kind: 'first' | 'reply'; status: 'generating' | 'ready' | 'failed' | 'sent' | 'discarded';
   subject: string; body: string; error: string | null; edited: boolean; model: string; created_at: string;

@@ -2,7 +2,7 @@ import { createDb, type Sql } from '../db.js';
 import { migrate } from '../migrate.js';
 import { buildApp } from '../app.js';
 import type { Config } from '../config.js';
-import type { MailTransport, IncomingMail, OutgoingMail } from '../modules/email/transport.js';
+import type { FolderMail, MailTransport, IncomingMail, OutgoingMail } from '../modules/email/transport.js';
 import type { DraftRequest, LlmProvider } from '../modules/ai/providers.js';
 
 export const TEST_DB = process.env.TEST_DATABASE_URL ?? 'postgres://crm:crm@localhost:5432/crm_test';
@@ -33,6 +33,15 @@ export class FakeTransport implements MailTransport {
     if (uidValidity !== '1') return { uidValidity: '1', latestUid: 0, messages: [] };
     const messages = this.inbox.filter((m) => m.uid > sinceUid);
     return { uidValidity: '1', latestUid: Math.max(sinceUid, ...messages.map((m) => m.uid)), messages };
+  }
+  folders: Record<'inbox' | 'sent', FolderMail[]> = { inbox: [], sent: [] };
+  async copyFolder(_s: unknown, folder: 'inbox' | 'sent', since: Date, pick: (v: string, uids: number[]) => Promise<number[]>, each: (m: FolderMail) => Promise<void>) {
+    const all = this.folders[folder].filter((m) => m.date >= since);
+    for (const uid of await pick('1', all.map((m) => m.uid))) await each(all.find((m) => m.uid === uid)!);
+  }
+  async fetchFile(_s: unknown, folder: 'inbox' | 'sent', _v: string, uid: number, index: number) {
+    const f = this.folders[folder].find((m) => m.uid === uid)?.files[index];
+    return f ? { filename: f.name, content: Buffer.from('file content') } : null;
   }
 }
 

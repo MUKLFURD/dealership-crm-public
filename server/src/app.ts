@@ -22,6 +22,8 @@ import { InventoryService } from './modules/inventory/service.js';
 import { inventoryRoutes } from './modules/inventory/routes.js';
 import { EmailService } from './modules/email/service.js';
 import { emailRoutes } from './modules/email/routes.js';
+import { MailService } from './modules/email/mail.js';
+import { mailRoutes } from './modules/email/mail-routes.js';
 import { realTransport, type MailTransport } from './modules/email/transport.js';
 import { AiService } from './modules/ai/service.js';
 import { aiRoutes } from './modules/ai/routes.js';
@@ -49,7 +51,7 @@ export interface AppDeps {
 export interface Services {
   events: EventBus; core: CoreService; leads: LeadsService; intake: IntakeService; templates: TemplatesService;
   inventory: InventoryService; email: EmailService; ai: AiService; weather: WeatherService; assistant: AssistantService;
-  contacts: ContactsService;
+  contacts: ContactsService; mail: MailService;
 }
 
 /** Local dev screens (Vite on localhost). Compares the host exactly, so localhost.example.com does not pass. */
@@ -78,6 +80,7 @@ export async function buildApp(deps: AppDeps): Promise<{ app: FastifyInstance; s
   await inventory.backfillLibrary().catch((e) => app.log.error({ err: e }, 'car library backfill failed'));
   const email = new EmailService(sql, events, box, leads, deps.transport ?? realTransport, config.publicUrl, config.uploadDir,
     (m, e) => app.log.error({ err: e }, m));
+  const mail = new MailService(sql, email, leads, deps.transport ?? realTransport, (m, e) => app.log.error({ err: e }, m));
   // lead-provider emails (ADF) go through intake like a website inquiry, so they are in the inquiry log too
   email.leadFromProviderEmail = async (projectId, adf) =>
     (await intake.receive(projectId, adf, { rawBody: adf, contentType: 'email (ADF)' })).leadId;
@@ -133,6 +136,7 @@ export async function buildApp(deps: AppDeps): Promise<{ app: FastifyInstance; s
   inventoryRoutes(app, inventory, core);
   emailRoutes(app, email, core, leads, (projectId, ids) => inventory.attachments(projectId, ids),
     (projectId, sender, lead) => ai.signatureFor(projectId, sender, lead));
+  mailRoutes(app, mail, email, core, leads, (projectId, sender, lead) => ai.signatureFor(projectId, sender, lead));
   aiRoutes(app, ai, core, templates, leads);
   weatherRoutes(app, weather, core);
   assistantRoutes(app, assistant, core);
@@ -147,5 +151,5 @@ export async function buildApp(deps: AppDeps): Promise<{ app: FastifyInstance; s
     });
   }
 
-  return { app, services: { events, core, leads, intake, templates, inventory, email, ai, weather, assistant, contacts } };
+  return { app, services: { events, core, leads, intake, templates, inventory, email, ai, weather, assistant, contacts, mail } };
 }

@@ -96,7 +96,7 @@ export function aiRoutes(app: FastifyInstance, ai: AiService, core: CoreService,
     return { guide: await ai.saveGuide(id, user.id, body) };
   });
 
-  // Send queue: ready drafts across leads, to review and send one after another.
+  // Top of the Mail page: ready drafts across leads, to review and send one after another.
   app.get('/api/drafts/queue', async (req) => {
     const user = requireUser(req);
     const q = parse(z.object({ projectId: z.uuid().optional(), mine: z.enum(['1', '0']).optional() }), req.query);
