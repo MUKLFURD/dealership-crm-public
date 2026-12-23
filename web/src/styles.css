@@ -185,6 +185,7 @@ option.opt-deal { background: #ede9fe; } option.opt-sold { background: #fde68a; 
 .src { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 6px; font-size: 12px; font-weight: 700; cursor: default; }
 .src-request { background: #e0e7ff; color: #3730a3; } .src-email { background: #fef3c7; color: #92400e; } .src-call { background: #d1fae5; color: #065f46; }
 .add-lead { display: flex; flex-direction: column; gap: 12px; }
+.vehicle-pick { display: flex; flex-direction: column; gap: 6px; }
 .nav-badge-soft { background: #ffedd5; color: #9a3412; }
 .todo-list { display: flex; flex-direction: column; gap: 2px; margin: 10px 0; }
 .todo { display: flex; align-items: flex-start; gap: 10px; padding: 8px 4px; border-bottom: 1px solid var(--line); }
