@@ -325,7 +325,7 @@ option.opt-deal { background: #ede9fe; } option.opt-sold { background: #fde68a; 
 .lead-grid-t th.ed { background: #fffbeb; color: #92400e; }
 .lead-grid-t td { overflow: hidden; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
 .lead-grid-t tbody tr:last-child td { border-bottom: 0; }
-.col-grip { position: absolute; top: 0; right: -4px; width: 8px; height: 100%; cursor: col-resize; z-index: 1; }
+.col-grip { position: absolute; top: 0; right: 0; width: 7px; height: 100%; cursor: col-resize; z-index: 1; }
 .col-grip:hover, body.col-resizing .col-grip:active { background: var(--blue); opacity: .5; }
 body.col-resizing { cursor: col-resize; user-select: none; }
 .lead-grid-t td.cell-ed { padding: 3px; background: #fffdf7; }

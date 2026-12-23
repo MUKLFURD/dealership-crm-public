@@ -15,7 +15,7 @@ import CopyText from '../components/CopyText';
 const SRC = { request: ['R', 'Request (web form or lead provider)'], email: ['E', 'Email'], call: ['C', 'Phone call'] } as const;
 const postedDay = (iso: string) => new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 
-/** List columns; widths are px and each user can drag them (kept per user in this browser). */
+/** List columns; widths are px and each user can drag them (kept per user and project). */
 const COLS = [
   { key: 'src', label: 'Src', w: 44, title: 'Source: R = request, E = email, C = call' },
   { key: 'date', label: 'Date', w: 60 },
@@ -24,7 +24,6 @@ const COLS = [
   { key: 'contact', label: 'Contact', w: 180 },
   { key: 'from', label: 'From', w: 80 },
   { key: 'status', label: 'Status', w: 104 },
-  { key: 'activity', label: 'Last activity', w: 110 },
   { key: 'sent', label: 'Sent', w: 56, title: 'Ticked when the first email goes out. Click to change.' },
   { key: 'comment', label: 'Comment', w: 120, edit: true },
   { key: 'day1', label: 'Day 1', w: 120, edit: true },
@@ -36,22 +35,49 @@ const MIN_COL = 36;
 const DAYS = [['day1', 'day1_note', 'day1_note_at'], ['day2', 'day2_note', 'day2_note_at'], ['day3', 'day3_note', 'day3_note_at']] as const;
 
 
-function useColumnWidths(userId: string) {
-  const storeKey = `crm_lead_cols_${userId}`;
+/**
+ * Column widths as you dragged them, kept per project on the server (so every visit and device
+ * shows the same table) with a copy in this browser so the table opens at the right size at once.
+ */
+function useColumnWidths(userId: string, projectId: string | null) {
   const defaults = Object.fromEntries(COLS.map((c) => [c.key, c.w])) as Record<ColKey, number>;
-  const [widths, setWidths] = useState<Record<ColKey, number>>(() => {
-    try { return { ...defaults, ...JSON.parse(localStorage.getItem(storeKey) ?? '{}') }; } catch { return defaults; }
-  });
-  useEffect(() => { try { localStorage.setItem(storeKey, JSON.stringify(widths)); } catch { /* private mode */ } }, [storeKey, widths]);
+  const storeKey = `crm_lead_cols_${userId}_${projectId ?? ''}`;
+  const cached = (): Record<ColKey, number> => {
+    try { return { ...defaults, ...JSON.parse(localStorage.getItem(storeKey) ?? localStorage.getItem(`crm_lead_cols_${userId}`) ?? '{}') }; } catch { return defaults; }
+  };
+  const [widths, setWidths] = useState<Record<ColKey, number>>(cached);
+  const dirty = useRef(false);
+  // Switching project: show that project's widths, then take the saved ones from the server.
+  useEffect(() => {
+    dirty.current = false;
+    setWidths(cached());
+    if (!projectId) return;
+    let live = true;
+    get<{ widths: Record<string, number> }>(`/api/leads/columns?projectId=${projectId}`).then((r) => {
+      if (!live) return;
+      const saved = Object.fromEntries(Object.entries(r.widths).filter(([k]) => k in defaults));
+      if (Object.keys(saved).length) setWidths({ ...defaults, ...saved } as Record<ColKey, number>);
+      else { dirty.current = true; setWidths((w) => ({ ...w })); } // nothing saved yet: keep this browser's widths for the project
+    }, () => {});
+    return () => { live = false; };
+  }, [storeKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Save after a change (a drag sends many; the last one is saved).
+  useEffect(() => {
+    try { localStorage.setItem(storeKey, JSON.stringify(widths)); } catch { /* private mode */ }
+    if (!dirty.current || !projectId) return;
+    const t = setTimeout(() => { api('PUT', '/api/leads/columns', { projectId, widths }).catch(() => {}); }, 400);
+    return () => clearTimeout(t);
+  }, [widths]); // eslint-disable-line react-hooks/exhaustive-deps
   const startResize = (key: ColKey, e: React.PointerEvent) => {
     e.preventDefault(); e.stopPropagation();
     const x0 = e.clientX, w0 = widths[key];
+    dirty.current = true;
     const move = (ev: PointerEvent) => setWidths((w) => ({ ...w, [key]: Math.max(MIN_COL, Math.round(w0 + ev.clientX - x0)) }));
     const up = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); document.body.classList.remove('col-resizing'); };
     window.addEventListener('pointermove', move); window.addEventListener('pointerup', up);
     document.body.classList.add('col-resizing');
   };
-  const reset = (key: ColKey) => setWidths((w) => ({ ...w, [key]: defaults[key] }));
+  const reset = (key: ColKey) => { dirty.current = true; setWidths((w) => ({ ...w, [key]: defaults[key] })); };
   return { widths, startResize, reset };
 }
 
@@ -73,7 +99,7 @@ export default function Leads() {
   const [reload, setReload] = useState(0);
   const [saving, setSaving] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
-  const cols = useColumnWidths(user.id);
+  const cols = useColumnWidths(user.id, projectId);
   // The row you're working on: one click highlights it (kept when you come back from the lead), a double click opens the lead.
   const [selected, setSelected] = useState<string | null>(() => { try { return sessionStorage.getItem('crm_leads_selected'); } catch { return null; } });
   const select = (id: string) => { setSelected(id); try { sessionStorage.setItem('crm_leads_selected', id); } catch { /* private mode */ } };
@@ -201,7 +227,6 @@ export default function Leads() {
                   <td className="contact-c"><div className="ell" title={l.email ?? ''}><CopyText text={l.email ?? ''} /></div><div className="muted"><CopyText text={formatPhone(l.phone)} /></div></td>
                   <td>{area ? <><div>{area.state}</div><div className="muted">{now.toLocaleTimeString('en-US', { timeZone: area.timeZone, hour: 'numeric', minute: '2-digit' })}</div></> : <span className="muted">-</span>}</td>
                   <td><StatusSelect status={l.status} disabled={saving === l.id} onChange={(to) => changeStatus(l, to)} /></td>
-                  <td className="muted">{when(l.last_activity_at)}</td>
                   <td className="sent-c" onClick={(e) => e.stopPropagation()}>
                     <input type="checkbox" className="sent-box" checked={!!l.email_sent_at} aria-label={`First email sent to ${fullName(l)}`}
                       title={l.email_sent_at ? `Sent ${when(l.email_sent_at)}` : 'Not sent yet'} onChange={(e) => toggleSent(l, e.target.checked)} /></td>

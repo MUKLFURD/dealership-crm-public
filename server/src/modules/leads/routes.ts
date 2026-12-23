@@ -22,6 +22,18 @@ export function leadsRoutes(app: FastifyInstance, leads: LeadsService, core: Cor
     return leads.list(user, { ...q, status: q.status as any, spam: q.spam === 'true', open: q.open === 'true' });
   });
 
+  // Leads-table column widths, per user and project, so they stay as set on every visit and device
+  const widthsBody = z.record(z.string().regex(/^[a-z0-9]{1,20}$/), z.number().int().min(20).max(2000));
+  app.get('/api/leads/columns', async (req) => {
+    const { projectId } = parse(z.object({ projectId: z.uuid() }), req.query);
+    return { widths: await leads.columnWidths(requireUser(req), projectId) };
+  });
+  app.put('/api/leads/columns', async (req) => {
+    const user = requireUser(req);
+    const { projectId, widths } = parse(z.object({ projectId: z.uuid(), widths: widthsBody.refine((w) => Object.keys(w).length <= 40, 'Too many columns') }), req.body);
+    return { widths: await leads.saveColumnWidths(user, projectId, widths) };
+  });
+
   app.get('/api/leads/:id', async (req) => {
     const user = requireUser(req);
     const { id } = parse(idParam, req.params);
