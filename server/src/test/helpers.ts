@@ -4,6 +4,7 @@ import { buildApp } from '../app.js';
 import type { Config } from '../config.js';
 import type { FolderMail, MailTransport, IncomingMail, OutgoingMail } from '../modules/email/transport.js';
 import type { DraftRequest, LlmProvider } from '../modules/ai/providers.js';
+import type { PhoneFetch } from '../modules/phone/twilio.js';
 
 export const TEST_DB = process.env.TEST_DATABASE_URL ?? 'postgres://crm:crm@localhost:5432/crm_test';
 
@@ -77,12 +78,66 @@ export class FakeWeather {
   };
 }
 
+/** Stands in for Twilio's API: records every request and answers like Twilio does. */
+export class FakeTwilio {
+  readonly sid = `AC${'a'.repeat(32)}`;
+  readonly token = 'twilio-auth-token-for-tests';
+  requests: { method: string; path: string; params: Record<string, string | string[]> }[] = [];
+  /** Numbers in the account, by their id. */
+  numbers: Record<string, any> = {};
+  messages: any[] = [];
+  /** Path ending -> error code to answer with. */
+  errors: Record<string, { status: number; code: number }> = {};
+  private n = 0;
+  id(prefix: string) { return prefix + (++this.n).toString(16).padStart(32, '0'); }
+  addNumber(phone: string, x: Record<string, unknown> = {}) {
+    const sid = this.id('PN');
+    this.numbers[sid] = { sid, phone_number: phone, friendly_name: phone, capabilities: { sms: true, voice: true }, voice_url: '', sms_url: '', ...x };
+    return sid;
+  }
+  last(path: string) { return [...this.requests].reverse().find((r) => r.path.endsWith(path)); }
+  fetch: PhoneFetch = async (url, init = {}) => {
+    const u = new URL(url), method = init.method ?? 'GET';
+    const params: Record<string, string | string[]> = {};
+    for (const [k, v] of new URLSearchParams(method === 'GET' ? u.search : init.body ?? '')) params[k] = k in params ? [params[k], v].flat() : v;
+    const path = u.pathname.replace(`/2010-04-01/Accounts/${this.sid}`, '');
+    this.requests.push({ method, path, params });
+    const answer = (status: number, body: any, type = 'application/json') => ({
+      ok: status < 300, status, json: async () => body, arrayBuffer: async () => new Uint8Array(Buffer.from(type === 'application/json' ? JSON.stringify(body) : body)).buffer,
+      headers: { get: (h: string) => (h === 'content-type' ? type : null) },
+    });
+    if (init.headers?.authorization !== `Basic ${Buffer.from(`${this.sid}:${this.token}`).toString('base64')}`) return answer(401, { code: 20003, message: 'Authenticate' });
+    const bad = Object.keys(this.errors).find((e) => path.endsWith(e));
+    if (bad) return answer(this.errors[bad].status, { code: this.errors[bad].code, message: 'raw words from Twilio' });
+    if (path === '.json') return answer(200, { sid: this.sid, status: 'active', friendly_name: 'Test account' });
+    if (path === '/Keys.json') return answer(201, { sid: this.id('SK'), secret: 'key-secret' });
+    if (path === '/Applications.json') return answer(201, { sid: this.id('AP') });
+    if (path === '/AvailablePhoneNumbers/US/Local.json') return answer(200, { available_phone_numbers: [{ phone_number: `+1${params.AreaCode}5550163`, locality: 'Columbus', region: 'OH' }] });
+    if (u.hostname === 'pricing.twilio.com') return answer(200, { price_unit: 'USD', phone_number_prices: [{ number_type: 'local', base_price: '1.15', current_price: '1.15' }] });
+    if (path === '/IncomingPhoneNumbers.json' && method === 'GET') return answer(200, { incoming_phone_numbers: Object.values(this.numbers) });
+    if (path === '/IncomingPhoneNumbers.json') return answer(201, this.numbers[this.addNumber(String(params.PhoneNumber))]);
+    const num = /^\/IncomingPhoneNumbers\/(PN\w+)\.json$/.exec(path)?.[1];
+    if (num) {
+      if (method === 'DELETE') { delete this.numbers[num]; return answer(204, null); }
+      if (method === 'POST') for (const [k, v] of Object.entries(params)) this.numbers[num][k.replace(/(?!^)([A-Z])/g, '_$1').toLowerCase()] = v;
+      return answer(200, this.numbers[num]);
+    }
+    if (path === '/Messages.json') return answer(method === 'GET' ? 200 : 201, method === 'GET' ? { messages: this.messages, next_page_uri: null } : { sid: this.id('SM'), status: 'queued' });
+    if (path.endsWith('/Media.json')) return answer(200, { media_list: [{ sid: 'ME1', content_type: 'image/jpeg' }] });
+    if (path.endsWith('/Participants.json')) return answer(201, { call_sid: this.id('CA') });
+    if (path.endsWith('.mp3')) return answer(200, 'mp3 bytes of the recording', 'audio/mpeg');
+    if (path.includes('/Media/')) return answer(200, 'jpeg bytes', 'image/jpeg');
+    return answer(method === 'DELETE' ? 204 : 200, { status: 'completed' });
+  };
+}
+
 export async function setup() {
   const sql = await freshDb();
   const transport = new FakeTransport();
   const provider = new FakeProvider();
   const weather = new FakeWeather();
-  const { app, services } = await buildApp({ sql, config, transport, providerFactory: () => provider, weatherFetch: weather.fetch });
+  const twilio = new FakeTwilio();
+  const { app, services } = await buildApp({ sql, config, transport, providerFactory: () => provider, weatherFetch: weather.fetch, phoneFetch: twilio.fetch });
   await app.ready();
   const admin = await services.core.createUser({ email: 'admin@test.com', name: 'Ada Admin', password: 'admin-password-1', role: 'admin', workspaceId: null });
   const login = async (email: string, password: string) => {
@@ -96,8 +151,8 @@ export async function setup() {
     const r = await app.inject({ method: method as any, url, payload: payload as any, headers: auth ? { cookie: auth.cookie } : {} });
     return { status: r.statusCode, body: r.body ? JSON.parse(r.body) : null };
   };
-  const close = async () => { await services.ai.idle(); await app.close(); await sql.end(); };
-  return { sql, app, services, transport, provider, weather, admin, adminAuth, login, call, close };
+  const close = async () => { await services.ai.idle(); await services.phone.idle(); await app.close(); await sql.end(); };
+  return { sql, app, services, transport, provider, weather, twilio, admin, adminAuth, login, call, close };
 }
 
 export const settle = async (s: Awaited<ReturnType<typeof setup>>) => {

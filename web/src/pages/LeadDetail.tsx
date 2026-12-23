@@ -10,6 +10,9 @@ import { areaInfo, timeIn } from '../lib/areaCodes';
 import { useServerNow } from '../components/ClockStrip';
 import CopyText, { copyToClipboard } from '../components/CopyText';
 import SaveToContacts from '../components/SaveToContacts';
+import PhoneThread from '../phone/PhoneThread';
+import { usePhone, usePhoneChanges } from '../phone/PhoneProvider';
+import { Icon } from '../phone/icons';
 
 function CopyButton({ text }: { text: string }) {
   const [done, setDone] = useState(false);
@@ -47,6 +50,7 @@ export default function LeadDetail() {
   const { id } = useParams();
   const [search] = useSearchParams();
   const { projectId, setProjectId } = useSession();
+  const phone = usePhone();
   const [lead, setLead] = useState<Lead | null>(null);
   const [events, setEvents] = useState<LeadEvent[]>([]);
   const [todos, setTodos] = useState<Todo[]>([]);
@@ -61,6 +65,7 @@ export default function LeadDetail() {
     setLead(d.lead); setEvents(d.timeline); setTodos(d.todos ?? []); setMembers(d.members); setEmails(e.emails);
   }, [id]);
   useEffect(() => { load().catch((e) => setError(e.message)); }, [load]);
+  usePhoneChanges((e) => { if (e.projectId === lead?.project_id) load().catch(() => {}); });
   useEffect(() => { if (lead && lead.project_id !== projectId) setProjectId(lead.project_id); }, [lead?.project_id]);
 
   const patch = async (p: Record<string, unknown>) => {
@@ -93,6 +98,7 @@ export default function LeadDetail() {
           <option value="">Unassigned</option>
           {members.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
         </select>
+        {lead.phone && phone.phone?.numbers.some((n) => n.mine) && <button className="btn ph-call" onClick={() => phone.call(lead.phone!)}><Icon name="phone" size={15} />Call</button>}
         <button className={`btn${lead.answered_phone_at ? ' on' : ''}`} onClick={() => patch({ answered_phone: !lead.answered_phone_at })}
           title={lead.answered_phone_at ? `Marked ${when(lead.answered_phone_at)}. Click to unmark.` : 'Mark that the customer picked up the phone'}>
           {lead.answered_phone_at ? '📞 Answered the phone' : 'Answered the phone?'}
@@ -104,7 +110,7 @@ export default function LeadDetail() {
       <div className="tabs">
         {(['overview', 'email', 'phone'] as Tab[]).map((t) => (
           <button key={t} className={tab === t ? 'on' : ''} onClick={() => setTab(t)}>
-            {t === 'overview' ? 'Overview' : t === 'email' ? `Email${emails.length ? ` (${emails.length})` : ''}` : 'Phone'}
+            {t === 'overview' ? 'Overview' : t === 'email' ? `Email${emails.length ? ` (${emails.length})` : ''}` : 'Calls and texts'}
           </button>
         ))}
       </div>
@@ -112,7 +118,7 @@ export default function LeadDetail() {
       <div className="lead-grid">
         <div style={{ display: 'flex', flexDirection: 'column', gap: 18, minWidth: 0 }}>
           {tab === 'phone' ? (
-            <div className="card muted">Calls and texts come in the next phase.</div>
+            <LeadPhone lead={lead} />
           ) : (
             <>
               {tab === 'email' ? <Conversation lead={lead} emails={emails} members={members} onChanged={load} /> : (
@@ -178,6 +184,19 @@ export default function LeadDetail() {
       </div>
     </>
   );
+}
+
+/** The lead's calls and texts, the same conversation as on the Calls page. */
+function LeadPhone({ lead }: { lead: Lead }) {
+  const [thread, setThread] = useState('');
+  const [err, setErr] = useState('');
+  useEffect(() => {
+    setThread(''); setErr('');
+    if (lead.phone) api<{ id: string }>('POST', '/api/phone/threads', { projectId: lead.project_id, phone: lead.phone }).then((r) => setThread(r.id)).catch((e) => setErr((e as Error).message));
+  }, [lead.project_id, lead.phone]);
+  if (!lead.phone) return <div className="card muted">Add a phone number to this lead to call or text them.</div>;
+  if (err) return <div className="err">{err}</div>;
+  return thread ? <PhoneThread id={thread} inLead /> : null;
 }
 
 /** The lead's name; click it to change the first and last name. Enter saves, Escape cancels. */

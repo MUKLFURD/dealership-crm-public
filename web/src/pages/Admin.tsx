@@ -8,9 +8,10 @@ import HelperSettings from '../components/HelperSettings';
 import Contacts from './Contacts';
 import CarLibrary from './CarLibrary';
 import Workspaces from './Workspaces';
+import PhoneAdmin from '../phone/PhoneAdmin';
 
 const TABS = [
-  ['users', 'Members'], ['contacts', 'Contacts'], ['library', 'Car library'], ['workspaces', 'Workspaces'],
+  ['users', 'Members'], ['phone', 'Phone numbers'], ['contacts', 'Contacts'], ['library', 'Car library'], ['workspaces', 'Workspaces'],
   ['metrics', 'Metrics'], ['ai', 'AI settings'], ['helper', 'AI helper'], ['templates', 'Default templates'],
 ] as const;
 
@@ -29,6 +30,7 @@ export default function Admin() {
         ))}
       </div>
       {tab === 'users' && <UsersTab />}
+      {tab === 'phone' && <PhoneAdmin />}
       {tab === 'contacts' && <Contacts inAdmin />}
       {tab === 'library' && <CarLibrary inAdmin />}
       {tab === 'workspaces' && <Workspaces />}

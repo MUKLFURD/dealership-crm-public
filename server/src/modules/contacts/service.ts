@@ -51,6 +51,14 @@ export class ContactsService {
     return (await this.sql<Contact[]>`select * from contacts where id = ${id}`)[0] ?? null;
   }
 
+  /** The contact for each of these phones (10 digits), for naming callers. */
+  async byPhones(projectId: string, phones: string[]): Promise<Map<string, Contact>> {
+    if (!phones.length) return new Map();
+    const rows = await this.sql<Contact[]>`select distinct on (phone) * from contacts
+      where project_id = ${projectId} and phone in ${this.sql(phones)} order by phone, updated_at desc`;
+    return new Map(rows.map((c) => [c.phone!, c]));
+  }
+
   /** A contact in the project with this email or phone, so a lead isn't saved twice. */
   async findMatch(projectId: string, email: string | null | undefined, phone: string | null | undefined): Promise<Contact | null> {
     const e = normalizeEmail(email);
