@@ -25,7 +25,7 @@ async function office(agent: object = { mode: 'always' }) {
   await admin('POST', `/api/projects/${project}/cars`, { year: 2019, make: 'Honda', model: 'Civic', price: 18900, mileage: 41000 });
   const u = await s.services.core.createUser({ email: 'rosa@test.com', name: 'Rosa', password: 'person-password-1', role: 'user', workspaceId: (await s.services.core.workspaces())[0].id });
   await s.services.core.addMember(project, u.id);
-  const c = (await admin('POST', '/api/phone/connections', { kind: 'sip', label: 'Provider', server: 'sip.provider.example', username: '5125550111', password: 'x' })).body.connection;
+  const c = (await admin('POST', '/api/phone/connections', { kind: 'sip', label: 'Provider', server: 'sip.provider.example', username: '5125550111', domain: 'sip.provider.example', password: 'x' })).body.connection;
   const number = (await admin('POST', `/api/phone/connections/${c.id}/numbers`, { from: 'sip', phone: '512 555 0111', label: 'Main line', projectId: project, userIds: [u.id] })).body.number.id as string;
   await admin('PUT', '/api/phone/agents-key', { apiKey: 'sk-calls' });
   const id = (await admin('POST', '/api/phone/agents', { name: 'Mia' })).body.agent.id as string;
