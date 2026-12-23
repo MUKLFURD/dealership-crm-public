@@ -138,6 +138,19 @@ describe('notes typed in the leads list', () => {
     expect((await s.call(s.adminAuth, 'PATCH', `/api/leads/${lead.id}/notes/999999`, { text: 'x' })).status).toBe(404);
   });
 
+  it('adds a comment typed in the list to the lead timeline, and the list shows the newest one', async () => {
+    const { p, lead } = await projectWithLead();
+    const list = async () => (await s.call(s.adminAuth, 'GET', `/api/leads?projectId=${p.id}`)).body.leads[0];
+    await s.call(s.adminAuth, 'POST', `/api/leads/${lead.id}/notes`, { text: 'From the lead page' });
+    expect((await list()).last_comment).toMatchObject({ text: 'From the lead page' });
+    await s.call(s.adminAuth, 'PATCH', `/api/leads/${lead.id}`, { comment: 'From the list' });
+    await s.call(s.adminAuth, 'PATCH', `/api/leads/${lead.id}`, { comment: 'From the list' }); // same text again adds nothing
+    await s.call(s.adminAuth, 'PATCH', `/api/leads/${lead.id}`, { comment: '  ' }); // empty adds nothing
+    expect((await list()).last_comment).toMatchObject({ text: 'From the list' });
+    const notes = (await s.call(s.adminAuth, 'GET', `/api/leads/${lead.id}`)).body.timeline.filter((e: any) => e.kind === 'note').map((e: any) => e.body.text);
+    expect(notes.sort()).toEqual(['From the lead page', 'From the list']);
+  });
+
   it('ticks Sent on the first email, lets users change it, and lets them correct the message', async () => {
     const { p, lead } = await projectWithLead();
     expect(lead.email_sent_at).toBeNull();

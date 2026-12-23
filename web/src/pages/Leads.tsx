@@ -25,7 +25,7 @@ const COLS = [
   { key: 'from', label: 'From', w: 80 },
   { key: 'status', label: 'Status', w: 104 },
   { key: 'sent', label: 'Sent', w: 56, title: 'Ticked when the first email goes out. Click to change.' },
-  { key: 'comment', label: 'Comment', w: 120, edit: true },
+  { key: 'comment', label: 'Comment', w: 120, edit: true, title: 'The newest comment on the lead. Type here to add a comment; it shows on the lead page too.' },
   { key: 'day1', label: 'Day 1', w: 120, edit: true },
   { key: 'day2', label: 'Day 2', w: 120, edit: true },
   { key: 'day3', label: 'Day 3', w: 120, edit: true },
@@ -115,6 +115,11 @@ export default function Leads() {
     const { lead: updated } = await api('PATCH', `/api/leads/${lead.id}`, body);
     patchLocal(lead.id, { ...local, email_sent_at: updated.email_sent_at,
       day1_note_at: updated.day1_note_at, day2_note_at: updated.day2_note_at, day3_note_at: updated.day3_note_at });
+  };
+  /** The Comment cell is the lead's newest comment: what you type there is added to the lead's comments. */
+  const addComment = async (lead: Lead, text: string) => {
+    const { event } = await api('POST', `/api/leads/${lead.id}/notes`, { text });
+    patchLocal(lead.id, { last_comment: { id: event.id, text: event.body.text, at: event.created_at, by: user.name } });
   };
   const dismissReturning = async (lead: Lead) => {
     setError(''); patchLocal(lead.id, { returned_at: null });
@@ -230,8 +235,9 @@ export default function Leads() {
                   <td className="sent-c" onClick={(e) => e.stopPropagation()}>
                     <input type="checkbox" className="sent-box" checked={!!l.email_sent_at} aria-label={`First email sent to ${fullName(l)}`}
                       title={l.email_sent_at ? `Sent ${when(l.email_sent_at)}` : 'Not sent yet'} onChange={(e) => toggleSent(l, e.target.checked)} /></td>
-                  <td className="cell-ed"><NoteCell value={l.comment ?? ''} label={`Comment for ${fullName(l)}`} placeholder="Add comment"
-                    save={(v) => saveField(l, { comment: v }, { comment: v })} /></td>
+                  <td className="cell-ed" title={l.last_comment ? `${l.last_comment.by ? `${l.last_comment.by}, ` : ''}${when(l.last_comment.at)}. Type to add a new comment; all comments are on the lead page.` : 'Type to add a comment; it shows on the lead page too.'}>
+                    <NoteCell value={l.last_comment?.text ?? ''} label={`Comment for ${fullName(l)}`} placeholder="Add comment" keepOnEmpty
+                      save={(v) => addComment(l, v)} /></td>
                   {DAYS.map(([key, field, at], i) => (
                     <td key={key} className="cell-ed day">
                       {l[at] && <div className="day-d" title={new Date(l[at]!).toLocaleString()}>{postedDay(l[at]!)}</div>}
