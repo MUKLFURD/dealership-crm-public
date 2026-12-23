@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { api, fullName, get, when, type Email, type Lead, type Member, type ScheduledEmail } from '../api';
 import DraftPanel from './DraftPanel';
+import EmailText from './EmailText';
+import { snippetOf } from '../lib/quoted';
 import { fmtWhen, textToHtml } from './EmailComposer';
 
 export const Icon = ({ d }: { d: string }) => (
@@ -116,7 +118,7 @@ export default function Conversation({ lead, emails, members, onChanged, compose
               <button className="ib" title="Delete this email" aria-label="Delete this email" onClick={() => deleteOne(m)}><Icon d={ICONS.trash} /></button>
             </div>
           </div>
-          <pre className="msg-body">{m.text_body}</pre>
+          <EmailText text={m.text_body} subject={m.subject} />
           {files?.[m.id]}
         </div>
       );
@@ -124,7 +126,7 @@ export default function Conversation({ lead, emails, members, onChanged, compose
     return (
       <button key={m.id} className={`msg-row ${m.direction}${i > unreadFrom && m.direction === 'in' ? ' unread' : ''}`} onClick={() => toggle(m.id)}>
         <b>{m.direction === 'out' ? 'me' : lead.first_name || who(m)}</b>
-        <span className="snip">{m.text_body.replace(/\s+/g, ' ').slice(0, 300)}</span>
+        <span className="snip">{snippetOf(m.text_body, m.subject)}</span>
         <span className="d">{new Date(m.created_at).toLocaleDateString([], { month: 'short', day: 'numeric' })}</span>
       </button>
     );
