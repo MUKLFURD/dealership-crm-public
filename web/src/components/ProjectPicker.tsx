@@ -1,11 +1,12 @@
+import type { WorkspaceRef } from '../api';
 import { useSession } from '../session';
 
 /** One list for both: projects grouped under their workspace. Only the general admin sees more than one workspace. */
-export default function ProjectPicker({ onProject }: { onProject: (id: string) => void }) {
-  const { user, workspace, workspaces, projects, projectId, openWorkspace } = useSession();
+export default function ProjectPicker({ workspaces, onProject }: { workspaces: WorkspaceRef[]; onProject: (id: string) => void }) {
+  const { user, workspace, projects, projectId, openWorkspace } = useSession();
   // the open workspace's own project list is the freshest
   const groups = user.general
-    ? workspaces.map((w) => (w.id === workspace.id ? { ...w, projects } : w))
+    ? workspaces.map((w) => (w.id === workspace.id ? { ...w, projects } : { ...w, projects: w.projects ?? [] }))
     : [{ ...workspace, projects }];
   const pick = (value: string) => {
     const [workspaceId, project] = value.split('/');

@@ -32,8 +32,8 @@ export interface User { id: string; email: string; name: string; title: string; 
   general: boolean;
 }
 export interface ProjectRef { id: string; name: string }
-export interface WorkspaceRef { id: string; name: string }
-export interface WorkspaceWithProjects extends WorkspaceRef { projects: ProjectRef[] }
+/** projects: only in the general admin's list of every workspace. */
+export interface WorkspaceRef { id: string; name: string; projects?: ProjectRef[] }
 /** Tells the project bar at the top to load again after its details were saved. */
 export const projectInfoChanged = () => window.dispatchEvent(new Event('crm:project-info-changed'));
 export type LeadStatus = 'new' | 'working' | 'potential' | 'deal' | 'sold' | 'lost';

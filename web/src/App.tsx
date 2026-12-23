@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { NavLink, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
-import { api, ApiError, get, setShownWorkspace, syncClock, type ProjectRef, type User, type WorkspaceRef, type WorkspaceWithProjects } from './api';
+import { api, ApiError, get, setShownWorkspace, syncClock, type ProjectRef, type User, type WorkspaceRef } from './api';
 import { SessionContext } from './session';
 import Login from './pages/Login';
 import Leads from './pages/Leads';
@@ -21,7 +21,7 @@ import NotInLeads, { notInLeadsCount } from './pages/NotInLeads';
 import Contacts from './pages/Contacts';
 import Workspaces from './pages/Workspaces';
 
-interface Me { user: User; projects: ProjectRef[]; workspace: WorkspaceRef; workspaces: WorkspaceWithProjects[] }
+interface Me { user: User; projects: ProjectRef[]; workspace: WorkspaceRef; workspaces: WorkspaceRef[] }
 /** Each workspace remembers its own last project in this browser. */
 const projectKey = (workspaceId: string) => `crm_project_${workspaceId}`;
 
@@ -95,7 +95,7 @@ export default function App() {
 
   if (state === 'loading') return null;
   if (!state) return <Login onDone={reload} />;
-  const { user, projects, workspace } = state;
+  const { user, projects, workspace, workspaces } = state;
   const projectId = projects.find((p) => p.id === chosen)?.id ?? projects[0]?.id ?? null;
 
   const logout = async () => { await api('POST', '/api/auth/logout'); setShownWorkspace(null); setState(null); };
@@ -124,7 +124,7 @@ export default function App() {
         <aside className="side">
           <div className="brand"><div className="logo">D</div>Dealership CRM<div className="grow" />
             <button className="side-close" onClick={toggleSide} title="Hide menu" aria-label="Hide menu">«</button></div>
-          <ProjectPicker onProject={switchProject} />
+          <ProjectPicker workspaces={workspaces} onProject={switchProject} />
           <nav className="nav">
             <NavLink to="/leads">Leads</NavLink>
             <NavLink to="/mail">Mail{queued > 0 && <span className="nav-badge nav-badge-blue">{queued}</span>}</NavLink>
