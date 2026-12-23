@@ -21,6 +21,7 @@ import NotInLeads, { notInLeadsCount } from './pages/NotInLeads';
 import Contacts from './pages/Contacts';
 import Calls, { callsWaiting } from './pages/Calls';
 import { PhoneProvider } from './phone/PhoneProvider';
+import { pageName } from './lib/pageName';
 
 interface Me { user: User; projects: ProjectRef[]; workspace: WorkspaceRef; workspaces: WorkspaceRef[] }
 /** Each workspace remembers its own last project in this browser. */
@@ -69,6 +70,8 @@ export default function App() {
   const [sideHidden, setSideHidden] = useState(() => localStorage.getItem('crm_side_hidden') === '1');
   const toggleSide = () => setSideHidden((h) => { localStorage.setItem('crm_side_hidden', h ? '0' : '1'); return !h; });
   const signedIn = state !== 'loading' && !!state?.user;
+  // the browser tab says which page is open; signed out, it says the app's name
+  useEffect(() => { document.title = pageName(signedIn ? location.pathname : ''); }, [signedIn, location.pathname]);
   const pid = state && state !== 'loading' ? state.projects.find((p) => p.id === chosen)?.id ?? state.projects[0]?.id ?? null : null;
   useEffect(() => {
     if (!signedIn) return;
