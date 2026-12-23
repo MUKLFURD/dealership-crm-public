@@ -20,6 +20,7 @@ export interface Workspace { id: string; name: string; created_at: Date }
 export interface Project {
   id: string; workspace_id: string; name: string; dealership: string; website: string; address: string;
   phone: string; street: string; city: string; region: string; postal_code: string; country: string; disclaimer: string;
+  ceo_name: string; airport: string;
   intake_token: string; created_at: Date;
 }
 
@@ -134,6 +135,13 @@ export class CoreService {
         (select count(*)::int from projects p where p.workspace_id = w.id) as projects,
         (select count(*)::int from users u where u.workspace_id = w.id) as members,
         (select coalesce(array_agg(u.name order by u.name), '{}') from users u where u.workspace_id = w.id and u.role = 'admin') as admins
+      from workspaces w order by w.created_at, w.id`;
+  }
+
+  /** Every workspace with its projects, for the general admin's one list of both. */
+  async workspacesWithProjects(): Promise<{ id: string; name: string; projects: { id: string; name: string }[] }[]> {
+    return this.sql`select w.id, w.name,
+        coalesce((select json_agg(json_build_object('id', p.id, 'name', p.name) order by p.name) from projects p where p.workspace_id = w.id), '[]') as projects
       from workspaces w order by w.created_at, w.id`;
   }
 
@@ -292,7 +300,7 @@ export class CoreService {
   }
 }
 
-export const PROJECT_FIELDS = ['name', 'dealership', 'website', 'phone', 'street', 'city', 'region', 'postal_code', 'country', 'disclaimer', 'address'] as const;
+export const PROJECT_FIELDS = ['name', 'dealership', 'website', 'phone', 'street', 'city', 'region', 'postal_code', 'country', 'disclaimer', 'ceo_name', 'airport', 'address'] as const;
 export type ProjectInput = Partial<Record<(typeof PROJECT_FIELDS)[number], string>>;
 
 /** Only the given fields; when an address part changes, the one-line address follows it. */

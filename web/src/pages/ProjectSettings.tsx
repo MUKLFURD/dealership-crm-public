@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { api, get, type Member, type User } from '../api';
+import { api, get, projectInfoChanged, type Member, type User } from '../api';
+import { airportLabel, type Airport } from '../components/ProjectBar';
 import { useSession } from '../session';
 import TemplateEditor from '../components/TemplateEditor';
 import VariableHelp from '../components/VariableHelp';
@@ -346,7 +347,7 @@ function MailboxTab({ id }: { id: string }) {
     try {
       await api('PUT', `/api/projects/${id}/mailbox`, { ...m, smtp_port: Number(m.smtp_port), imap_port: Number(m.imap_port),
         smtp_pass: m.smtp_pass || undefined, imap_pass: m.imap_pass || undefined });
-      setMsg('Saved'); await load();
+      setMsg('Saved'); projectInfoChanged(); await load();
     } catch (e) { setErr((e as Error).message); }
   };
   const test = async () => {
@@ -389,7 +390,7 @@ function MailboxTab({ id }: { id: string }) {
 }
 
 const PROJECT_FIELDS: [string, string][] = [['name', 'Project name'], ['dealership', 'Dealership name'], ['phone', 'Dealership phone'], ['website', 'Website'],
-  ['street', 'Street address'], ['city', 'City'], ['region', 'State or region'], ['postal_code', 'Postal code'], ['country', 'Country'], ['disclaimer', 'Email disclaimer']];
+  ['street', 'Street address'], ['city', 'City'], ['region', 'State or region'], ['postal_code', 'Postal code'], ['country', 'Country'], ['ceo_name', 'CEO name'], ['airport', 'Closest airport'], ['disclaimer', 'Email disclaimer']];
 
 function GeneralTab({ project, members, reload }: { project: any; members: Member[]; reload: () => void }) {
   const { user, reload: reloadSession } = useSession();
@@ -399,10 +400,12 @@ function GeneralTab({ project, members, reload }: { project: any; members: Membe
   const [add, setAdd] = useState('');
   const [msg, setMsg] = useState(''); const [err, setErr] = useState('');
   const admin = user.role === 'admin';
+  const [closest, setClosest] = useState<Airport | null>(null);
+  useEffect(() => { get(`/api/projects/${project.id}/closest-airport`).then((r) => setClosest(r.airport)).catch(() => {}); }, [project.id, project.address]);
   useEffect(() => { if (admin) get('/api/users').then((r) => setUsers(r.users)); }, [admin]);
   const save = async () => {
     setMsg(''); setErr('');
-    try { await api('PATCH', `/api/projects/${project.id}`, p); setMsg('Saved'); reload(); reloadSession(); } catch (e) { setErr((e as Error).message); }
+    try { await api('PATCH', `/api/projects/${project.id}`, p); setMsg('Saved'); projectInfoChanged(); reload(); reloadSession(); } catch (e) { setErr((e as Error).message); }
   };
   const del = async () => {
     if (!confirm(`Delete project "${project.name}" with all its leads, emails and settings? This cannot be undone.`)) return;
@@ -414,7 +417,8 @@ function GeneralTab({ project, members, reload }: { project: any; members: Membe
         <h2 style={{ margin: 0 }}>Project details</h2>
         <div className="grid2">
           {PROJECT_FIELDS.filter(([k]) => k !== 'disclaimer').map(([k, label]) => (
-            <label key={k} className="f">{label}<input value={p[k]} onChange={(e) => setP({ ...p, [k]: e.target.value })} /></label>
+            <label key={k} className="f">{label}<input value={p[k]} placeholder={k !== 'airport' ? undefined : closest ? airportLabel(closest) : 'Found from the address when empty'}
+              onChange={(e) => setP({ ...p, [k]: e.target.value })} /></label>
           ))}
         </div>
         <label className="f">Email disclaimer<textarea rows={2} value={p.disclaimer} placeholder="Shown in small print under the signature, e.g. Prices exclude tax, title and fees."

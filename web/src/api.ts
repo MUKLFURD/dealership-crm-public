@@ -31,8 +31,11 @@ export interface User { id: string; email: string; name: string; title: string; 
   /** The admin over every workspace, who can switch between them. */
   general: boolean;
 }
-export interface WorkspaceRef { id: string; name: string }
 export interface ProjectRef { id: string; name: string }
+export interface WorkspaceRef { id: string; name: string }
+export interface WorkspaceWithProjects extends WorkspaceRef { projects: ProjectRef[] }
+/** Tells the project bar at the top to load again after its details were saved. */
+export const projectInfoChanged = () => window.dispatchEvent(new Event('crm:project-info-changed'));
 export type LeadStatus = 'new' | 'working' | 'potential' | 'deal' | 'sold' | 'lost';
 export interface Lead {
   id: string; project_id: string; first_name: string; last_name: string; email: string | null; phone: string | null;

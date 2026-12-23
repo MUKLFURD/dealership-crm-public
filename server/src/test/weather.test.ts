@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { setup } from './helpers.js';
+import { closestAirport } from '../shared/airports.js';
 import { describe as describeCode, placesFromAddress } from '../modules/weather/service.js';
 
 let s: Awaited<ReturnType<typeof setup>>;
@@ -40,6 +41,25 @@ describe('weather', () => {
     await s.call(s.adminAuth, 'POST', '/api/users', { email: 'u@test.com', name: 'u', password: 'user-password-1', role: 'user', projectIds: [] });
     const u = await s.login('u@test.com', 'user-password-1');
     expect((await s.call(u, 'GET', `/api/projects/${id}/weather`)).status).toBe(403);
+  });
+
+  it('finds the closest airport from the address, and keeps the one typed in the project', async () => {
+    const id = await project('One', '100 Glenstone Ave, Springfield, MO 65802');
+    const url = `/api/projects/${id}/closest-airport`;
+    expect((await s.call(s.adminAuth, 'GET', url)).body.airport).toMatchObject({ code: 'SGF' });
+    await s.call(s.adminAuth, 'PATCH', `/api/projects/${id}`, { address: '5 Main St, Springfield, IL' });
+    expect((await s.call(s.adminAuth, 'GET', url)).body.airport).toMatchObject({ code: 'SPI' });
+    const empty = await project('Two', '');
+    expect((await s.call(s.adminAuth, 'GET', `/api/projects/${empty}/closest-airport`)).body).toEqual({ airport: null });
+
+    await s.call(s.adminAuth, 'PATCH', `/api/projects/${id}`, { airport: "O'Hare (ORD)", ceo_name: 'Carla Ruiz' });
+    expect((await s.call(s.adminAuth, 'GET', `/api/projects/${id}`)).body.project).toMatchObject({ airport: "O'Hare (ORD)", ceo_name: 'Carla Ruiz' });
+  });
+
+  it('measures the closest airport in a straight line', () => {
+    expect(closestAirport(32.78, -96.8)).toMatchObject({ code: 'DAL' });
+    expect(closestAirport(33.45, -112.07)).toMatchObject({ code: 'PHX' });
+    expect(closestAirport(61.22, -149.9)).toMatchObject({ code: 'ANC' });
   });
 
   it('reads city and state from common address shapes', () => {
