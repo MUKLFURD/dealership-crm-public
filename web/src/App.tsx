@@ -17,11 +17,16 @@ import Helper from './pages/Helper';
 import CarLibrary from './pages/CarLibrary';
 import NotInLeads, { notInLeadsCount } from './pages/NotInLeads';
 import Contacts from './pages/Contacts';
-import Workspaces from './pages/Workspaces';
 
 interface Me { user: User; projects: ProjectRef[]; workspace: WorkspaceRef; workspaces: WorkspaceRef[] }
 /** Each workspace remembers its own last project in this browser. */
 const projectKey = (workspaceId: string) => `crm_project_${workspaceId}`;
+
+/** Links to the old addresses (such as "Add from library" in Project settings) land on the Admin tab. */
+function ToAdminTab({ tab }: { tab: string }) {
+  const { search } = useLocation();
+  return <Navigate to={`/admin/${tab}${search}`} replace />;
+}
 
 export default function App() {
   const [state, setState] = useState<Me | null | 'loading'>('loading');
@@ -94,6 +99,7 @@ export default function App() {
   if (state === 'loading') return null;
   if (!state) return <Login onDone={reload} />;
   const { user, projects, workspace, workspaces } = state;
+  const isAdmin = user.role === 'admin';
   const projectId = projects.find((p) => p.id === chosen)?.id ?? projects[0]?.id ?? null;
 
   const logout = async () => { await api('POST', '/api/auth/logout'); setShownWorkspace(null); setState(null); };
@@ -135,15 +141,15 @@ export default function App() {
           <nav className="nav">
             <NavLink to="/leads">Leads</NavLink>
             <NavLink to="/mail">Mail{queued > 0 && <span className="nav-badge nav-badge-blue">{queued}</span>}</NavLink>
-            <NavLink to="/not-in-leads">Not in leads{notInLeads > 0 && <span className="nav-badge">{notInLeads}</span>}</NavLink>
-            <NavLink to="/contacts">Contacts</NavLink>
             {projectId && <NavLink to={`/projects/${projectId}`}>Project settings</NavLink>}
-            <NavLink to="/library">Car library</NavLink>
-            <NavLink to="/projects" end>All projects</NavLink>
             <NavLink to="/helper">AI helper</NavLink>
+            <NavLink to="/not-in-leads">Not in leads{notInLeads > 0 && <span className="nav-badge">{notInLeads}</span>}</NavLink>
+            <NavLink to="/projects" end>All projects</NavLink>
             <NavLink to="/attention">Needs attention{attention > 0 && <span className="nav-badge">{attention}</span>}</NavLink>
-            {user.role === 'admin' && <NavLink to="/admin">Admin</NavLink>}
-            {user.general && <NavLink to="/workspaces">Workspaces</NavLink>}
+            {/* admins have these two as tabs in Admin; users have no Admin page, so they keep the links */}
+            {!isAdmin && <NavLink to="/contacts">Contacts</NavLink>}
+            {!isAdmin && <NavLink to="/library">Car library</NavLink>}
+            {isAdmin && <NavLink to="/admin">Admin</NavLink>}
           </nav>
           <div className="widgets">
             <MiniCalendar />
@@ -166,17 +172,17 @@ export default function App() {
             <Route path="/leads/:id" element={<LeadDetail />} />
             {/* Potential is a button on the leads page now */}
             <Route path="/potential" element={<Navigate to="/leads?show=potential" replace />} />
-            <Route path="/contacts" element={<Contacts />} />
+            <Route path="/contacts" element={isAdmin ? <ToAdminTab tab="contacts" /> : <Contacts />} />
             <Route path="/not-in-leads" element={<NotInLeads />} />
             <Route path="/mail" element={<Mail key={projectId} />} />
             <Route path="/send" element={<Navigate to="/mail" replace />} />
             <Route path="/projects" element={<Projects />} />
             <Route path="/projects/:id" element={<ProjectSettings />} />
-            <Route path="/library" element={<CarLibrary />} />
+            <Route path="/library" element={isAdmin ? <ToAdminTab tab="library" /> : <CarLibrary />} />
             <Route path="/helper" element={<Helper />} />
             <Route path="/helper/:chatId" element={<Helper />} />
-            {user.role === 'admin' && <Route path="/admin" element={<Admin />} />}
-            {user.general && <Route path="/workspaces" element={<Workspaces />} />}
+            {isAdmin && <Route path="/admin/:tab?" element={<Admin />} />}
+            {user.general && <Route path="/workspaces" element={<ToAdminTab tab="workspaces" />} />}
             <Route path="/attention" element={<Attention />} />
             <Route path="*" element={<div className="empty">Page not found</div>} />
           </Routes>

@@ -18,8 +18,10 @@ const libPhoto = (id: string) => `/api/library-photos/${id}`;
 const carName = (c: LibraryCar) => [c.year, c.make, c.model, c.trim].filter(Boolean).join(' ') || 'Unnamed car';
 const money = (v: string | null) => (v ? `$${Number(v).toLocaleString('en-US')}` : '');
 
-/** Every car ever added to a project, with its details and photos. Pick cars and assign them to a project. */
-export default function CarLibrary() {
+/** Every car ever added to a project, with its details and photos. Pick cars and assign them to a project.
+ *  A page of its own for users, a tab in Admin for admins. */
+export default function CarLibrary({ inAdmin = false }: { inAdmin?: boolean }) {
+  const Title = inAdmin ? 'h2' : 'h1';
   const { user, projects, projectId } = useSession();
   const [search] = useSearchParams();
   const [cars, setCars] = useState<LibraryCar[] | null>(null);
@@ -69,7 +71,7 @@ export default function CarLibrary() {
   return (
     <>
       <div className="head">
-        <h1>Car library</h1>
+        <Title>Car library</Title>
         <span className="muted">{cars ? `${cars.length} car${cars.length === 1 ? '' : 's'}` : ''}</span>
         <div className="grow" />
         <input className="lib-search" placeholder="Search make, model, stock #, VIN…" value={q} onChange={(e) => setQ(e.target.value)} />

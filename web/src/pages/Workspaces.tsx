@@ -6,7 +6,7 @@ interface Workspace { id: string; name: string; projects: number; members: numbe
 const EMPTY = { name: '', withAdmin: true, adminName: '', email: '', password: '' };
 const count = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
-/** Every workspace, for the general admin: make one with its local admin, open, rename or delete. */
+/** Admin tab with every workspace, for the general admin: make one with its local admin, open, rename or delete. */
 export default function Workspaces() {
   const { workspace, openWorkspace, reload } = useSession();
   const [list, setList] = useState<Workspace[] | null>(null);
@@ -37,7 +37,7 @@ export default function Workspaces() {
   return (
     <>
       <div className="head">
-        <h1>Workspaces</h1><div className="grow" />
+        <h2>Workspaces</h2><div className="grow" />
         {!form && <button className="btn primary" onClick={() => setForm(EMPTY)}>New workspace</button>}
       </div>
       <div className="muted">Each workspace has its own projects, leads, members, car library, templates and AI settings. Only you can see more than one.</div>
