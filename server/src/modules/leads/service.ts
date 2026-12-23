@@ -116,7 +116,7 @@ export class LeadsService {
         order by e.created_at desc, e.id desc limit 1)) as message,
       (select count(*)::int from lead_todos t where t.lead_id = leads.id and t.done_at is null) as open_todos,
       (select to_char(min(t.due_date), 'YYYY-MM-DD') from lead_todos t where t.lead_id = leads.id and t.done_at is null) as next_due,
-      -- newest comment written on the lead page, for the list's Last comment column
+      -- newest comment on the lead (from the lead page or the list), for the list's Comment column
       (select jsonb_build_object('id', e.id, 'text', e.body->>'text', 'at', e.created_at, 'by', u.name)
         from lead_events e left join users u on u.id = e.user_id
         where e.lead_id = leads.id and e.kind = 'note' order by e.created_at desc, e.id desc limit 1) as last_comment
@@ -319,6 +319,13 @@ export class LeadsService {
     if (patch.is_spam !== undefined && patch.is_spam !== lead.is_spam) {
       await this.addEvent(id, 'spam', { isSpam: patch.is_spam }, by.id);
       await this.events.emit('lead.spam_changed', { leadId: id, projectId: lead.project_id, isSpam: patch.is_spam });
+    }
+    // The list's Comment cell is the lead's newest comment: typing there adds a comment to the lead's timeline.
+    const comment = patch.comment?.trim();
+    if (comment) {
+      const [last] = await this.sql<{ text: string }[]>`
+        select body->>'text' as text from lead_events where lead_id = ${id} and kind = 'note' order by created_at desc, id desc limit 1`;
+      if (last?.text !== comment) await this.addEvent(id, 'note', { text: comment }, by.id);
     }
     return updated;
   }
