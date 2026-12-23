@@ -59,7 +59,6 @@ export default function AddLead({ projectId, onClose }: { projectId: string; onC
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
     setErr('');
-    if (!f.first_name.trim()) return setErr('Add a first name.');
     if (!f.email.trim() && !f.phone.trim()) return setErr('Add an email or a phone number.');
     setBusy(true);
     try {
@@ -80,8 +79,8 @@ export default function AddLead({ projectId, onClose }: { projectId: string; onC
         </div>
       </div>
       <div className="grid2">
-        <label className="f">First name<input value={f.first_name} onChange={set('first_name')} autoFocus /></label>
-        <label className="f">Last name<input value={f.last_name} onChange={set('last_name')} /></label>
+        <label className="f">First name (optional)<input value={f.first_name} onChange={set('first_name')} autoFocus /></label>
+        <label className="f">Last name (optional)<input value={f.last_name} onChange={set('last_name')} /></label>
         <label className="f">Phone<input value={f.phone} onChange={set('phone')} placeholder="(214) 555-0100" /></label>
         <label className="f">Email<input type="email" value={f.email} onChange={set('email')} placeholder="name@example.com" /></label>
         <VehiclePick projectId={projectId} value={f.vehicle_interest} onChange={(v) => setF((x) => ({ ...x, vehicle_interest: v }))} />
