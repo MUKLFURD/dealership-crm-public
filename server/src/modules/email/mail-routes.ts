@@ -44,7 +44,7 @@ export function mailRoutes(app: FastifyInstance, mail: MailService, email: Email
   });
   app.patch('/api/projects/:id/mail/thread', async (req) => {
     const { id } = await access(req);
-    const b = parse(addrQuery.extend({ starred: z.boolean().optional(), archived: z.boolean().optional(), unread: z.boolean().optional() }), req.body);
+    const b = parse(addrQuery.extend({ starred: z.boolean().optional(), pinned: z.boolean().optional(), archived: z.boolean().optional(), unread: z.boolean().optional() }), req.body);
     await mail.setThread(id, b.addr, b);
     return { ok: true };
   });

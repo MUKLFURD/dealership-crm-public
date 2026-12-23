@@ -9,7 +9,7 @@ export default function PersonMail({ projectId, thread, onChanged, onGone }: {
   projectId: string; thread: MailThread; onChanged: () => void; /** Archived or deleted: close it. */ onGone: () => void;
 }) {
   const nav = useNavigate();
-  const [data, setData] = useState<{ messages: MailMessage[]; starred: boolean; unmatchedEmailId: string | null } | null>(null);
+  const [data, setData] = useState<{ messages: MailMessage[]; starred: boolean; pinned: boolean; unmatchedEmailId: string | null } | null>(null);
   const [err, setErr] = useState('');
   const url = `/api/projects/${projectId}/mail/thread`;
   const load = useCallback(() => get(`${url}?addr=${encodeURIComponent(thread.addr)}`).then(setData, (e) => setErr(e.message)), [url, thread.addr]);
@@ -47,6 +47,7 @@ export default function PersonMail({ projectId, thread, onChanged, onGone }: {
         {data?.unmatchedEmailId && <button className="btn small" onClick={makeLead}>Make lead</button>}
         <button className="btn small" onClick={async () => { if (await mark({ archived: !thread.archived })) onGone(); }}>{thread.archived ? 'Unarchive' : 'Archive'}</button>
         <button className="btn small" onClick={async () => { if (await mark({ starred: !data?.starred })) { load(); onChanged(); } }}>{data?.starred ? '★ Starred' : '☆ Star'}</button>
+        <button className="btn small" onClick={async () => { if (await mark({ pinned: !data?.pinned })) { load(); onChanged(); } }}>{data?.pinned ? 'Unpin' : 'Pin'}</button>
         <button className="btn small" onClick={async () => { if (await mark({ unread: true })) onGone(); }}>Mark unread</button>
         <button className="btn small danger" onClick={remove}>Delete</button>
       </div>

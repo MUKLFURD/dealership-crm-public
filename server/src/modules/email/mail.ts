@@ -12,7 +12,7 @@ export type MailView = 'inbox' | 'sent' | 'starred' | 'archived';
 /** One conversation in the Mail list: everything with one lead, or with one address that is not a lead. */
 export interface MailThread {
   key: string; lead_id: string | null; addr: string; name: string; subject: string; snippet: string;
-  direction: 'in' | 'out'; last_at: Date; count: number; has_files: boolean; unread: boolean; starred: boolean; archived: boolean;
+  direction: 'in' | 'out'; last_at: Date; count: number; has_files: boolean; unread: boolean; starred: boolean; pinned: boolean; archived: boolean;
 }
 export interface MailMessage {
   id: string; direction: 'in' | 'out'; message_id: string | null; from_name: string; from_addr: string; to_addrs: string;
@@ -135,19 +135,19 @@ export class MailService {
       ), x as (
         select t.*, coalesce(nullif(trim(concat_ws(' ', l.first_name, l.last_name)), ''), t.from_name, t.addr) as name, l.assigned_to,
           case when t.lead_id is not null then l.email_unread else t.copy_unread end as unread,
-          coalesce(l.email_starred, mt.starred, false) as starred,
+          coalesce(l.email_starred, mt.starred, false) as starred, coalesce(l.email_pinned, mt.pinned, false) as pinned,
           case when t.lead_id is not null then l.email_archived_at is not null
             else mt.archived_at is not null and (t.last_in_saved is null or t.last_in_saved <= mt.archived_at) end as archived
         from t left join leads l on l.id = t.lead_id
         left join mail_threads mt on t.lead_id is null and mt.project_id = ${projectId} and mt.addr = t.addr
       )
       select key, lead_id, addr, name, last->>'subject' as subject, regexp_replace(last->>'snippet', '\\s+', ' ', 'g') as snippet,
-        last->>'direction' as direction, last_at, count, has_files, unread, starred, archived
+        last->>'direction' as direction, last_at, count, has_files, unread, starred, pinned, archived
       from x
       where ${{ inbox: sql`has_in and not archived`, sent: sql`has_out`, starred: sql`starred`, archived: sql`archived` }[f.view]}
         ${like ? sql`and (hit or name ilike ${like})` : sql``}
         ${f.mineFor ? sql`and assigned_to = ${f.mineFor}` : sql``}
-      order by last_at desc, key limit ${f.limit + 1}`;
+      order by pinned desc, last_at desc, key limit ${f.limit + 1}`;
     return { threads: rows.slice(0, f.limit), more: rows.length > f.limit };
   }
 
@@ -162,15 +162,15 @@ export class MailService {
   }
 
   async thread(projectId: string, addr: string) {
-    const [flags] = await this.sql<{ starred: boolean; archived_at: Date | null }[]>`
-      select starred, archived_at from mail_threads where project_id = ${projectId} and addr = ${addr.toLowerCase()}`;
+    const [flags] = await this.sql<{ starred: boolean; pinned: boolean }[]>`
+      select starred, pinned from mail_threads where project_id = ${projectId} and addr = ${addr.toLowerCase()}`;
     const messages = await this.messages(projectId, addr);
     // still under "Not in leads": a lead can be made from it
     const [un] = await this.sql<{ id: string }[]>`select e.id from emails e join mailbox_messages m
         on m.project_id = e.project_id and m.message_id = e.message_id
       where m.project_id = ${projectId} and m.addr = ${addr.toLowerCase()} and e.lead_id is null and e.direction = 'in' and e.reviewed_at is null
       order by e.created_at desc limit 1`;
-    return { messages, starred: flags?.starred ?? false, unmatchedEmailId: un?.id ?? null };
+    return { messages, starred: flags?.starred ?? false, pinned: flags?.pinned ?? false, unmatchedEmailId: un?.id ?? null };
   }
 
   /** Files that came with the emails on a lead, by the id of the email they belong to. */
@@ -180,14 +180,14 @@ export class MailService {
       where e.lead_id = ${leadId} and e.direction = 'in' and m.uid is not null and jsonb_array_length(m.files) > 0`;
   }
 
-  // ---- marks, for people who are not leads ----
-  async setThread(projectId: string, addrIn: string, f: { starred?: boolean; archived?: boolean; unread?: boolean }) {
+  // ---- marks (a lead's are set through its conversation), for people who are not leads ----
+  async setThread(projectId: string, addrIn: string, f: { starred?: boolean; pinned?: boolean; archived?: boolean; unread?: boolean }) {
     const addr = addrIn.toLowerCase();
     const sql = this.sql;
-    if (f.starred !== undefined || f.archived !== undefined) {
-      await sql`insert into mail_threads (project_id, addr, starred, archived_at)
-        values (${projectId}, ${addr}, ${f.starred ?? false}, ${f.archived ? sql`now()` : null})
-        on conflict (project_id, addr) do update set starred = ${f.starred ?? sql`mail_threads.starred`},
+    if (f.starred !== undefined || f.pinned !== undefined || f.archived !== undefined) {
+      await sql`insert into mail_threads (project_id, addr, starred, pinned, archived_at)
+        values (${projectId}, ${addr}, ${f.starred ?? false}, ${f.pinned ?? false}, ${f.archived ? sql`now()` : null})
+        on conflict (project_id, addr) do update set starred = ${f.starred ?? sql`mail_threads.starred`}, pinned = ${f.pinned ?? sql`mail_threads.pinned`},
           archived_at = ${f.archived === undefined ? sql`mail_threads.archived_at` : f.archived ? sql`now()` : null}`;
     }
     if (f.unread === false) await sql`update mailbox_messages set read_at = now() where project_id = ${projectId} and addr = ${addr} and read_at is null`;

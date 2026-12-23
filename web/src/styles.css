@@ -251,6 +251,18 @@ option.opt-deal { background: #ede9fe; } option.opt-sold { background: #fde68a; 
 .mail-file { display: inline-flex; gap: 6px; border: 1px solid var(--line2); border-radius: 8px; padding: 5px 10px; font-size: 13px; background: #fff; max-width: 100%; overflow-wrap: anywhere; }
 .msg-open .mail-files { margin-left: 42px; }
 @media (max-width: 1000px) { .mail-page { height: auto; min-height: 100vh; } .mail-panes { grid-template-columns: 1fr; } .mail-list { border-right: 0; border-bottom: 1px solid var(--line2); max-height: 420px; } }
+.mail-row { position: relative; }
+.mail-row:hover .queue-item:not(.on) { background: #f3f4f6; }
+.mail-quick { position: absolute; top: 6px; right: 8px; display: flex; gap: 4px; opacity: 0; pointer-events: none; }
+.mail-row:hover .mail-quick, .mail-row:focus-within .mail-quick:focus-within { opacity: 1; pointer-events: auto; }
+.mail-quick button { position: relative; width: 30px; height: 26px; display: grid; place-items: center; padding: 0; border: 1px solid var(--line2); border-radius: 7px; background: #fff; color: #4b5563; cursor: pointer; }
+.mail-quick button:hover, .mail-quick button.on { color: var(--blue); border-color: #93c5fd; }
+.mail-quick svg { width: 15px; height: 15px; }
+.mail-quick button:hover::after, .mail-quick button:focus-visible::after { content: attr(data-tip); position: absolute; top: calc(100% + 4px); right: 0; z-index: 5; background: #111827; color: #fff; font-size: 11px; padding: 3px 7px; border-radius: 5px; white-space: nowrap; pointer-events: none; }
+.mail-pin svg { width: 13px; height: 13px; margin-right: 3px; vertical-align: -2px; color: var(--blue); }
+@media (hover: hover) { .mail-row:hover .ml > .d { visibility: hidden; } }
+/* touch screens have no hover: the buttons get their own line */
+@media (hover: none) { .mail-quick { position: static; opacity: 1; pointer-events: auto; padding: 6px 12px; border-bottom: 1px solid #f0f1f3; } .mail-quick button { width: 44px; height: 34px; } .mail-list .mail-row .queue-item { border-bottom: 0; padding-bottom: 0; } }
 .mail-page a.btn { display: inline-flex; align-items: center; }
 
 /* Email editor */

@@ -16,7 +16,7 @@ Mail page (`mail.ts`, `mail-routes.ts`): a copy of the project's Inbox and Sent 
 - The copy is only for reading. `emails` still drives leads, AI drafts, Replies and metrics, so copying old mail never touches a lead.
 - `sync()` runs on its own timer every `IMAP_POLL_SECONDS`: new mail first, then older mail, newest first, 200 emails a round.
 - The list is one row per person: a lead (their `emails` plus copied mail with their address), or an address that is not a lead.
-  An email that is in both shows once (by Message-ID). Star, archive and read marks stay in the CRM; the mailbox is not changed.
+  An email that is in both shows once (by Message-ID). Pinned conversations come first. Pin, star, archive and read marks stay in the CRM; the mailbox is not changed.
 - Files are not stored. `GET /api/mail/:id/files/:n` fetches one from the mailbox, always as a download.
 - `POST /api/projects/:id/mail` writes to anyone. To a lead it goes through `sendToLead()`, like any other email to them.
 

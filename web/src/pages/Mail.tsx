@@ -5,7 +5,7 @@ import { useSession } from '../session';
 import { areaInfo, timeIn } from '../lib/areaCodes';
 import { useServerNow } from '../components/ClockStrip';
 import EmailComposer from '../components/EmailComposer';
-import Conversation from '../components/Conversation';
+import Conversation, { Icon, ICONS } from '../components/Conversation';
 import MailMessages, { MailFiles } from '../components/MailMessages';
 import MailComposer from '../components/MailComposer';
 import PersonMail from '../components/PersonMail';
@@ -20,6 +20,9 @@ const keyOf = (x: Item) => `${x.lead.id}:${x.draft?.id ?? ''}:${x.lastIn?.id ?? 
 
 type View = 'inbox' | 'replies' | 'sent' | 'starred' | 'archived';
 const VIEWS: [View, string][] = [['inbox', 'Inbox'], ['replies', 'Replies'], ['sent', 'Sent'], ['starred', 'Starred'], ['archived', 'Archived']];
+
+/** What the quick buttons on a row need to know. */
+type RowTarget = Pick<MailThread, 'lead_id' | 'addr' | 'name' | 'unread' | 'pinned' | 'archived'>;
 
 /**
  * The project's mail. On top, new leads with an AI first email to send. Under them the whole mailbox: every
@@ -108,6 +111,21 @@ export default function Mail() {
     try { await api('POST', `/api/projects/${projectId}/mail/check`); refresh(); }
     catch (e) { setErr((e as Error).message); } finally { setCheckingMail(false); }
   };
+  /** The quick buttons on a row of the list. The same marks as in the open conversation. */
+  const act = async (t: RowTarget, what: 'archived' | 'pinned' | 'unread' | 'delete') => {
+    if (what === 'delete' && !window.confirm(`Delete the emails with ${t.name} from the CRM? They stay in your mailbox.`)) return;
+    const url = t.lead_id ? `/api/leads/${t.lead_id}/${what === 'delete' ? 'emails' : 'conversation'}` : `/api/projects/${projectId}/mail/thread`;
+    setErr('');
+    try {
+      if (what === 'delete') await api('DELETE', t.lead_id ? url : `${url}?addr=${encodeURIComponent(t.addr)}`);
+      else await api('PATCH', url, { ...(t.lead_id ? {} : { addr: t.addr }), [what]: !t[what] });
+    } catch (e) { setErr((e as Error).message); return; }
+    const isOpen = t.lead_id ? leadRef.current === t.lead_id : openRef.current !== 'new' && openRef.current?.key === t.addr;
+    // gone from the list, or put back as unread: close it. Otherwise whatever is open stays as it is
+    if (isOpen && (what === 'delete' || what === 'archived' || (what === 'unread' && !t.unread))) return close();
+    if (isOpen && t.lead_id) loadLead(t.lead_id).catch(() => {});
+    refresh();
+  };
   const openQueue = (x: Item) => { setOpen(null); setSel(keyOf(x)); setErr(''); };
   const openThread = (t: MailThread) => {
     // waiting for an answer or a first email: open it with the AI's draft
@@ -178,18 +196,35 @@ export default function Mail() {
     </button>
   );
 
+  const quick = (t: RowTarget) => {
+    const b = (what: Parameters<typeof act>[1], label: string, icon: string, on = false) => (
+      <button className={on ? 'on' : ''} aria-label={`${label}: ${t.name}`} data-tip={label} onClick={() => act(t, what)}><Icon d={icon} /></button>
+    );
+    return (
+      <div className="mail-quick">
+        {b('archived', t.archived ? 'Unarchive' : 'Archive', ICONS.archive)}
+        {b('delete', 'Delete', ICONS.trash)}
+        {b('unread', t.unread ? 'Mark read' : 'Mark unread', t.unread ? ICONS.mailOpen : ICONS.mail)}
+        {b('pinned', t.pinned ? 'Unpin' : 'Pin', ICONS.pin, t.pinned)}
+      </div>
+    );
+  };
+  const replyRow = (x: { r: Item; k: number }) => (
+    <div key={keyOf(x.r)} className="mail-row">{entry(x)}
+      {quick({ lead_id: x.r.lead.id, addr: x.r.lead.email ?? '', name: fullName(x.r.lead), unread: x.r.lead.email_unread, pinned: x.r.lead.email_pinned, archived: false })}</div>
+  );
   const waitingFor = new Map((items ?? []).map((x) => [x.lead.id, x]));
   const row = (t: MailThread) => {
     const w = t.lead_id ? waitingFor.get(t.lead_id) : undefined;
     const on = t.lead_id ? t.lead_id === leadId : thread?.key === t.key;
     return (
-      <button key={t.key} className={`queue-item${on ? ' on' : ''}${t.unread ? ' unread' : ''}`} onClick={() => openThread(t)}>
-        <div className="ml"><span className="t">{t.starred && <span className="lead-flag star">★</span>}{t.name}{t.count > 1 && <span className="muted"> {t.count}</span>}</span>
+      <div key={t.key} className="mail-row"><button className={`queue-item${on ? ' on' : ''}${t.unread ? ' unread' : ''}`} onClick={() => openThread(t)}>
+        <div className="ml"><span className="t">{t.starred && <span className="lead-flag star">★</span>}{t.pinned && <span className="mail-pin" title="Pinned"><Icon d={ICONS.pin} /></span>}{t.name}{t.count > 1 && <span className="muted"> {t.count}</span>}</span>
           {t.has_files && <span className="d">📎</span>}<span className="d">{when(t.last_at)}</span></div>
         <div className="ml sub"><span className="t">{t.subject || '(no subject)'}</span>
           {w?.section === 'reply' && <span className="mail-tag">{w.draft ? 'AI reply ready' : 'Needs a reply'}</span>}</div>
         <div className="ml snip"><span className="t">{t.direction === 'out' ? 'You: ' : ''}{t.snippet}</span></div>
-      </button>
+      </button>{quick(t)}</div>
     );
   };
   const files = Object.fromEntries((extra?.files ?? []).map((f) => [f.email_id, <MailFiles key={f.id} id={f.id} files={f.files} />]));
@@ -228,7 +263,7 @@ export default function Mail() {
             </div>
           </div>
           <div className="mail-rows">
-            {view === 'replies' ? (replies.length ? replies.map(entry) : <div className="empty">No one is waiting for a reply.</div>) : (
+            {view === 'replies' ? (replies.length ? replies.map(replyRow) : <div className="empty">No one is waiting for a reply.</div>) : (
               <>
                 {threads?.map(row)}
                 {threads?.length === 0 && <div className="empty">{q ? 'Nothing found.' : 'No emails here.'}</div>}
