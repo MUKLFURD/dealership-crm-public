@@ -1,24 +1,37 @@
 import { useEffect, useState } from 'react';
+import { Navigate, useNavigate, useParams } from 'react-router-dom';
 import { api, get, type User } from '../api';
 import { useSession } from '../session';
 import TemplateEditor from '../components/TemplateEditor';
 import Metrics from '../components/Metrics';
 import HelperSettings from '../components/HelperSettings';
+import Contacts from './Contacts';
+import CarLibrary from './CarLibrary';
+import Workspaces from './Workspaces';
 
-type Tab = 'users' | 'metrics' | 'ai' | 'helper' | 'templates';
+const TABS = [
+  ['users', 'Members'], ['contacts', 'Contacts'], ['library', 'Car library'], ['workspaces', 'Workspaces'],
+  ['metrics', 'Metrics'], ['ai', 'AI settings'], ['helper', 'AI helper'], ['templates', 'Default templates'],
+] as const;
 
 export default function Admin() {
-  const [tab, setTab] = useState<Tab>('users');
-  const { workspace } = useSession();
+  const { user, workspace } = useSession();
+  const { tab = 'users' } = useParams();
+  const navigate = useNavigate();
+  const tabs = TABS.filter(([t]) => t !== 'workspaces' || user.general);
+  if (!tabs.some(([t]) => t === tab)) return <Navigate to="/admin" replace />;
   return (
     <>
       <div className="head"><h1>Admin</h1><span className="muted">{workspace.name}</span></div>
       <div className="tabs">
-        {([['users', 'Members'], ['metrics', 'Metrics'], ['ai', 'AI settings'], ['helper', 'AI helper'], ['templates', 'Default templates']] as [Tab, string][]).map(([t, l]) => (
-          <button key={t} className={tab === t ? 'on' : ''} onClick={() => setTab(t)}>{l}</button>
+        {tabs.map(([t, l]) => (
+          <button key={t} className={tab === t ? 'on' : ''} onClick={() => navigate(t === 'users' ? '/admin' : `/admin/${t}`)}>{l}</button>
         ))}
       </div>
       {tab === 'users' && <UsersTab />}
+      {tab === 'contacts' && <Contacts inAdmin />}
+      {tab === 'library' && <CarLibrary inAdmin />}
+      {tab === 'workspaces' && <Workspaces />}
       {tab === 'metrics' && <Metrics />}
       {tab === 'ai' && <AiTab />}
       {tab === 'helper' && <HelperSettings />}

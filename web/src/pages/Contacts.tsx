@@ -99,7 +99,9 @@ function ContactCard({ contact, onChanged, onRemoved }: { contact: Contact; onCh
   );
 }
 
-export default function Contacts() {
+/** A page of its own for users, a tab in Admin for admins. */
+export default function Contacts({ inAdmin = false }: { inAdmin?: boolean }) {
+  const Title = inAdmin ? 'h2' : 'h1';
   const { projects, projectId } = useSession();
   const projectName = projects.find((p) => p.id === projectId)?.name ?? '';
   const [contacts, setContacts] = useState<Contact[] | null>(null);
@@ -120,7 +122,7 @@ export default function Contacts() {
   return (
     <>
       <div className="head">
-        <h1>Contacts</h1><span className="muted">{projectName}</span>
+        <Title>Contacts</Title><span className="muted">{projectName}</span>
         <div className="grow" />
         <input type="search" placeholder="Search contacts" value={q} onChange={(e) => setQ(e.target.value)} style={{ width: 280 }} />
         {!adding && <button className="btn primary" onClick={() => setAdding(true)}>Add contact</button>}
