@@ -1,6 +1,52 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { api, type Lead } from '../api';
+import { api, get, type Lead } from '../api';
+
+interface Car { id: string; year: number | null; make: string; model: string; trim: string; color: string; stock_number: string; available: boolean }
+const OTHER = 'other';
+const carName = (c: Car) => [c.year, c.make, c.model, c.trim].filter(Boolean).join(' ');
+
+/** The car as saved on the lead. Cars with the same name also get their color, or stock number when the color is the same too. */
+function carLabel(c: Car, cars: Car[]): string {
+  const same = cars.filter((x) => x.id !== c.id && carName(x) === carName(c));
+  if (!same.length) return carName(c);
+  const extra = c.color && !same.some((x) => x.color.toLowerCase() === c.color.toLowerCase()) ? c.color : c.stock_number || c.color;
+  return extra ? `${carName(c)} (${extra})` : carName(c);
+}
+
+/** Picks one of the project's cars, or "Other" to type one that isn't on the list. Without cars it's a plain text box. */
+function VehiclePick({ projectId, value, onChange }: { projectId: string; value: string; onChange: (v: string) => void }) {
+  const [cars, setCars] = useState<Car[] | null>(null);
+  const [picked, setPicked] = useState('');
+  useEffect(() => {
+    let live = true;
+    setCars(null); setPicked(''); onChange('');
+    get<{ cars: Car[] }>(`/api/projects/${projectId}/cars`).then((r) => live && setCars(r.cars.filter(carName)), () => live && setCars([]));
+    return () => { live = false; };
+  }, [projectId]);
+
+  const typed = <input value={value} onChange={(e) => onChange(e.target.value)} placeholder="2021 Toyota RAV4" aria-label="Vehicle" autoFocus={picked === OTHER} />;
+  if (cars && !cars.length) return <label className="f">Vehicle{typed}</label>;
+  const options = (list: Car[]) => list.map((c) => <option key={c.id} value={c.id}>{carLabel(c, cars!)}</option>);
+  const sold = cars?.filter((c) => !c.available) ?? [];
+  const pick = (id: string) => {
+    const car = cars?.find((c) => c.id === id);
+    setPicked(id);
+    onChange(car ? carLabel(car, cars!) : '');
+  };
+  return (
+    <div className="vehicle-pick">
+      <label className="f">Vehicle
+        <select value={picked} disabled={!cars} onChange={(e) => pick(e.target.value)}>
+          <option value="">{cars ? 'Choose a car' : 'Loading cars…'}</option>
+          {options(cars?.filter((c) => c.available) ?? [])}
+          {sold.length > 0 && <optgroup label="Sold">{options(sold)}</optgroup>}
+          <option value={OTHER}>Other (type it in)</option>
+        </select></label>
+      {picked === OTHER && typed}
+    </div>
+  );
+}
 
 /** Form to add a lead by hand, from an email or a phone call. Opens the lead when saved. */
 export default function AddLead({ projectId, onClose }: { projectId: string; onClose: () => void }) {
@@ -38,7 +84,7 @@ export default function AddLead({ projectId, onClose }: { projectId: string; onC
         <label className="f">Last name<input value={f.last_name} onChange={set('last_name')} /></label>
         <label className="f">Phone<input value={f.phone} onChange={set('phone')} placeholder="(214) 555-0100" /></label>
         <label className="f">Email<input type="email" value={f.email} onChange={set('email')} placeholder="name@example.com" /></label>
-        <label className="f">Vehicle<input value={f.vehicle_interest} onChange={set('vehicle_interest')} placeholder="2021 Toyota RAV4" /></label>
+        <VehiclePick projectId={projectId} value={f.vehicle_interest} onChange={(v) => setF((x) => ({ ...x, vehicle_interest: v }))} />
         <label className="f">Destination ZIP<input value={f.postal_code} onChange={set('postal_code')} /></label>
       </div>
       <label className="f">{f.channel === 'call' ? 'What they said on the call' : 'Their email'}
