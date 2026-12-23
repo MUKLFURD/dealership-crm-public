@@ -122,15 +122,16 @@ function ConnectForm({ kind, old, close, done }: { kind: 'twilio' | 'sip'; old?:
         </>
       ) : (
         <>
-          <div className="muted">The same fields as an account in MicroSIP, so you can copy them from there. The CRM signs in to your provider with them. The password is stored encrypted.</div>
-          <div className="grid2">
-            <label className="f">Account name<input value={f.label} onChange={set('label')} placeholder="My provider" maxLength={60} /></label>
-            <label className="f">SIP server<input value={sip.server} onChange={put('server')} placeholder="sip.provider.com" autoCapitalize="none" spellCheck={false} required /></label>
-            <label className="f">SIP proxy<input value={sip.proxy} onChange={put('proxy')} placeholder="If your provider gave you one" autoCapitalize="none" spellCheck={false} /></label>
-            <label className="f">Username<input value={sip.username} onChange={put('username')} autoCapitalize="none" spellCheck={false} autoComplete="off" required /></label>
-            <label className="f">Domain<input value={sip.domain} onChange={put('domain')} placeholder="Same as the SIP server" autoCapitalize="none" spellCheck={false} /></label>
-            <label className="f">Login<input value={sip.login} onChange={put('login')} placeholder="Same as the username" autoCapitalize="none" spellCheck={false} autoComplete="off" /></label>
-            <label className="f">{old ? 'New password (leave empty to keep the one saved)' : 'Password'}<input type="password" autoComplete="new-password" value={sip.password} onChange={put('password')} required={!old} /></label>
+          <div className="muted">The same as the account in MicroSIP: type here what you have there. The password is stored encrypted.</div>
+          <div className="pa-sip">
+            <label>Account name<input value={f.label} onChange={set('label')} maxLength={60} /></label>
+            <label>SIP server<input value={sip.server} onChange={put('server')} onBlur={() => { if (!sip.domain) setSip({ ...sip, domain: sip.server.trim() }); }} autoCapitalize="none" spellCheck={false} /></label>
+            <label>SIP proxy<input value={sip.proxy} onChange={put('proxy')} autoCapitalize="none" spellCheck={false} /></label>
+            <label>Username*<input value={sip.username} onChange={put('username')} autoCapitalize="none" spellCheck={false} autoComplete="off" required /></label>
+            <label>Domain*<input value={sip.domain} onChange={put('domain')} autoCapitalize="none" spellCheck={false} aria-describedby="sip-domain" required /></label>
+            <div className="muted" id="sip-domain">An IP address or a name from your provider. If they gave you only a SIP server, it is the same.</div>
+            <label>Login<input value={sip.login} onChange={put('login')} placeholder="Same as the username" autoCapitalize="none" spellCheck={false} autoComplete="off" /></label>
+            <label>Password<input type="password" autoComplete="new-password" value={sip.password} onChange={put('password')} placeholder={old ? 'Unchanged' : ''} /></label>
           </div>
           <details className="pa-more"><summary>More options</summary>
             <div className="grid2">
@@ -152,7 +153,8 @@ function AddNumber({ c, how, people, close, done }: { c: Connection; how: 'have'
   const [area, setArea] = useState('');
   const [found, setFound] = useState<{ price: { amount: string; currency: string } | null; numbers: { phone: string; city: string }[] } | null>(null);
   const [pick, setPick] = useState('');
-  const [f, setF] = useState({ label: '', projectId: projectId ?? '', userIds: [] as string[], phone: '' });
+  // at many providers the SIP username is the phone number
+  const [f, setF] = useState({ label: '', projectId: projectId ?? '', userIds: [] as string[], phone: how === 'sip' && /^\+?1?\d{10}$/.test(c.sip?.username ?? '') ? c.sip!.username : '' });
   const [busy, setBusy] = useState(''); const [err, setErr] = useState('');
   const loadHave = () => get<{ numbers: TwilioNumber[] }>(`/api/phone/connections/${c.id}/numbers`).then((r) => setHave(r.numbers)).catch((e) => setErr((e as Error).message));
   useEffect(() => { if (how === 'have') loadHave(); }, []);

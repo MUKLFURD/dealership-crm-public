@@ -9,7 +9,7 @@ beforeEach(async () => { pbx = new FakePbx(); await rm(pbx.dir, { recursive: tru
 afterEach(async () => { await s.close(); });
 
 const CHASE = '+15125550142';
-const ACCOUNT = { kind: 'sip', label: 'My provider', server: 'sip.provider.example', username: '5125550111', login: 'acme-login', password: 'sip-pass' };
+const ACCOUNT = { kind: 'sip', label: 'My provider', server: 'sip.provider.example', username: '5125550111', domain: 'sip.provider.example', login: 'acme-login', password: 'sip-pass' };
 
 async function office() {
   const project = (await s.call(s.adminAuth, 'POST', '/api/projects', { name: 'Wilson', dealership: 'Wilson Motor Co' })).body.project.id as string;
@@ -50,7 +50,7 @@ describe('SIP accounts', () => {
     expect(made.registration).toMatchObject({ server_uri: 'sip:sip.provider.example', client_uri: 'sip:5125550111@sip.provider.example', contact_user: '5125550111', transport: 'udp' });
     const all = await s.call(s.adminAuth, 'GET', '/api/phone/connections');
     expect(JSON.stringify(all.body)).not.toContain('sip-pass');
-    expect(all.body.connections[0]).toMatchObject({ status: { ok: true }, sip: { server: 'sip.provider.example', proxy: '', username: '5125550111', domain: '', login: 'acme-login', transport: 'udp', dialAs: '1' } });
+    expect(all.body.connections[0]).toMatchObject({ status: { ok: true }, sip: { server: 'sip.provider.example', proxy: '', username: '5125550111', domain: 'sip.provider.example', login: 'acme-login', transport: 'udp', dialAs: '1' } });
     expect(JSON.stringify(await s.sql`select * from phone_connections`)).not.toContain('sip-pass');
 
     // a wrong password is saved and told; the next edit without a password keeps the last one
@@ -62,8 +62,11 @@ describe('SIP accounts', () => {
     expect((await s.call(s.adminAuth, 'PATCH', url, { sip: { ...sip, proxy: 'proxy.provider.example;hide', domain: '203.0.113.5', transport: 'tcp' } })).body.connection.status.ok).toBe(true);
     expect(pbx.made(o.account)).toMatchObject({ auth: { password: 'other' }, registration: { client_uri: 'sip:5125550111@203.0.113.5', outbound_proxy: 'sip:proxy.provider.example;transport=tcp;lr' } });
 
-    for (const bad of [{ server: 'wss://sip.provider.example/ws' }, { username: 'me@there' }, { server: 'a b' }, { password: '' }, { proxy: 'x"y' }]) expect((await s.call(s.adminAuth, 'POST', '/api/phone/connections', { ...ACCOUNT, ...bad })).status).toBe(400);
+    for (const bad of [{ server: 'wss://sip.provider.example/ws' }, { username: 'me@there' }, { server: 'a b' }, { domain: '' }, { proxy: 'x"y' }]) expect((await s.call(s.adminAuth, 'POST', '/api/phone/connections', { ...ACCOUNT, ...bad })).status).toBe(400);
     expect((await s.call(o.jacob.auth, 'POST', '/api/phone/connections', ACCOUNT)).status).toBe(403);
+    // MicroSIP only needs a username and a domain
+    const least = (await s.call(s.adminAuth, 'POST', '/api/phone/connections', { kind: 'sip', username: '1001', domain: '203.0.113.5' })).body.connection;
+    expect(least).toMatchObject({ label: '203.0.113.5', status: { ok: true }, sip: { server: '203.0.113.5', domain: '203.0.113.5' } });
     await s.call(s.adminAuth, 'DELETE', url);
     expect(pbx.made(o.account)).toEqual({});
   });

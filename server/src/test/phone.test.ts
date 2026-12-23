@@ -142,7 +142,7 @@ describe('phone connections and numbers', () => {
     const o = await office();
     expect((await s.call(o.jacob.auth, 'GET', '/api/phone/connections')).status).toBe(403);
     // without a phone system on the server SIP accounts can be saved, but say that they do not work
-    const c = await s.call(s.adminAuth, 'POST', '/api/phone/connections', { kind: 'sip', server: 'sip.provider.example', username: '1001', password: 'sip-pass' });
+    const c = await s.call(s.adminAuth, 'POST', '/api/phone/connections', { kind: 'sip', domain: 'sip.provider.example', username: '1001', password: 'sip-pass' });
     expect(c.body.connection.status).toMatchObject({ ok: false });
     const w = await s.call(s.adminAuth, 'POST', '/api/workspaces', { name: 'Second' });
     await s.call(s.adminAuth, 'POST', `/api/workspaces/${w.body.workspace.id}/open`);
