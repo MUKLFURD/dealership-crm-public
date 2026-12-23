@@ -10,7 +10,7 @@ const str = (n: number) => z.string().max(n).optional();
 const projectBody = z.object({
   name: z.string().min(1).max(200), dealership: str(200), website: str(300), address: str(500),
   phone: str(40), street: str(200), city: str(100), region: str(100), postal_code: str(20), country: str(100),
-  disclaimer: str(3000),
+  disclaimer: str(3000), ceo_name: str(200), airport: str(200),
 });
 
 export function coreRoutes(app: FastifyInstance, core: CoreService, opts: { secureCookies: boolean; publicUrl: string }) {
@@ -56,7 +56,7 @@ export function coreRoutes(app: FastifyInstance, core: CoreService, opts: { secu
       user, projects: projects.map((p) => ({ id: p.id, name: p.name })),
       workspace: { id: workspace!.id, name: workspace!.name },
       // only the general admin can switch, and only they learn which other workspaces exist
-      workspaces: user.general ? (await core.workspaces()).map((w) => ({ id: w.id, name: w.name })) : [],
+      workspaces: user.general ? await core.workspacesWithProjects() : [],
     };
   });
 

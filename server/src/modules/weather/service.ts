@@ -1,5 +1,6 @@
 import type { Sql } from '../../db.js';
 import { badRequest } from '../../shared/errors.js';
+import { closestAirport } from '../../shared/airports.js';
 
 export type Fetch = (url: string) => Promise<{ ok: boolean; status: number; json(): Promise<any> }>;
 
@@ -102,6 +103,12 @@ export class WeatherService {
     if (!hit) throw new Error(`not found: ${query}`);
     const state = ABBR[String(hit.admin1 ?? '').toLowerCase()] ?? String(hit.admin1 ?? '');
     return { query, label: state ? `${hit.name}, ${state}` : hit.name, state, lat: hit.latitude, lon: hit.longitude };
+  }
+
+  /** The airport closest to the project's city. Null when there is no address, or it can't be found. */
+  async airport(projectId: string): Promise<{ code: string; name: string; miles: number } | null> {
+    const loc = await this.location(projectId);
+    return loc && closestAirport(loc.lat, loc.lon);
   }
 
   async current(projectId: string): Promise<WeatherResult> {

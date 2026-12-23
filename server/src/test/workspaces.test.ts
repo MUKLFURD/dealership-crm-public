@@ -95,6 +95,8 @@ describe('switching', () => {
     expect(me.projects).toEqual([]);
     expect(me.workspaces.map((w: any) => w.name)).toEqual(['Main', 'North']);
     await s.call(s.adminAuth, 'POST', '/api/projects', { name: 'North project' });
+    me = (await s.call(s.adminAuth, 'GET', '/api/me')).body;
+    expect(me.workspaces.map((w: any) => [w.name, w.projects.map((p: any) => p.name)])).toEqual([['Main', ['Main project']], ['North', ['North project']]]);
     // another login (a phone, say) keeps its own open workspace
     const phone = await s.login('admin@test.com', 'admin-password-1');
     me = (await s.call(phone, 'GET', '/api/me')).body;
@@ -132,7 +134,7 @@ describe('nothing crosses between workspaces', () => {
       ['GET', P], ['PATCH', P, { name: 'x' }], ['DELETE', P],
       ['PUT', `${P}/members/${own.p.id}`, {}], ['DELETE', `${P}/members/${uma.id}`],
       ['GET', `${P}/mailbox`], ['PUT', `${P}/mailbox`, mailbox('h@test.com')], ['POST', `${P}/mailbox/test`], ['POST', `${P}/mailbox/check`],
-      ['GET', `${P}/unmatched-emails`], ['GET', `${P}/inquiries?view=all`], ['GET', `${P}/weather`],
+      ['GET', `${P}/unmatched-emails`], ['GET', `${P}/inquiries?view=all`], ['GET', `${P}/weather`], ['GET', `${P}/closest-airport`],
       ['GET', `${P}/templates`], ['POST', `${P}/templates`, { name: 'x', body: 'x' }], ['POST', `${P}/templates/restore-defaults`],
       ['GET', `${P}/policies`], ['PUT', `${P}/policies`, { shipping: 'x' }], ['GET', `${P}/signature`],
       ['PUT', `${P}/signature`, { style: 'simple' }], ['POST', `${P}/signature/preview`, { style: 'simple' }],

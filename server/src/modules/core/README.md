@@ -8,6 +8,7 @@ Workspaces: each has its own projects (and so leads, emails, contacts, cars), me
 - Per-workspace settings: `getWorkspaceSetting` / `setWorkspaceSetting`. `crm_settings` is only for things about the whole CRM.
 - The web app sends the workspace it is showing as `X-Workspace`; if the general admin switched in another tab, the server answers 409 `workspace_changed`.
 - `test/workspaces.test.ts` tries every address with another workspace's ids. Add new routes there.
+- `projects.ceo_name` and `projects.airport` are for the project bar on top of every page. An empty airport shows the closest one to the address (weather module, `/closest-airport`); the bar's agent and email come from the project's mailbox.
 - Public interface: `CoreService` in `service.ts`.
 - Other modules ask core "can this user see this project?" (`assertProjectAccess`) and never read these tables directly.
 - Events: emits `workspace.created`, `project.created`, `project.deleted`.

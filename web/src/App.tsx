@@ -8,6 +8,8 @@ import LeadDetail from './pages/LeadDetail';
 import Projects from './pages/Projects';
 import ProjectSettings from './pages/ProjectSettings';
 import Admin from './pages/Admin';
+import ProjectBar from './components/ProjectBar';
+import ProjectPicker from './components/ProjectPicker';
 import ClockStrip from './components/ClockStrip';
 import WeatherWidget from './components/WeatherWidget';
 import MiniCalendar from './components/MiniCalendar';
@@ -98,7 +100,11 @@ export default function App() {
 
   const logout = async () => { await api('POST', '/api/auth/logout'); setShownWorkspace(null); setState(null); };
   /** Starts the app fresh in the other workspace, so nothing from this one stays on screen. */
-  const openWorkspace = async (id: string) => { await api('POST', `/api/workspaces/${id}/open`); window.location.assign('/leads'); };
+  const openWorkspace = async (id: string, withProject?: string) => {
+    await api('POST', `/api/workspaces/${id}/open`);
+    if (withProject) localStorage.setItem(projectKey(id), withProject);
+    window.location.assign('/leads');
+  };
   const stayHere = async () => { await api('POST', `/api/workspaces/${workspace.id}/open`); setMovedAway(false); };
 
   return (
@@ -113,25 +119,12 @@ export default function App() {
           </div>
         </div>
       )}
-      <div className={`shell${sideHidden ? ' side-hidden' : ''}`}>
+      <div className={`shell${sideHidden ? ' side-hidden' : ''}${projectId ? ' with-bar' : ''}`}>
         {sideHidden && <button className="side-open" onClick={toggleSide} title="Show menu" aria-label="Show menu">☰</button>}
         <aside className="side">
           <div className="brand"><div className="logo">D</div>Dealership CRM<div className="grow" />
             <button className="side-close" onClick={toggleSide} title="Hide menu" aria-label="Hide menu">«</button></div>
-          {user.general ? (
-            <label className="f" style={{ padding: '0 6px', fontSize: 12 }}>Workspace
-              <select value={workspace.id} onChange={(e) => openWorkspace(e.target.value)}>
-                {workspaces.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
-              </select>
-            </label>
-          ) : <div className="muted" style={{ padding: '0 6px' }}>{workspace.name}</div>}
-          {projects.length > 0 && (
-            <label className="f" style={{ padding: '0 6px', fontSize: 12 }}>Project
-              <select value={projectId ?? ''} onChange={(e) => switchProject(e.target.value)}>
-                {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-              </select>
-            </label>
-          )}
+          <ProjectPicker workspaces={workspaces} onProject={switchProject} />
           <nav className="nav">
             <NavLink to="/leads">Leads</NavLink>
             <NavLink to="/mail">Mail{queued > 0 && <span className="nav-badge nav-badge-blue">{queued}</span>}</NavLink>
@@ -159,6 +152,8 @@ export default function App() {
             <button className="btn small" onClick={logout}>Log out</button>
           </div>
         </aside>
+        <div className="content">
+        {projectId && <ProjectBar key={projectId} projectId={projectId} />}
         <main className="main">
           <Routes>
             <Route path="/" element={<Navigate to="/leads" replace />} />
@@ -181,6 +176,7 @@ export default function App() {
             <Route path="*" element={<div className="empty">Page not found</div>} />
           </Routes>
         </main>
+        </div>
       </div>
     </SessionContext.Provider>
   );
