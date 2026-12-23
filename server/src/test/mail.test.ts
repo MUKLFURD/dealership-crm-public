@@ -106,6 +106,23 @@ describe('mail', () => {
     expect(await list()).toEqual([]);
   });
 
+  it('pinned conversations stay on top, for leads and for other people', async () => {
+    const id = await lead('maria@x.com');
+    s.transport.folders.inbox = [msg(1, 'new@x.com', own, 'Newest'), msg(2, 'bank@lender.com', own, 'Rates'), msg(3, 'maria@x.com', own, 'Oldest')];
+    await s.services.mail.sync(p.id);
+    const order = async () => (await list()).map((t) => t.addr);
+    expect(await order()).toEqual(['new@x.com', 'bank@lender.com', 'maria@x.com']);
+    const pin = (pinned: boolean) => s.call(s.adminAuth, 'PATCH', `/api/projects/${p.id}/mail/thread`, { addr: 'bank@lender.com', pinned });
+    await pin(true);
+    await s.call(s.adminAuth, 'PATCH', `/api/leads/${id}/conversation`, { pinned: true });
+    expect(await order()).toEqual(['bank@lender.com', 'maria@x.com', 'new@x.com']);
+    // other marks leave the pin alone
+    await s.call(s.adminAuth, 'PATCH', `/api/projects/${p.id}/mail/thread`, { addr: 'bank@lender.com', starred: true });
+    expect((await list())[0]).toMatchObject({ addr: 'bank@lender.com', pinned: true, starred: true });
+    await pin(false);
+    expect(await order()).toEqual(['maria@x.com', 'new@x.com', 'bank@lender.com']);
+  });
+
   it('writes to anyone; an email to a lead goes on the lead', async () => {
     const id = await lead('maria@x.com');
     s.transport.folders.inbox = [msg(1, 'bank@lender.com', own, 'Rates')];

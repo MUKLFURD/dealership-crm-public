@@ -3,15 +3,16 @@ import { api, fullName, get, when, type Email, type Lead, type Member, type Sche
 import DraftPanel from './DraftPanel';
 import { fmtWhen, textToHtml } from './EmailComposer';
 
-const Icon = ({ d }: { d: string }) => (
+export const Icon = ({ d }: { d: string }) => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={d} /></svg>
 );
-const ICONS = {
+export const ICONS = {
   archive: 'M3 4h18v5H3zM5 9v11h14V9M10 13h4',
   trash: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13',
   star: 'M12 3l2.8 5.7 6.2.9-4.5 4.4 1 6.2L12 17.3 6.5 20.2l1-6.2L3 9.6l6.2-.9z',
   pin: 'M9 3h6l-1 6 4 4H6l4-4zM12 13v8',
   mail: 'M3 5h18v14H3zM3 7l9 6 9-6',
+  mailOpen: 'M3 10l9-6 9 6v10H3zM3 10l9 6 9-6',
   reply: 'M9 14L4 9l5-5M4 9h10a6 6 0 0 1 6 6v4',
   clock: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7v5l3 2',
 };
@@ -46,7 +47,7 @@ export default function Conversation({ lead, emails, members, onChanged, compose
   const [scheduled, setScheduled] = useState<ScheduledEmail[]>([]);
   const [restore, setRestore] = useState<{ key: number; subject: string; html: string } | null>(null);
   const [error, setError] = useState('');
-  const markedRead = useRef(false);
+  const markedRead = useRef('');
 
   const loadScheduled = useCallback(() => get<{ scheduled: ScheduledEmail[] }>(`/api/leads/${lead.id}/scheduled`)
     .then((r) => setScheduled(r.scheduled)).catch((e) => setError(e.message)), [lead.id]);
@@ -55,8 +56,10 @@ export default function Conversation({ lead, emails, members, onChanged, compose
   useEffect(() => { if (latest) setOpen((o) => (o.size ? o : new Set([latest.id]))); }, [latest?.id]);
   // looking at the conversation reads it (once; "Mark unread" afterwards sticks)
   useEffect(() => {
-    if (lead.email_unread && !markedRead.current) { markedRead.current = true; flags({ unread: false }); }
-  }, [lead.email_unread]);
+    if (markedRead.current === lead.id) return;
+    markedRead.current = lead.id;
+    if (lead.email_unread) flags({ unread: false });
+  }, [lead.id, lead.email_unread]);
 
   const run = async (f: () => Promise<unknown>) => {
     setError('');
