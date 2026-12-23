@@ -13,6 +13,8 @@ import { areaInfo } from '../../shared/areaCodes.js';
 import { identityOf, parsePhone, PhoneAccounts, showPhone, type OpenHours, type PhoneNumber } from './accounts.js';
 import { Greetings } from './greetings.js';
 import { LiveHub } from './live.js';
+import type { Pbx } from './pbx.js';
+import { isSip, outgoingSid, SipCalls } from './sip-calls.js';
 import { plainError, tag, text, twiml, TwilioError, type PhoneFetch } from './twilio.js';
 
 export type CallResult = 'person' | 'voicemail' | 'robot' | 'hangup' | 'no_answer' | 'answered' | 'missed' | 'left_voicemail';
@@ -20,7 +22,7 @@ export type CallResult = 'person' | 'voicemail' | 'robot' | 'hangup' | 'no_answe
 export const OUT_RESULTS = ['person', 'voicemail', 'robot', 'hangup', 'no_answer'] as const;
 export const IN_RESULTS = ['answered', 'missed', 'left_voicemail', 'robot', 'hangup'] as const;
 
-interface CallRow {
+export interface CallRow {
   id: string; thread_id: string; number_id: string | null; number_label: string; direction: 'in' | 'out'; user_id: string | null; claimed_at: Date | null;
   status: 'starting' | 'ringing' | 'active' | 'voicemail' | 'ended'; result: CallResult | null; result_by: string | null; machine: string | null;
   ended_by: 'us' | 'them' | null; note: string; steps: { at: number; t: string }[]; customer_sid: string | null; agent_sid: string | null; conference_sid: string | null;
@@ -49,7 +51,7 @@ const FILE_LIMIT = 5 * 1024 * 1024;
 export function decide(c: { direction: 'in' | 'out'; answered: boolean; seconds: number; machine: string | null; endedBy: 'us' | 'them' | null; voicemail: boolean; detects: boolean }): CallResult {
   if (c.direction === 'in') return c.answered ? 'answered' : c.voicemail ? 'left_voicemail' : 'missed';
   if (!c.answered) return 'no_answer';
-  if (c.machine === 'machine_end_beep' || c.machine === 'machine_end_silence') return 'voicemail';
+  if (['machine_end_beep', 'machine_end_silence', 'machine'].includes(c.machine ?? '')) return 'voicemail';
   if (c.machine === 'machine_start' || c.machine === 'machine_end_other' || c.machine === 'fax') return 'robot';
   if (c.endedBy !== 'us' && c.seconds <= HANGUP_SECONDS) return 'hangup';
   if (c.detects && c.machine === null && c.seconds >= PERSON_KNOWN_BY) return 'voicemail';
@@ -75,18 +77,20 @@ const names = (list: string[]) => (list.length < 2 ? list[0] ?? '' : `${list.sli
 /**
  * Calls and texts. Every Twilio call is a small conference room: the browser is one side, the customer the other.
  * That is what makes hold, a recording notice and moving a ringing caller to whoever answers possible.
- * SIP calls run in the browser alone, which reports here what happened.
+ * Calls on SIP accounts work the same way on our own phone system: see sip-calls.ts, which uses what is not private here.
  */
 export class PhoneService {
   readonly live = new LiveHub();
   readonly accounts: PhoneAccounts;
   readonly greetings: Greetings;
+  readonly sip: SipCalls;
   private running = new Set<Promise<unknown>>();
 
   constructor(private sql: Sql, box: SecretBox, private core: CoreService, private leads: LeadsService, private contacts: ContactsService,
-    o: { fetch: PhoneFetch; publicUrl: string; uploadDir: string; appSecret: string }, private log: (msg: string, err: unknown) => void = () => {}) {
+    o: { fetch: PhoneFetch; publicUrl: string; uploadDir: string; appSecret: string; pbx: Pbx | null }, private log: (msg: string, err: unknown) => void = () => {}) {
     this.accounts = new PhoneAccounts(sql, box, core, o.fetch, o.publicUrl);
     this.greetings = new Greetings(sql, async (id) => { const p = await core.getProject(id); return p?.dealership || p?.name || 'us'; }, o.uploadDir, o.publicUrl, o.appSecret);
+    this.sip = new SipCalls(sql, this, o.pbx, log);
   }
 
   /** Work that must not hold up an answer to Twilio, such as fetching a recording. */
@@ -94,7 +98,7 @@ export class PhoneService {
     const p = job().catch((e) => this.log(what, e)).finally(() => this.running.delete(p));
     this.running.add(p);
   }
-  async idle() { while (this.running.size) await Promise.all([...this.running]); }
+  async idle() { await this.sip.idle(); while (this.running.size) await Promise.all([...this.running]); }
 
   // ---- people ----
   async ringMe(userId: string): Promise<boolean> {
@@ -221,7 +225,7 @@ export class PhoneService {
   }
 
   // ---- calls: shared by both kinds ----
-  private async call(id: string): Promise<CallRow> {
+  async call(id: string): Promise<CallRow> {
     const [c] = await this.sql<CallRow[]>`select c.*, t.project_id, t.phone from phone_calls c join phone_threads t on t.id = c.thread_id where c.id = ${id}`;
     if (!c) throw notFound('Call not found');
     return c;
@@ -250,11 +254,11 @@ export class PhoneService {
     const [who, people] = await Promise.all([this.people(c.project_id, [c.phone]), this.userNames([c.user_id])]);
     return this.callView(c, who.get(c.phone)!, people);
   }
-  private async step(id: string, t: string) {
+  async step(id: string, t: string) {
     await this.sql`update phone_calls set steps = steps || jsonb_build_array(jsonb_build_object('at', greatest(0, round(extract(epoch from now() - started_at)))::int, 't', ${t}::text)) where id = ${id}`;
   }
   /** Tells the person on the call, and refreshes the conversation for everyone looking at it. */
-  private async callChanged(id: string) {
+  async callChanged(id: string) {
     const v = await this.viewCall(id);
     if (v.user_id) this.live.toUsers([v.user_id], 'call', v);
     await this.changed({ id: v.thread_id, project_id: v.project_id });
@@ -269,14 +273,15 @@ export class PhoneService {
     if (!phone) throw badRequest('Type the full phone number, such as (512) 555-0100');
     if (phone === n.phone) throw badRequest('This is the number you are calling from');
     const t = await this.threadFor(n.project_id!, phone);
-    const [c] = await this.sql<{ id: string }[]>`insert into phone_calls (thread_id, number_id, number_label, direction, user_id) values (${t.id}, ${n.id}, ${n.label}, 'out', ${user.id}) returning id`;
+    const id = randomUUID(), connect = await this.connectInfo(user, n, id);
+    await this.sql`insert into phone_calls (id, thread_id, number_id, number_label, direction, user_id, customer_sid) values (${id}, ${t.id}, ${n.id}, ${n.label}, 'out', ${user.id}, ${n.kind === 'sip' ? outgoingSid(id) : null})`;
     await this.sql`update phone_threads set last_at = now(), call_back = false where id = ${t.id}`;
     await this.changed(t);
-    return { call: await this.viewCall(c.id), connect: await this.connectInfo(user, n) };
+    return { call: await this.viewCall(id), connect };
   }
   /** What the browser needs to join the call. */
-  private async connectInfo(user: User, n: PhoneNumber) {
-    if (n.kind === 'sip') return { kind: 'sip' as const, numberId: n.id, record: n.record, notice: n.record && n.notice };
+  private async connectInfo(user: User, n: PhoneNumber, callId: string) {
+    if (n.kind === 'sip') return { kind: 'sip' as const, ...this.sip.invite(callId) };
     return { kind: 'twilio' as const, token: this.accounts.browserPass(await this.accounts.connection(n.connection_id), user.id) };
   }
 
@@ -284,12 +289,12 @@ export class PhoneService {
   async answer(user: User, id: string) {
     const c = await this.callForUser(user, id);
     if (!c.number_id) throw notFound('Phone number not found');
-    const n = await this.accounts.usable(user, c.number_id);
+    const connect = await this.connectInfo(user, await this.accounts.usable(user, c.number_id), id);
     const [mine] = await this.sql`update phone_calls set user_id = ${user.id}, claimed_at = now() where id = ${id} and direction = 'in' and status = 'ringing'
       and (claimed_at is null or claimed_at < now() - make_interval(secs => ${CLAIM_SECONDS})) returning id`;
     if (!mine) throw new HttpError(409, c.status === 'ringing' ? 'Someone else just answered this call' : 'The caller already hung up');
     await this.stopRinging(id, c.project_id, user.name);
-    return { call: await this.viewCall(id), connect: await this.connectInfo(user, n) };
+    return { call: await this.viewCall(id), connect };
   }
 
   /** The red button. */
@@ -297,8 +302,9 @@ export class PhoneService {
     const c = await this.myCall(user, id);
     if (c.status === 'ended') return;
     await this.sql`update phone_calls set ended_by = coalesce(ended_by, 'us') where id = ${id}`;
-    if (c.customer_sid && !c.customer_sid.startsWith('sip:')) await this.endLeg(c);
-    // nobody was called yet, or the browser runs the call itself
+    if (isSip(c)) await this.sip.end(c);
+    else if (c.customer_sid) await this.endLeg(c);
+    // nobody was called yet
     else await this.finish(id);
   }
   private async twilioFor(c: Pick<CallRow, 'number_id'>) {
@@ -326,7 +332,7 @@ export class PhoneService {
   }
 
   /** The call is over, whatever ended it. Runs once. */
-  private async finish(id: string) {
+  async finish(id: string) {
     const [done] = await this.sql`update phone_calls set status = 'ended', ended_at = now(),
       seconds = case when answered_at is null then 0 else greatest(0, round(extract(epoch from now() - answered_at)))::int end
       where id = ${id} and status <> 'ended' returning id`;
@@ -350,7 +356,7 @@ export class PhoneService {
     const c = await this.call(id);
     if (c.result_by && c.result) return c.result;
     const result = decide({ direction: c.direction, answered: !!c.answered_at, seconds: c.seconds, machine: c.machine, endedBy: c.ended_by,
-      voicemail: !c.answered_at && !!c.recording_seconds, detects: !!c.customer_sid && !c.customer_sid.startsWith('sip:') });
+      voicemail: !c.answered_at && !!c.recording_seconds, detects: !!c.customer_sid && !isSip(c) });
     await this.sql`update phone_calls set result = ${result} where id = ${id}`;
     return result;
   }
@@ -423,8 +429,7 @@ export class PhoneService {
       await (await this.twilioFor(c)).request('POST', `/Calls/${c.customer_sid}.json`, {
         Twiml: twiml(tag('Dial', {}, tag('Conference', { participantLabel: 'customer', beep: false, startConferenceOnEnter: true, endConferenceOnExit: true, waitUrl: '' }, callId))),
       });
-      await this.sql`update phone_calls set status = 'active', answered_at = now() where id = ${callId} and status = 'ringing'`;
-      await this.step(callId, `${(await this.userNames([c.user_id])).get(c.user_id!)} answered`);
+      await this.answered(callId);
       await this.record(callId);
       await this.callChanged(callId);
     } catch (e) {
@@ -433,6 +438,11 @@ export class PhoneService {
       await this.finish(callId);
       await this.closeRoom(callId);
     }
+  }
+  /** The caller and one of us are talking. */
+  async answered(callId: string) {
+    const [c] = await this.sql<{ user_id: string | null }[]>`update phone_calls set status = 'active', answered_at = now() where id = ${callId} and status = 'ringing' returning user_id`;
+    if (c) await this.step(callId, `${(await this.userNames([c.user_id])).get(c.user_id ?? '') ?? 'Someone'} answered`);
   }
   private async closeRoom(callId: string) {
     const c = await this.call(callId);
@@ -485,10 +495,10 @@ export class PhoneService {
   private async customerSid(callId: string, sid: string) {
     if (sid) await this.sql`update phone_calls set customer_sid = ${sid} where id = ${callId} and customer_sid is null`;
   }
-  async machine(callId: string, answeredBy: string, sid: string) {
+  async machine(callId: string, answeredBy: string, sid = '') {
     await this.customerSid(callId, sid);
     await this.sql`update phone_calls set machine = ${answeredBy} where id = ${callId}`;
-    const said: Record<string, string> = { human: 'A person answered', machine_end_beep: 'Voicemail greeting, then a beep', machine_end_silence: 'Voicemail greeting', machine_end_other: 'A recorded voice answered', machine_start: 'A recorded voice answered', fax: 'A fax machine answered' };
+    const said: Record<string, string> = { human: 'A person answered', machine_end_beep: 'Voicemail greeting, then a beep', machine_end_silence: 'Voicemail greeting', machine_end_other: 'A recorded voice answered', machine_start: 'A recorded voice answered', machine: 'A recorded voice answered', fax: 'A fax machine answered' };
     if (said[answeredBy]) await this.step(callId, said[answeredBy]);
     if ((await this.call(callId)).status === 'ended') await this.settle(callId);
     await this.callChanged(callId);
@@ -504,7 +514,7 @@ export class PhoneService {
     const hello = [await this.greetings.say(n.project_id, 'welcome'), n.record && n.notice ? await this.greetings.say(n.project_id, 'notice') : ''];
     return twiml(...hello.map((x) => x ?? ''), this.goto('voice/ring', { call: c.id, stage: 0 }));
   }
-  private async logIncoming(n: PhoneNumber, from: string, sid: string): Promise<CallRow> {
+  async logIncoming(n: PhoneNumber, from: string, sid: string): Promise<CallRow> {
     // hidden callers come as a word or as +266696687 ("ANONYMOUS" on a keypad)
     const phone = from === '+266696687' ? 'hidden' : parsePhone(from) ?? 'hidden';
     const t = await this.threadFor(n.project_id!, phone);
@@ -513,7 +523,7 @@ export class PhoneService {
     const [c] = await this.sql<{ id: string }[]>`select id from phone_calls where customer_sid = ${sid}`;
     return this.call(c.id);
   }
-  private async straightToVoicemail(c: CallRow, n: PhoneNumber): Promise<string | null> {
+  async straightToVoicemail(c: CallRow, n: PhoneNumber): Promise<string | null> {
     const [t] = await this.sql<{ muted: boolean }[]>`select coalesce(muted_until > now(), false) as muted from phone_threads where id = ${c.thread_id}`;
     if (t.muted) return 'Muted, so it went straight to voicemail without ringing';
     if (!isOpen(n.hours, n.time_zone)) return 'You were closed, so it went straight to voicemail';
@@ -533,24 +543,30 @@ export class PhoneService {
     const owner = lead?.assigned_to;
     return owner && on.includes(owner) && on.length > 1 ? [{ users: [owner], seconds: 15 }, { users: on, seconds: n.ring_seconds }] : [{ users: on, seconds: n.ring_seconds }];
   }
+  /** Someone pressed Answer and their browser is connecting. */
+  beingAnswered(c: CallRow) { return !!c.claimed_at && Date.now() - c.claimed_at.getTime() < CLAIM_SECONDS * 1000; }
+  /** Rings the screens of this turn's people. Returns for how many seconds, or null when nobody is left to ring. */
+  async ringTurn(c: CallRow, stage: number): Promise<number | null> {
+    const n = c.number_id ? await this.accounts.number(c.number_id) : null;
+    const turns = n ? await this.turns(c, n) : [], turn = turns[stage];
+    if (!turn) {
+      if (!turns.length) await this.step(c.id, 'Nobody was available to ring');
+      return null;
+    }
+    await this.step(c.id, `Rang ${names([...(await this.userNames(turn.users)).values()])}`);
+    await this.live.toEach(async (u) => turn.users.includes(u.id) && this.stillIn(u, c.project_id), 'ring', await this.viewCall(c.id));
+    await this.changed({ id: c.thread_id, project_id: c.project_id });
+    return turn.seconds;
+  }
   /** The caller hears ringing while the screens of this turn's people ring, then comes back here for the next turn. */
   async ring(callId: string, stage: number): Promise<string> {
     const c = await this.call(callId);
     if (c.status !== 'ringing') return twiml(tag('Hangup'));
     const tone = (times: number) => tag('Play', { loop: times }, text(`${this.hook('ring.wav', {})}`));
-    // someone pressed Answer and their browser is connecting
-    if (c.claimed_at && Date.now() - c.claimed_at.getTime() < CLAIM_SECONDS * 1000) return twiml(tone(1), this.goto('voice/ring', { call: callId, stage }));
-    const n = c.number_id ? await this.accounts.number(c.number_id) : null;
-    const turns = n ? await this.turns(c, n) : [];
-    if (stage >= turns.length) {
-      if (!turns.length) await this.step(callId, 'Nobody was available to ring');
-      return twiml(this.goto('voice/voicemail', { call: callId }));
-    }
-    const turn = turns[stage];
-    await this.step(callId, `Rang ${names([...(await this.userNames(turn.users)).values()])}`);
-    await this.live.toEach(async (u) => turn.users.includes(u.id) && this.stillIn(u, c.project_id), 'ring', await this.viewCall(callId));
-    await this.changed({ id: c.thread_id, project_id: c.project_id });
-    return twiml(tone(Math.max(1, Math.round(turn.seconds / 6))), this.goto('voice/ring', { call: callId, stage: stage + 1 }));
+    if (this.beingAnswered(c)) return twiml(tone(1), this.goto('voice/ring', { call: callId, stage }));
+    const seconds = await this.ringTurn(c, stage);
+    if (seconds === null) return twiml(this.goto('voice/voicemail', { call: callId }));
+    return twiml(tone(Math.max(1, Math.round(seconds / 6))), this.goto('voice/ring', { call: callId, stage: stage + 1 }));
   }
   /** Calls ringing for this person right now, for a tab that was just opened. */
   async ringingFor(user: User) {
@@ -565,14 +581,18 @@ export class PhoneService {
     return out;
   }
 
-  async voicemail(callId: string): Promise<string> {
+  /** Nobody took the call. false: it is over or someone has it. */
+  async toVoicemail(callId: string): Promise<boolean> {
     const c = await this.call(callId);
     const [now] = await this.sql`update phone_calls set status = 'voicemail' where id = ${callId} and status = 'ringing' returning id`;
-    if (!now && c.status !== 'voicemail') return twiml(tag('Hangup'));
+    if (!now && c.status !== 'voicemail') return false;
     await this.stopRinging(callId, c.project_id);
-    const hello = await this.greetings.say(c.project_id, 'voicemail');
-    if (!hello) return twiml(tag('Hangup'));
     await this.changed({ id: c.thread_id, project_id: c.project_id });
+    return true;
+  }
+  async voicemail(callId: string): Promise<string> {
+    const hello = await this.toVoicemail(callId) && await this.greetings.say((await this.call(callId)).project_id, 'voicemail');
+    if (!hello) return twiml(tag('Hangup'));
     return twiml(hello, tag('Record', { maxLength: 180, timeout: 8, playBeep: true, finishOnKey: '#', action: this.hook('voice/bye', {}), method: 'POST',
       recordingStatusCallback: this.hook('voice/recording', { call: callId }), recordingStatusCallbackEvent: 'completed' }));
   }
@@ -583,6 +603,7 @@ export class PhoneService {
     await this.accounts.usable(user, c.number_id);
     if (c.status !== 'ringing' || c.direction !== 'in') return;
     await this.step(id, `${user.name} sent it to voicemail`);
+    if (isSip(c)) return this.sip.voicemail(id);
     await (await this.twilioFor(c)).request('POST', `/Calls/${c.customer_sid}.json`, { Url: this.hook('voice/voicemail', { call: id }), Method: 'POST' });
     await this.stopRinging(id, c.project_id);
   }
@@ -597,6 +618,10 @@ export class PhoneService {
 
   async recordingReady(callId: string, sid: string, seconds: number) {
     if (!/^RE[0-9a-f]{32}$/i.test(sid)) throw badRequest('Not a recording');
+    await this.recordingDone(callId, sid, seconds);
+  }
+  /** sid: what it is called where it was recorded. */
+  async recordingDone(callId: string, sid: string, seconds: number) {
     const c = await this.call(callId);
     // a hang-up during the voicemail beep leaves an empty recording
     if (seconds < 1) return;
@@ -610,15 +635,14 @@ export class PhoneService {
     const c = await this.call(callId);
     if (!c.recording_sid || c.recording_file) return;
     await this.sql`update phone_calls set recording_tries = recording_tries + 1 where id = ${callId}`;
-    const api = await this.twilioFor(c);
-    const { data } = await api.download(api.recordingUrl(c.recording_sid));
-    await this.storeRecording(callId, c.project_id, data, 'audio/mpeg', 'mp3');
-  }
-  private async storeRecording(callId: string, projectId: string, data: Buffer, mime: string, ext: string) {
-    const file = `call-${callId}.${ext}`;
-    await mkdir(this.greetings.dir(projectId), { recursive: true });
-    await writeFile(join(this.greetings.dir(projectId), file), data);
-    await this.sql`update phone_calls set recording_file = ${file}, recording_mime = ${mime} where id = ${callId}`;
+    let data: Buffer;
+    if (isSip(c)) data = await this.sip.recording(c.recording_sid);
+    else { const api = await this.twilioFor(c); ({ data } = await api.download(api.recordingUrl(c.recording_sid))); }
+    const file = `call-${callId}.mp3`;
+    await mkdir(this.greetings.dir(c.project_id), { recursive: true });
+    await writeFile(join(this.greetings.dir(c.project_id), file), data);
+    await this.sql`update phone_calls set recording_file = ${file}, recording_mime = 'audio/mpeg' where id = ${callId}`;
+    if (isSip(c)) await this.sip.forgetRecording(c.recording_sid);
     await this.callChanged(callId);
   }
   async recording(user: User, id: string): Promise<{ data: Buffer; mime: string }> {
@@ -631,7 +655,8 @@ export class PhoneService {
   /** The customer hears the project's hold audio, and neither side hears the other. */
   async hold(user: User, id: string, on: boolean) {
     const c = await this.myCall(user, id);
-    if (c.status !== 'active' || !c.conference_sid) throw badRequest('The call is not connected yet');
+    if (c.status !== 'active') throw badRequest('The call is not connected yet');
+    if (isSip(c)) { await this.sip.hold(c, on); return this.step(id, on ? 'Put on hold' : 'Taken off hold'); }
     const ready = on ? await this.greetings.say(c.project_id, 'hold', 0) : '';
     // no HoldUrl: Twilio's own hold music
     await (await this.twilioFor(c)).request('POST', `/Conferences/${c.conference_sid}/Participants/${c.customer_sid}.json`,
@@ -647,53 +672,9 @@ export class PhoneService {
   /** Keypad presses, for "press 1 for sales". Played to the customer's side. */
   async keys(user: User, id: string, digits: string) {
     const c = await this.myCall(user, id);
-    if (c.status !== 'active' || !c.conference_sid) throw badRequest('The call is not connected yet');
+    if (c.status !== 'active') throw badRequest('The call is not connected yet');
+    if (isSip(c)) return this.sip.keys(c, digits);
     await (await this.twilioFor(c)).request('POST', `/Conferences/${c.conference_sid}/Participants/${c.customer_sid}.json`, { AnnounceUrl: this.hook('voice/keys', { d: digits }), AnnounceMethod: 'POST' });
-  }
-
-  // ---- calls on SIP: the browser tells us ----
-  /** Their browser rings. Several browsers report the same call; key is the call's own id at the provider. */
-  async sipIncoming(user: User, p: { numberId: string; from: string; key: string }) {
-    const n = await this.accounts.usable(user, p.numberId);
-    if (n.kind !== 'sip') throw badRequest('This is not a SIP number');
-    const c = await this.logIncoming(n, p.from, `sip:${n.id}:${p.key}`);
-    const straight = await this.straightToVoicemail(c, n);
-    const turns = straight ? [] : await this.turns(c, n);
-    const turn = turns.findIndex((t) => t.users.includes(user.id));
-    if (!c.steps.length) await this.step(c.id, straight?.replace('it went straight to voicemail', 'it did not ring here') ?? (turns.length ? `Rang ${names([...(await this.userNames(turns[turns.length - 1].users)).values()])}` : 'Nobody was available to ring'));
-    await this.changed({ id: c.thread_id, project_id: c.project_id });
-    // seconds to wait before ringing: the lead's salesperson goes first. null: do not ring here.
-    return { call: await this.viewCall(c.id), wait: turn < 0 ? null : turn === 0 ? 0 : turns[0].seconds };
-  }
-  async sipNews(user: User, id: string, p: { event: 'ringing' | 'answered' | 'notice' | 'hold' | 'resume' | 'ended'; by?: 'us' | 'them'; reason?: string }) {
-    const c = await this.callForUser(user, id);
-    const n = c.number_id ? await this.accounts.number(c.number_id) : null;
-    if (n && n.kind !== 'sip') throw badRequest('This is not a SIP call');
-    // everyone whose browser rang can say the caller gave up; anything else only the person on the call
-    if (c.user_id !== user.id && !(c.direction === 'in' && c.status === 'ringing' && !c.claimed_at && p.event === 'ended')) return;
-    if (p.event === 'ringing' && c.status === 'starting') {
-      await this.sql`update phone_calls set status = 'ringing' where id = ${id}`;
-      await this.step(id, 'Their phone is ringing');
-    } else if (p.event === 'answered') {
-      const [up] = await this.sql`update phone_calls set status = 'active', answered_at = now() where id = ${id} and status in ('starting', 'ringing') returning id`;
-      if (up) await this.step(id, c.direction === 'out' ? 'Picked up' : `${user.name} answered`);
-    } else if (p.event === 'notice' || p.event === 'hold' || p.event === 'resume') {
-      await this.step(id, { notice: 'Recording notice played', hold: 'Put on hold', resume: 'Taken off hold' }[p.event]);
-    } else if (p.event === 'ended') {
-      if (p.reason && !c.answered_at) await this.step(id, p.reason);
-      await this.sql`update phone_calls set ended_by = coalesce(ended_by, ${p.by ?? 'them'}) where id = ${id}`;
-      await this.finish(id);
-      return;
-    }
-    await this.callChanged(id);
-  }
-  async sipRecording(user: User, id: string, data: Buffer, mime: string, seconds: number) {
-    const c = await this.myCall(user, id);
-    if (c.customer_sid && !c.customer_sid.startsWith('sip:')) throw badRequest('This is not a SIP call');
-    const ext = { 'audio/webm': 'webm', 'audio/mp4': 'm4a', 'audio/ogg': 'ogg' }[mime];
-    if (!ext) throw badRequest('Not a recording');
-    await this.sql`update phone_calls set recording_seconds = ${seconds} where id = ${id}`;
-    await this.storeRecording(id, c.project_id, data, mime, ext);
   }
 
   // ---- texts ----
@@ -874,12 +855,10 @@ export class PhoneService {
     const rows = await this.sql<CallRow[]>`select c.*, t.project_id, t.phone from phone_calls c join phone_threads t on t.id = c.thread_id
       where c.status <> 'ended' and c.started_at < now() - interval '2 minutes' limit 100`;
     for (const c of rows) {
-      if (!c.customer_sid) { if (c.status === 'starting' || !c.number_id) await this.finish(c.id); }
-      if (!c.customer_sid || c.customer_sid.startsWith('sip:')) {
-        // a browser that closed in the middle of a SIP call cannot tell us; no real call lasts this long
-        if (Date.now() - c.started_at.getTime() > (c.status === 'active' ? 4 * 3600_000 : 5 * 60_000)) await this.finish(c.id);
-        continue;
-      }
+      // the browser never joined
+      if (c.status === 'starting') { await this.finish(c.id); continue; }
+      if (isSip(c)) { if (await this.sip.alive(c) === false) await this.finish(c.id); continue; }
+      if (!c.customer_sid) { if (!c.number_id || Date.now() - c.started_at.getTime() > 5 * 60_000) await this.finish(c.id); continue; }
       try {
         const now = await (await this.twilioFor(c)).request('GET', `/Calls/${c.customer_sid}.json`);
         if (['completed', 'busy', 'no-answer', 'failed', 'canceled'].includes(now.status)) await this.finish(c.id);

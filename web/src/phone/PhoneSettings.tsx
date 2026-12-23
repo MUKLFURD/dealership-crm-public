@@ -33,7 +33,7 @@ export default function PhoneSettings({ id }: { id: string }) {
           <NumberSettings key={n.id} n={n} people={d.people} reload={() => { load(); changed(); }} />
         </div>
       ) : <div className="card muted">This project has no phone number yet. {user.role === 'admin' ? <Link to="/admin/phone">Set up phone numbers</Link> : 'An admin can add one in Admin, Phone numbers.'} You can already prepare the greetings below.</div>}
-      <Greetings id={id} list={d.greetings} numbers={d.numbers} onChange={(greetings) => { setD({ ...d, greetings }); changed(); }} />
+      <Greetings id={id} list={d.greetings} onChange={(greetings) => { setD({ ...d, greetings }); changed(); }} />
     </>
   );
 }
@@ -57,14 +57,13 @@ function NumberSettings({ n, people, reload }: { n: MyNumber; people: { id: stri
   const save = async (x: object) => { setMsg(''); setErr(''); try { await api('PATCH', `/api/phone/numbers/${n.id}`, x); setMsg('Saved'); reload(); } catch (e) { setErr((e as Error).message.replace(/^hours\.(\d)[^:]*/, (_, i) => DAYS[Number(i)])); } };
   const saveHours = (h: OpenHours[] | null) => { setHours(h); save({ hours: h }); };
   const day = (i: number, x: Partial<OpenHours>) => saveHours(hours!.map((d, j) => (j === i ? { ...d, ...x } : d)));
-  const sip = n.kind === 'sip';
   return (
     <div className="card ps-card">
       <div className="tabs">{TABS.map(([t, l]) => <button key={t} className={tab === t ? 'on' : ''} onClick={() => { setTab(t); setMsg(''); setErr(''); }}>{l}</button>)}<div style={{ flex: 1 }} /><span className={err ? 'err' : 'ok'} role="status" style={{ alignSelf: 'center' }}>{err || msg}</span></div>
       {tab === 'general' && (
         <>
           <Row t="Name" d="How your team sees this number in the CRM."><input aria-label="Name" defaultValue={n.label} maxLength={60} style={{ width: 220 }} onBlur={(e) => { const v = e.target.value.trim(); if (v && v !== n.label) save({ label: v }); }} /></Row>
-          <Row t="Texts" d={sip ? 'SIP numbers cannot text. Use a Twilio number for texts.' : 'Texts to US numbers need an approved A2P campaign with this number in it. That is done in Twilio; until then the phone companies block them.'} />
+          <Row t="Texts" d={n.kind === 'sip' ? 'SIP numbers cannot text. Use a Twilio number for texts.' : 'Texts to US numbers need an approved A2P campaign with this number in it. That is done in Twilio; until then the phone companies block them.'} />
           <Row t="Time zone" d="For business hours."><select aria-label="Time zone" value={n.time_zone} onChange={(e) => save({ time_zone: e.target.value })}>{!ZONES.some(([z]) => z === n.time_zone) && <option value={n.time_zone}>{n.time_zone}</option>}{ZONES.map(([z, l]) => <option key={z} value={z}>{l}</option>)}</select></Row>
         </>
       )}
@@ -77,7 +76,7 @@ function NumberSettings({ n, people, reload }: { n: MyNumber; people: { id: stri
       )}
       {tab === 'hours' && (
         <>
-          <Row t="Only ring during business hours" d={hours ? `Outside these hours calls go ${sip ? 'to your provider’s voicemail' : 'straight to voicemail'}. ${ZONES.find(([z]) => z === n.time_zone)?.[1] ?? n.time_zone} time.` : 'Off. It rings at any time of day.'}>
+          <Row t="Only ring during business hours" d={hours ? `Outside these hours calls go straight to voicemail. ${ZONES.find(([z]) => z === n.time_zone)?.[1] ?? n.time_zone} time.` : 'Off. It rings at any time of day.'}>
             <Switch on={!!hours} label="Business hours" flip={() => saveHours(hours ? null : DAYS.map((d) => ({ on: d !== 'Sunday', from: '09:00', to: '18:00' })))} /></Row>
           {hours?.map((h, i) => (
             <div key={i} className="ps-day"><label className="row" style={{ gap: 10 }}><input type="checkbox" className="tick" checked={h.on} onChange={(e) => day(i, { on: e.target.checked })} />{DAYS[i]}</label>
@@ -88,12 +87,12 @@ function NumberSettings({ n, people, reload }: { n: MyNumber; people: { id: stri
       )}
       {tab === 'flow' && (
         <>
-          <Row t="1. Greeting" d={sip ? 'Your SIP provider answers first, so the welcome message is set up there.' : 'The welcome message plays first, then the recording notice. You change them below.'} />
+          <Row t="1. Greeting" d="The welcome message plays first, then the recording notice. You change them below." />
           <div className="ps-row col"><b>2. Who rings</b>
             {([['owner', 'Their salesperson first, then everyone', 'The person who has that lead gets 15 seconds, then the others ring too.'], ['all', 'Everyone at once', 'The first to answer gets the call.']] as const).map(([k, t, d]) => (
               <label key={k} className="ps-radio"><input type="radio" name={`ring-${n.id}`} checked={n.ring_rule === k} onChange={() => save({ ring_rule: k })} /><span>{t}<span className="muted">{d}</span></span></label>))}</div>
-          {!sip && <Row t="3. How long it rings" d="Then the call goes to voicemail."><select aria-label="How long it rings" value={n.ring_seconds} onChange={(e) => save({ ring_seconds: Number(e.target.value) })}>{[...new Set([15, 25, 40, 60, n.ring_seconds])].sort((a, b) => a - b).map((s) => <option key={s} value={s}>{s} seconds</option>)}</select></Row>}
-          <Row t={sip ? '3. If nobody answers' : '4. If nobody answers'} d={sip ? 'Your SIP provider decides, usually its own voicemail.' : 'The voicemail message plays, and they can leave a message of up to 3 minutes.'} />
+          <Row t="3. How long it rings" d="Then the call goes to voicemail."><select aria-label="How long it rings" value={n.ring_seconds} onChange={(e) => save({ ring_seconds: Number(e.target.value) })}>{[...new Set([15, 25, 40, 60, n.ring_seconds])].sort((a, b) => a - b).map((s) => <option key={s} value={s}>{s} seconds</option>)}</select></Row>
+          <Row t="4. If nobody answers" d="The voicemail message plays, and they can leave a message of up to 3 minutes." />
         </>
       )}
       {tab === 'recording' && (
@@ -114,12 +113,10 @@ const GREETINGS: [GreetingKind, string, string, string][] = [
   ['voicemail', 'Voicemail', 'Plays when nobody answers, you are closed, or the person is muted. Then they can leave a message.', 'Without it there is no voicemail: the call just ends.'],
 ];
 
-function Greetings({ id, list, numbers, onChange }: { id: string; list: Greeting[]; numbers: MyNumber[]; onChange: (g: Greeting[]) => void }) {
-  const sip = numbers.some((n) => n.kind === 'sip');
+function Greetings({ id, list, onChange }: { id: string; list: Greeting[]; onChange: (g: Greeting[]) => void }) {
   return (
     <>
       <div><h2 style={{ margin: 0 }}>Greetings and hold</h2><div className="muted">Only for this project. Everyone in it can change them.</div></div>
-      {sip && <div className="pa-warn">On SIP numbers only your own uploaded audio plays, and only the recording notice and hold (the ready-made music works too). The welcome message and voicemail are set up at your SIP provider. Without an uploaded recording notice, calls on SIP numbers with the notice on are not recorded.</div>}
       <div className="ps-greetings">{GREETINGS.map(([kind, title, about, off]) => <GreetingCard key={kind} id={id} g={list.find((x) => x.kind === kind)!} title={title} about={about} off={off} onChange={onChange} />)}</div>
     </>
   );

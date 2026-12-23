@@ -1,0 +1,9 @@
+#!/bin/sh
+# crm-say <name>: reads say/<name>.txt out loud into say/<name>.wav16
+set -eu
+cd /data/phone/say
+pico2wave -l en-US -w "$1.part.wav" "$(cat "$1.txt")"
+chmod 644 "$1.part.wav"
+# Asterisk calls a 16 kHz WAV wav16
+mv "$1.part.wav" "$1.wav16"
+rm -f "$1.txt"

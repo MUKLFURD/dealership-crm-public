@@ -1,4 +1,4 @@
-# Production: the CRM, its database, and Caddy for HTTPS. Settings come from deploy/.env (made by setup.sh).
+# Production: the CRM, its database, its phone system for SIP accounts, and Caddy for HTTPS. Settings come from deploy/.env (made by setup.sh).
 services:
   db:
     image: postgres:16
@@ -26,7 +26,21 @@ services:
       BOOTSTRAP_ADMIN_EMAIL: ${ADMIN_EMAIL}
       BOOTSTRAP_ADMIN_PASSWORD: ${ADMIN_PASSWORD}
       UPLOAD_DIR: /data/uploads
-    volumes: [uploads:/data/uploads]
+      PHONE_HOST: phone
+      PHONE_DIR: /data/phone
+    volumes: [uploads:/data/uploads, phonedata:/data/phone]
+
+  # Signs in to the SIP accounts set up in Admin and carries their calls. Only the sound of calls is open to the internet:
+  # 4 ports per call, so 40 ports are 10 calls at once.
+  phone:
+    build: ./phone
+    restart: unless-stopped
+    environment:
+      DOMAIN: ${DOMAIN}
+      # Only needed when the server cannot find out its own public address.
+      PUBLIC_IP: ${PUBLIC_IP:-}
+    ports: ["10000-10039:10000-10039/udp"]
+    volumes: [phonedata:/data/phone]
 
   caddy:
     image: caddy:2
@@ -36,7 +50,7 @@ services:
     environment:
       DOMAIN: ${DOMAIN}
       # Change this when Caddyfile changes, so an update restarts Caddy with the new one.
-      CADDYFILE_VERSION: "2"
+      CADDYFILE_VERSION: "3"
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddydata:/data
@@ -45,5 +59,6 @@ services:
 volumes:
   dbdata:
   uploads:
+  phonedata:
   caddydata:
   caddyconfig:

@@ -138,17 +138,12 @@ describe('phone connections and numbers', () => {
     expect(Object.values(s.twilio.numbers).map((n: any) => n.phone_number)).not.toContain('+16145550163');
   });
 
-  it('keeps connections to admins of the workspace, and SIP passwords to the people who have the number', async () => {
+  it('keeps connections to admins of the workspace', async () => {
     const o = await office();
     expect((await s.call(o.jacob.auth, 'GET', '/api/phone/connections')).status).toBe(403);
-    const c = await s.call(s.adminAuth, 'POST', '/api/phone/connections', { kind: 'sip', label: 'Other provider', server: 'wss://sip.provider.example/ws', domain: 'sip.provider.example' });
-    expect((await s.call(s.adminAuth, 'POST', '/api/phone/connections', { kind: 'sip', server: 'udp://x', domain: 'x' })).status).toBe(400);
-    const n = await s.call(s.adminAuth, 'POST', `/api/phone/connections/${c.body.connection.id}/numbers`, { from: 'sip', phone: '(305) 555-0150', label: 'Florida', username: '1001', password: 'sip-pass', projectId: o.project, userIds: [o.jacob.id] });
-    expect(n.status).toBe(200);
-    expect(JSON.stringify(n.body)).not.toContain('sip-pass');
-    expect((await s.call(o.jacob.auth, 'GET', '/api/phone/me')).body.sip).toEqual([{ numberId: n.body.number.id, server: 'wss://sip.provider.example/ws', domain: 'sip.provider.example', username: '1001', password: 'sip-pass' }]);
-    expect((await s.call(o.rosa.auth, 'GET', '/api/phone/me')).body.sip).toEqual([]);
-    expect((await s.call(o.rosa.auth, 'POST', '/api/phone/calls', { numberId: n.body.number.id, phone: CHASE })).status).toBe(403);
+    // without a phone system on the server SIP accounts can be saved, but say that they do not work
+    const c = await s.call(s.adminAuth, 'POST', '/api/phone/connections', { kind: 'sip', server: 'sip.provider.example', username: '1001', password: 'sip-pass' });
+    expect(c.body.connection.status).toMatchObject({ ok: false });
     const w = await s.call(s.adminAuth, 'POST', '/api/workspaces', { name: 'Second' });
     await s.call(s.adminAuth, 'POST', `/api/workspaces/${w.body.workspace.id}/open`);
     expect((await s.call(s.adminAuth, 'GET', '/api/phone/connections')).body).toMatchObject({ connections: [], numbers: [] });
@@ -457,36 +452,5 @@ describe('texts', () => {
     for (const [m, u, b] of [['GET', `/api/phone/threads/${t.id}`], ['GET', `/api/phone/threads?projectId=${o.project}`], ['POST', `/api/phone/threads/${t.id}/texts`, { numberId: o.number, body: 'x' }], ['GET', `/api/projects/${o.project}/phone`]] as [string, string, unknown?][]) {
       expect((await s.call(eve.auth, m, u, b)).status).toBe(403);
     }
-  });
-});
-
-describe('calls on SIP', () => {
-  it('logs what the browser reports, and keeps its recording', async () => {
-    const o = await office();
-    await lead(o);
-    await s.sql`update leads set assigned_to = ${o.jacob.id}`;
-    const c = await s.call(s.adminAuth, 'POST', '/api/phone/connections', { kind: 'sip', server: 'wss://sip.provider.example', domain: 'sip.provider.example' });
-    const n = (await s.call(s.adminAuth, 'POST', `/api/phone/connections/${c.body.connection.id}/numbers`, { from: 'sip', phone: '3055550150', username: 'a', password: 'b', projectId: o.project, userIds: [o.jacob.id, o.rosa.id] })).body.number.id;
-    const inc = (who: { auth: { cookie: string } }) => s.call(who.auth, 'POST', '/api/phone/sip/incoming', { numberId: n, from: CHASE, key: 'call-1@x' });
-    const a = await inc(o.jacob), b = await inc(o.rosa);
-    expect(a.body.call.id).toBe(b.body.call.id);
-    expect([a.body.wait, b.body.wait]).toEqual([0, 15]);
-    const id = a.body.call.id;
-    expect((await s.call(o.jacob.auth, 'POST', `/api/phone/calls/${id}/answer`)).body.connect).toMatchObject({ kind: 'sip', record: true });
-    await s.call(o.rosa.auth, 'POST', `/api/phone/calls/${id}/sip`, { event: 'ended' }); // her browser stopped ringing
-    await s.call(o.jacob.auth, 'POST', `/api/phone/calls/${id}/sip`, { event: 'answered' });
-    for (const event of ['notice', 'hold', 'resume']) await s.call(o.jacob.auth, 'POST', `/api/phone/calls/${id}/sip`, { event });
-    await s.call(o.jacob.auth, 'POST', `/api/phone/calls/${id}/sip`, { event: 'ended', by: 'them', reason: 'Not used once someone answered' });
-    const rec = await s.app.inject({ method: 'POST', url: `/api/phone/calls/${id}/sip-recording?seconds=12`, headers: { ...o.jacob.auth, 'content-type': 'multipart/form-data; boundary=x' },
-      payload: '--x\r\ncontent-disposition: form-data; name="f"; filename="call.webm"\r\ncontent-type: audio/webm;codecs=opus\r\n\r\nsound\r\n--x--\r\n' });
-    expect(rec.statusCode).toBe(200);
-    expect((await talk(o)).calls[0]).toMatchObject({ result: 'answered', user_name: 'Jacob', has_recording: true, recording_seconds: 12 });
-    expect((await talk(o)).calls[0].steps.map((x: { t: string }) => x.t)).toEqual(['Rang Jacob and Rosa', 'Jacob answered', 'Recording notice played', 'Put on hold', 'Taken off hold', 'They hung up']);
-    // a busy line is told once, not as "Nobody answered" too
-    const out = (await s.call(o.jacob.auth, 'POST', '/api/phone/calls', { numberId: n, phone: '(512) 555-0177' })).body.call.id;
-    await s.call(o.jacob.auth, 'POST', `/api/phone/calls/${out}/sip`, { event: 'ended', by: 'them', reason: 'The line was busy' });
-    expect((await s.call(o.jacob.auth, 'GET', `/api/phone/calls/${out}`)).body.call).toMatchObject({ status: 'ended', result: 'no_answer', steps: [{ t: 'The line was busy' }] });
-    const t = (await threads(o))[0].id;
-    expect((await s.call(o.jacob.auth, 'POST', `/api/phone/threads/${t}/texts`, { numberId: n, body: 'x' })).body.error).toContain('texts only work with Twilio');
   });
 });

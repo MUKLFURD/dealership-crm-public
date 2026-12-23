@@ -38,6 +38,8 @@ import { contactsRoutes } from './modules/contacts/routes.js';
 import { PhoneService } from './modules/phone/service.js';
 import { phoneRoutes } from './modules/phone/routes.js';
 import type { PhoneFetch } from './modules/phone/twilio.js';
+import { Asterisk, type Pbx } from './modules/phone/pbx.js';
+import { sipTunnel } from './modules/phone/sip-tunnel.js';
 
 export interface AppDeps {
   sql: Sql;
@@ -50,6 +52,7 @@ export interface AppDeps {
   chatModelFactory?: ChatModelFactory;
   assistantWeb?: WebDeps;
   phoneFetch?: PhoneFetch;
+  pbx?: Pbx;
 }
 
 export interface Services {
@@ -96,8 +99,9 @@ export async function buildApp(deps: AppDeps): Promise<{ app: FastifyInstance; s
   const ai = new AiService(sql, events, box, core, leads, email, templates, inventory, deps.providerFactory);
   const assistant = new AssistantService(sql, box, core, deps.chatModelFactory, deps.assistantWeb, new CrmTools(core, leads, email));
   const contacts = new ContactsService(sql);
+  const pbx = deps.pbx ?? (config.phoneHost ? new Asterisk(config.phoneHost, config.phoneDir, (m, e) => app.log.error({ err: e }, m)) : null);
   const phone = new PhoneService(sql, box, core, leads, contacts,
-    { fetch: deps.phoneFetch ?? fetch, publicUrl: config.publicUrl, uploadDir: config.uploadDir, appSecret: config.appSecret }, (m, e) => app.log.error({ err: e }, m));
+    { fetch: deps.phoneFetch ?? fetch, publicUrl: config.publicUrl, uploadDir: config.uploadDir, appSecret: config.appSecret, pbx }, (m, e) => app.log.error({ err: e }, m));
   events.on('project.deleted', ({ projectId }) => phone.forgetProject(projectId));
   const weather = new WeatherService(sql, async (id) => (await core.getProject(id))?.address ?? '', deps.weatherFetch);
 
@@ -158,6 +162,14 @@ export async function buildApp(deps: AppDeps): Promise<{ app: FastifyInstance; s
   assistantRoutes(app, assistant, core);
   contactsRoutes(app, contacts, core);
   phoneRoutes(app, phone, core, config.publicUrl);
+  if (pbx) {
+    // a WebSocket request goes past the checks above, so it has its own: the CRM's own page, and someone logged in
+    const tunnel = sipTunnel(app.server, pbx, async (req) => {
+      const from = req.headers.origin;
+      return !!from && (from === allowedOrigin || isLocalDevOrigin(from)) && !!(await core.userForToken(app.parseCookie(req.headers.cookie ?? '')[SESSION_COOKIE]));
+    });
+    app.addHook('preClose', async () => tunnel.close());
+  }
 
   // Serve the built web app, with client-side routing.
   if (deps.webDir && existsSync(deps.webDir)) {

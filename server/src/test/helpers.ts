@@ -1,3 +1,4 @@
+import { writeFile } from 'node:fs/promises';
 import { createDb, type Sql } from '../db.js';
 import { migrate } from '../migrate.js';
 import { buildApp } from '../app.js';
@@ -5,12 +6,13 @@ import type { Config } from '../config.js';
 import type { FolderMail, MailTransport, IncomingMail, OutgoingMail } from '../modules/email/transport.js';
 import type { DraftRequest, LlmProvider } from '../modules/ai/providers.js';
 import type { PhoneFetch } from '../modules/phone/twilio.js';
+import { PbxError, type Pbx, type PbxEvent, type PbxListener } from '../modules/phone/pbx.js';
 
 export const TEST_DB = process.env.TEST_DATABASE_URL ?? 'postgres://crm:crm@localhost:5432/crm_test';
 
 export const config: Config = {
   databaseUrl: TEST_DB, appSecret: 'test-secret-test-secret-test-secret-123', publicUrl: 'http://localhost:3000',
-  port: 0, uploadDir: '/tmp/crm-test-uploads', imapPollSeconds: 60,
+  port: 0, uploadDir: '/tmp/crm-test-uploads', imapPollSeconds: 60, phoneDir: '/tmp/crm-test-phone',
 };
 
 export async function freshDb(): Promise<Sql> {
@@ -131,13 +133,51 @@ export class FakeTwilio {
   };
 }
 
-export async function setup() {
+/** Stands in for the phone system: records every request, and keeps the SIP accounts it was sent. */
+export class FakePbx implements Pbx {
+  up = true;
+  dir = '/tmp/crm-test-phone';
+  browserUrl = 'ws://127.0.0.1:1/ws';
+  browserPassword = 'browser-pass';
+  requests: { method: string; path: string; query: Record<string, any> }[] = [];
+  objects = new Map<string, Record<string, string>>();
+  /** Does the provider accept the login? */
+  accept = true;
+  /** Channels that are over. */
+  gone = new Set<string>();
+  listener!: PbxListener;
+  start(l: PbxListener) { this.listener = l; l.up(); }
+  stop() {}
+  say(e: Record<string, unknown>) { this.listener.event(e as PbxEvent); }
+  last(path: string) { return [...this.requests].reverse().find((r) => r.path === path)!; }
+  made(name: string) { return Object.fromEntries([...this.objects].filter(([k]) => k.endsWith(`/${name}`)).map(([k, v]) => [k.split('/')[0], v])); }
+  async request(method: string, path: string, query: Record<string, any> = {}, body?: any) {
+    this.requests.push({ method, path, query });
+    if (path === '/endpoints/PJSIP') return [{ resource: 'browser' }, ...[...this.objects.keys()].filter((k) => k.startsWith('endpoint/')).map((k) => ({ resource: k.slice(9) }))];
+    const object = /^\/asterisk\/config\/dynamic\/res_pjsip\/(\w+\/\w+)$/.exec(path)?.[1];
+    if (object && method === 'DELETE') this.objects.delete(object);
+    if (object && method === 'PUT') {
+      this.objects.set(object, Object.fromEntries(body.fields.map((f: any) => [f.attribute, f.value])));
+      if (object.startsWith('registration/')) setTimeout(() => this.listener.accounts(new Map([[object.slice(13), this.accept ? 'Registered' : 'Rejected']])));
+    }
+    // the small programs next to it: the voice and the MP3 maker
+    if (path === '/channels') {
+      const { NAME, JOB } = body.variables;
+      if (query.endpoint.startsWith('Local/mp3')) await writeFile(`${this.dir}/rec/${NAME}.mp3`, 'mp3 of the call');
+      setTimeout(() => this.say({ type: 'StasisStart', args: ['tool', JOB, 'SUCCESS'], channel: { id: `job-${JOB}` } }));
+    }
+    if (this.gone.has(path.replace('/channels/', ''))) throw new PbxError(404, 'Channel not found');
+    return null;
+  }
+}
+
+export async function setup(o: { pbx?: FakePbx } = {}) {
   const sql = await freshDb();
   const transport = new FakeTransport();
   const provider = new FakeProvider();
   const weather = new FakeWeather();
   const twilio = new FakeTwilio();
-  const { app, services } = await buildApp({ sql, config, transport, providerFactory: () => provider, weatherFetch: weather.fetch, phoneFetch: twilio.fetch });
+  const { app, services } = await buildApp({ sql, config, transport, providerFactory: () => provider, weatherFetch: weather.fetch, phoneFetch: twilio.fetch, pbx: o.pbx });
   await app.ready();
   const admin = await services.core.createUser({ email: 'admin@test.com', name: 'Ada Admin', password: 'admin-password-1', role: 'admin', workspaceId: null });
   const login = async (email: string, password: string) => {

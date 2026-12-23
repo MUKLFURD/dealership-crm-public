@@ -6,23 +6,28 @@ Calls and texts. A workspace connects one or more phone accounts, each number be
 
 | | Twilio | SIP |
 |---|---|---|
-| Set up with | Account SID and Auth Token | WebSocket address (`wss://`), domain, and a username and password per number |
-| Who runs the call | The server, through Twilio's API. The browser only joins it. | The browser, straight to the provider (JsSIP). It tells the server what happened. |
-| Texts, person or machine, voicemail, buying numbers | Yes | No. Voicemail is the provider's own. |
-| Works with the CRM closed | Yes, callers get voicemail | No |
+| Set up with | Account SID and Auth Token | The fields of a MicroSIP account: server, proxy, username, domain, login, password. More options: transport (UDP, TCP, TLS) and how numbers are dialed. |
+| Who runs the call | The server, through Twilio's API. The browser only joins it. | The server, through our own phone system (Asterisk, `deploy/phone`). The browser only joins it. |
+| Texts, buying numbers | Yes | No |
+| Works with the CRM closed | Yes, callers get voicemail | Yes, callers get voicemail |
 
 **How a Twilio call works.** Every call is a Twilio conference named after the call's id. Calling out: the browser joins first (`hooks/voice/browser`), then the server adds the customer. Calling in: `hooks/voice/in` plays the greetings, `hooks/voice/ring` rings people in turns (the lead's salesperson first), and Answer moves the caller into the conference. The first to press Answer gets it. Hold, keypad tones, the recording notice and recordings are requests to Twilio about the customer's side of the conference. Every hook checks Twilio's signature.
 
-**How a SIP call works.** `web/src/phone/legs.ts` signs in to the provider. The microphone goes through a mixer, so the customer also hears the recording notice and the hold audio, and the browser records both sides and uploads the recording. When the notice is on but there is no uploaded audio for it, the call is not recorded.
+**How a SIP call works.** The same way, with a bridge in Asterisk instead of a conference.
+- *Accounts.* The CRM sends every SIP connection to Asterisk (`sync()`), which signs in to the provider and keeps the sign-in alive. Asterisk only holds them in memory; it gets them again whenever it or the CRM starts. Its manager port tells when a sign-in changes, and Admin shows that.
+- *The browser's side.* JsSIP connects to `/api/phone/sip-ws`, which passes the WebSocket on to Asterisk (`sip-tunnel.ts`, only for logged-in people of this site), and calls a one-time word the server gave it. The sound goes straight between the browser and the server's UDP ports 10000 to 10039.
+- *Channels of a call* are named after its id: `cu-` the customer when we call out, `sn-` the recording, `am-` person or machine, `vm-` the voicemail message, `br-` the bridge. `customer_sid` and `agent_sid` are `sip:` plus the channel.
+- *Sound files* are in the folder both containers share: greetings are copied there, typed ones are read out by `crm-say`, and `crm-mp3` turns a finished recording into the MP3 that is kept with the project.
 
-**Tables:** `phone_connections`, `phone_numbers`, `phone_number_users`, `phone_user_settings`, `phone_threads` (one per project and customer number), `phone_calls`, `phone_texts`, `phone_files`, `phone_greetings`. Tokens and SIP passwords are encrypted. SIP passwords go to the browsers of the people who have that number, because the browser signs in.
+**Tables:** `phone_connections`, `phone_numbers`, `phone_number_users`, `phone_user_settings`, `phone_threads` (one per project and customer number), `phone_calls`, `phone_texts`, `phone_files`, `phone_greetings`. Tokens and SIP passwords are encrypted and never leave the server.
 
 **Files**
 - `accounts.ts` connections and numbers. Bringing in a Twilio number remembers how it was set up and puts that back when it is taken out.
 - `greetings.ts` welcome, recording notice, hold and voicemail, per project. Twilio fetches the audio through signed links.
-- `service.ts` calls, texts and conversations. `tick()` runs every minute: closes calls Twilio forgot to report, and picks up texts that did not arrive by hook.
+- `service.ts` calls, texts and conversations, and everything both kinds of calls share. `tick()` runs every minute: closes calls Twilio forgot to report, and picks up texts that did not arrive by hook.
+- `sip-calls.ts` calls on SIP accounts. `pbx.ts` the connection to Asterisk; `test/helpers.ts` has a stand-in for it.
 - `twilio.ts` the few Twilio requests we use, signatures, browser tokens and TwiML. `live.ts` pushes news to open tabs (`GET /api/phone/events`).
 
 **Other modules:** asks `leads` and `contacts` who a number belongs to (`byPhones`), and adds `call`, `text_in` and `text_out` to the lead's timeline.
 
-**Deploy:** the browser must be allowed to use the microphone and reach Twilio or the SIP provider; see the headers in `deploy/Caddyfile`. Twilio must be able to reach `PUBLIC_URL` over https.
+**Deploy:** the browser must be allowed to use the microphone and reach Twilio; see the headers in `deploy/Caddyfile`. Twilio must be able to reach `PUBLIC_URL` over https. SIP needs the `phone` service of `deploy/docker-compose.yml`, and `PHONE_HOST` and `PHONE_DIR` for the CRM. Docker opens UDP ports 10000 to 10039 on the server itself; a firewall at the hosting company has to allow them too. Without `PHONE_HOST`, as on a developer's computer, only Twilio works. To look inside: `docker compose logs phone` and `docker compose exec phone asterisk -rx "pjsip show registrations"`.

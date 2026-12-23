@@ -2,14 +2,14 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { useNavigate } from 'react-router-dom';
 import { api, get } from '../api';
 import { useSession } from '../session';
-import { needMicrophone, sipLeg, sipLine, twilioLeg, type Connect, type Leg, type SipLine, type SipLogin } from './legs';
+import { needMicrophone, sipLeg, twilioLeg, type Connect, type Leg } from './legs';
 import { ringIn, textSound } from './sound';
 import CallWindow from './CallWindow';
 import type { PhoneCall, ProjectPhone } from './types';
 
 export const MAX_LINES = 3;
 /** One of our calls. since: when we started talking, by this computer's clock. */
-export interface Line { call: PhoneCall; leg: Leg | null; muted: boolean; held: boolean; since: number | null; warn: string }
+export interface Line { call: PhoneCall; leg: Leg | null; muted: boolean; held: boolean; since: number | null }
 export interface Ringing { call: PhoneCall; silent: boolean }
 export interface News { threadId: string; projectId: string; name: string; body: string; files: number }
 
@@ -25,8 +25,6 @@ interface Phone {
   call: (to: string, from?: string) => Promise<void>; answer: (id: string) => Promise<void>; toVoicemail: (id: string) => Promise<void>; silence: (id: string) => void;
   hangup: (id: string) => void; mute: (id: string, on: boolean) => void; hold: (id: string, on: boolean) => Promise<void>; talkTo: (id: string) => Promise<void>; keys: (id: string, digits: string) => void;
   closeEnded: () => void; clearError: () => void; clearNews: () => void; openThread: (threadId: string, projectId?: string) => void;
-  /** SIP numbers whose provider is not reachable right now. */
-  sipDown: string[];
 }
 const PhoneContext = createContext<Phone | null>(null);
 export function usePhone(): Phone {
@@ -57,12 +55,9 @@ export function PhoneProvider({ children }: { children: ReactNode }) {
   const [ringMe, setRingMeState] = useState(true);
   const [phone, setPhone] = useState<ProjectPhone | null>(null);
   const [from, setFromState] = useState('');
-  const [sipDown, setSipDown] = useState<string[]>([]);
   // the handlers below run outside React's drawing, so they read the newest state here
   const now = useRef({ lines, ringing });
   now.current = { lines, ringing };
-  const sip = useRef(new Map<string, SipLine>());
-  const sipRinging = useRef(new Map<string, any>());
 
   const patch = useCallback((id: string, x: Partial<Line> | ((l: Line) => Partial<Line>)) =>
     setLines((all) => all.map((l) => (l.call.id === id ? { ...l, ...(typeof x === 'function' ? x(l) : x) } : l))), []);
@@ -84,14 +79,13 @@ export function PhoneProvider({ children }: { children: ReactNode }) {
   const update = useCallback((c: PhoneCall) => {
     const mine = now.current.lines.find((l) => l.call.id === c.id);
     if (!mine) { setEnded((e) => (e?.id === c.id ? c : e)); return; }
-    if (c.status === 'ended') { setLines((all) => all.filter((l) => l.call.id !== c.id)); setEnded(c); return; }
+    if (c.status === 'ended') { mine.leg?.close(); setLines((all) => all.filter((l) => l.call.id !== c.id)); setEnded(c); return; }
     patch(c.id, (l) => ({ call: { ...c, note: l.call.note }, since: c.status === 'active' ? l.since ?? Date.now() : null }));
   }, [patch]);
   const refresh = useCallback(async () => {
-    const me = await get<{ ringMe: boolean; ringing: PhoneCall[]; sip: SipLogin[] }>('/api/phone/me');
+    const me = await get<{ ringMe: boolean; ringing: PhoneCall[] }>('/api/phone/me');
     setRingMeState(me.ringMe);
-    setRinging((old) => [...old.filter((r) => sipRinging.current.has(r.call.id)), ...me.ringing.filter((c) => !sipRinging.current.has(c.id) && !now.current.lines.some((l) => l.call.id === c.id))
-      .map((call) => old.find((r) => r.call.id === call.id) ?? { call, silent: false })]);
+    setRinging((old) => me.ringing.filter((c) => !now.current.lines.some((l) => l.call.id === c.id)).map((call) => old.find((r) => r.call.id === call.id) ?? { call, silent: false }));
     for (const l of now.current.lines) get<{ call: PhoneCall }>(`/api/phone/calls/${l.call.id}`).then((r) => update(r.call)).catch(() => {});
     return me;
   }, [update]);
@@ -106,58 +100,15 @@ export function PhoneProvider({ children }: { children: ReactNode }) {
       setRinging((r) => [...r.filter((x) => x.call.id !== c.id), { call: c, silent: false }]);
       notify(`${c.name} is calling`, `On ${c.number_label}`);
     });
-    on('ring_stop', ({ callId }) => { if (!sipRinging.current.has(callId)) setRinging((r) => r.filter((x) => x.call.id !== callId)); });
+    on('ring_stop', ({ callId }) => setRinging((r) => r.filter((x) => x.call.id !== callId)));
     on('call', update);
     on('call_failed', ({ callId, error }) => { if (now.current.lines.some((l) => l.call.id === callId)) setError(error); });
     on('text', (n: News) => { if (!(document.hasFocus() && window.location.pathname === `/calls/${n.threadId}`)) setNews(n); textSound(); notify(`Text from ${n.name}`, n.body || 'Sent a file'); });
+    // a SIP account signed in, or no longer is
+    on('numbers', () => window.dispatchEvent(new Event('crm:numbers-changed')));
     on('changed', (detail) => window.dispatchEvent(new CustomEvent('crm:phone-changed', { detail })));
     return () => es.close();
   }, [refresh, update]);
-
-  // ---- SIP numbers: this browser is signed in to the provider itself ----
-  useEffect(() => {
-    let off = false;
-    const lines = sip.current;
-    const start = async () => {
-      const { sip: logins } = await get<{ sip: SipLogin[] }>('/api/phone/me');
-      if (off) return;
-      const key = (l: SipLogin) => JSON.stringify(l);
-      for (const [id, l] of lines) if (!logins.some((x) => key(x) === key(l.login))) { l.ua.stop(); lines.delete(id); }
-      setSipDown(logins.filter((x) => !lines.get(x.numberId)?.ready).map((x) => x.numberId));
-      for (const login of logins) {
-        if (lines.has(login.numberId)) continue;
-        const line = await sipLine(login, (ready) => setSipDown((d) => (ready ? d.filter((x) => x !== login.numberId) : [...new Set([...d, login.numberId])])),
-          async (session, from, callKey) => {
-            let live = true, id = '';
-            const over = () => {
-              live = false;
-              if (!id || !sipRinging.current.delete(id)) return;
-              setRinging((r) => r.filter((x) => x.call.id !== id));
-              api('POST', `/api/phone/calls/${id}/sip`, { event: 'ended' }).catch(() => {});
-            };
-            session.on('failed', over); session.on('ended', over);
-            const r = await api<{ call: PhoneCall; wait: number | null }>('POST', '/api/phone/sip/incoming', { numberId: login.numberId, from, key: callKey }).catch(() => null);
-            if (!r) return;
-            id = r.call.id;
-            sipRinging.current.set(id, session);
-            if (!live) { over(); return; }
-            if (r.wait === null) return; // muted, closed or "do not ring me": the provider's own voicemail takes it
-            setTimeout(() => {
-              if (!live || !sipRinging.current.has(id)) return;
-              setRinging((x) => [...x.filter((y) => y.call.id !== id), { call: r.call, silent: false }]);
-              notify(`${r.call.name} is calling`, `On ${r.call.number_label}`);
-            }, r.wait * 1000);
-          }).catch(() => null);
-        if (!line) continue;
-        if (off) { line.ua.stop(); return; }
-        lines.set(login.numberId, line);
-      }
-    };
-    start().catch(() => {});
-    const again = () => { start().catch(() => {}); };
-    window.addEventListener('crm:numbers-changed', again);
-    return () => { off = true; window.removeEventListener('crm:numbers-changed', again); lines.forEach((l) => l.ua.stop()); lines.clear(); };
-  }, [user.id]);
 
   // ---- ringing sound, and a warning before a call is cut off by leaving ----
   const loud = ringing.some((r) => !r.silent) && !lines.some((l) => l.since && !l.held);
@@ -189,17 +140,12 @@ export function PhoneProvider({ children }: { children: ReactNode }) {
     setTimeout(() => check(false), 2500);
     setTimeout(() => check(true), 9000);
   };
-  const connect = async (call: PhoneCall, c: Connect, session?: any) => {
+  const connect = async (call: PhoneCall, c: Connect) => {
     setEnded(null); setNews(null);
-    setLines((all) => [...all, { call, leg: null, muted: false, held: false, since: null, warn: '' }]);
+    setLines((all) => [...all, { call, leg: null, muted: false, held: false, since: null }]);
     try {
-      let leg: Leg;
-      if (c.kind === 'twilio') leg = await twilioLeg(call.id, c.token, () => gone(call.id));
-      else {
-        const line = sip.current.get(c.numberId);
-        if (!session && !line?.ready) throw new Error('The SIP provider cannot be reached right now. Check the SIP address and login in Admin, Phone numbers.');
-        leg = await sipLeg(call.id, call.project_id, c, session ? { session } : { ua: line!.ua, to: call.phone, domain: line!.login.domain }, { gone: () => gone(call.id), warn: (warn) => patch(call.id, { warn }) });
-      }
+      const over = () => gone(call.id);
+      const leg = c.kind === 'twilio' ? await twilioLeg(call.id, c.token, over) : await sipLeg(call.id, c, over);
       // hung up before the sound was ready
       if (!now.current.lines.some((l) => l.call.id === call.id)) { leg.hangup().catch(() => {}); return; }
       patch(call.id, { leg });
@@ -214,7 +160,7 @@ export function PhoneProvider({ children }: { children: ReactNode }) {
   const starting = useRef(false);
 
   const value: Phone = {
-    lines, ringing, ended, error, news, ringMe, phone, reloadPhone, from, setFrom, sipDown,
+    lines, ringing, ended, error, news, ringMe, phone, reloadPhone, from, setFrom,
     setRingMe: async (on) => {
       setRingMeState(on);
       if (on && 'Notification' in window && Notification.permission === 'default') Notification.requestPermission().catch(() => {});
@@ -236,17 +182,14 @@ export function PhoneProvider({ children }: { children: ReactNode }) {
     answer: (id) => guard(async () => {
       if (now.current.lines.length >= MAX_LINES) throw new Error('All 3 lines are in use. End a call first.');
       await needMicrophone();
-      const session = sipRinging.current.get(id);
       const r = await api<{ call: PhoneCall; connect: Connect }>('POST', `/api/phone/calls/${id}/answer`).catch((e) => { setRinging((all) => all.filter((x) => x.call.id !== id)); throw e; });
-      sipRinging.current.delete(id);
       setRinging((all) => all.filter((x) => x.call.id !== id));
       await holdOthers(id);
-      await connect(r.call, r.connect, session);
+      await connect(r.call, r.connect);
     }),
     toVoicemail: (id) => guard(async () => {
-      const session = sipRinging.current.get(id);
       setRinging((all) => all.filter((x) => x.call.id !== id));
-      if (session) session.terminate({ status_code: 486 }); else await api('POST', `/api/phone/calls/${id}/voicemail`);
+      await api('POST', `/api/phone/calls/${id}/voicemail`);
     }),
     silence: (id) => setRinging((all) => all.map((x) => (x.call.id === id ? { ...x, silent: true } : x))),
     hangup: (id) => guard(async () => {
