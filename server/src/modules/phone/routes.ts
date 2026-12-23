@@ -14,15 +14,30 @@ const timeZone = z.string().max(60).refine((z) => { try { new Intl.DateTimeForma
 const newNumber = { projectId: z.uuid(), label: z.string().trim().max(60).default(''), userIds: z.array(z.uuid()).max(100).default([]) };
 const greeting = z.object({ id: z.uuid(), kind: z.enum(GREETING_KINDS as [string, ...string[]]) });
 
-/** What an admin sees of a connection. Never the secrets. */
-const connectionView = (c: Connection) => ({ id: c.id, kind: c.kind, label: c.label, account: c.account_sid ? `${c.account_sid.slice(0, 6)}…${c.account_sid.slice(-4)}` : null, server: c.sip_server, domain: c.sip_domain });
+const host = (what: string) => z.string().trim().transform((x) => x.replace(/^sips?:/i, '')).refine((x) => /^[a-zA-Z0-9]([a-zA-Z0-9.-]*[a-zA-Z0-9])?(:\d{1,5})?$/.test(x), `${what}: type only the address, such as sip.provider.com or 203.0.113.5:5060`);
+/** Without anything that means something else inside a SIP address. */
+const sipUser = z.string().trim().max(200).regex(/^[^\s@:;<>"?,/]*$/, 'Type only the name, without @ and what comes after it');
+/** A SIP account, the same fields as in MicroSIP. */
+const sipAccount = {
+  server: host('SIP server'), proxy: z.string().trim().max(300).regex(/^[\w.:;, -]*$/, 'SIP proxy: type only the address, such as proxy.provider.com').default(''),
+  username: sipUser.min(1, 'Type the username'), domain: z.union([z.literal(''), host('Domain')]).default(''),
+  // some providers have logins such as name@company
+  login: z.string().trim().max(200).default(''), password: z.string().min(1, 'Type the password').max(200),
+  transport: z.enum(['udp', 'tcp', 'tls']).default('udp'), dialAs: z.enum(['1', '+1', '10']).default('1'), prefix: z.string().trim().max(10).regex(/^[0-9*#+]*$/, 'The dialing prefix can only have digits, * and #').default(''),
+};
 const numberView = (n: PhoneNumber) => ({
-  id: n.id, connection_id: n.connection_id, project_id: n.project_id, phone: n.phone, label: n.label, kind: n.kind, users: n.users, sip_username: n.sip_username,
+  id: n.id, connection_id: n.connection_id, project_id: n.project_id, phone: n.phone, label: n.label, kind: n.kind, users: n.users,
   record: n.record, notice: n.notice, ring_rule: n.ring_rule, ring_seconds: n.ring_seconds, hours: n.hours, time_zone: n.time_zone,
 });
 
 export function phoneRoutes(app: FastifyInstance, phones: PhoneService, core: CoreService, publicUrl: string) {
-  const { accounts, greetings, live } = phones;
+  const { accounts, greetings, live, sip } = phones;
+  /** What an admin sees of a connection. Never the secrets. */
+  const connectionView = (c: Connection) => ({
+    id: c.id, kind: c.kind, label: c.label, account: c.account_sid ? `${c.account_sid.slice(0, 6)}…${c.account_sid.slice(-4)}` : null,
+    sip: c.kind === 'sip' ? { server: c.sip_server, proxy: c.sip_proxy, username: c.sip_username, domain: c.sip_domain === c.sip_server ? '' : c.sip_domain, login: c.sip_login, transport: c.sip_transport, dialAs: c.sip_dial_as, prefix: c.sip_prefix } : null,
+    status: c.kind === 'sip' ? sip.status(c) : null,
+  });
 
   // ---- admin: connections and numbers ----
   app.get('/api/phone/connections', async (req) => {
@@ -40,22 +55,28 @@ export function phoneRoutes(app: FastifyInstance, phones: PhoneService, core: Co
     const admin = requireAdmin(req);
     const b = parse(z.discriminatedUnion('kind', [
       z.object({ kind: z.literal('twilio'), label: z.string().max(60).default(''), accountSid: z.string().trim().regex(/^AC[0-9a-fA-F]{32}$/, 'The Account SID starts with AC and has 34 characters'), authToken: z.string().trim().min(20, 'Copy the whole Auth Token').max(100) }),
-      z.object({ kind: z.literal('sip'), label: z.string().max(60).default(''), server: z.string().trim().regex(/^wss:\/\/\S+$/, 'The address starts with wss://').max(300), domain: z.string().trim().regex(/^[a-zA-Z0-9.-]+(:\d+)?$/, 'Only the domain, such as sip.provider.com').max(200) }),
+      z.object({ kind: z.literal('sip'), label: z.string().max(60).default(''), ...sipAccount }),
     ]), req.body);
     const c = b.kind === 'twilio' ? await accounts.connectTwilio(admin, b) : await accounts.connectSip(admin, b);
     await core.audit(admin.id, 'phone.connect', c.label, { kind: c.kind });
+    // saved even when the provider says no, so it can be corrected
+    if (c.kind === 'sip') await sip.tryOut(c.id);
     return { connection: connectionView(c) };
   });
   app.patch('/api/phone/connections/:id', async (req) => {
     const admin = requireAdmin(req);
-    await accounts.updateConnection(admin, parse(idParam, req.params).id, parse(z.object({ label: z.string().max(60).optional(), authToken: z.string().trim().min(20).max(100).optional(),
-      server: z.string().trim().regex(/^wss:\/\/\S+$/, 'The address starts with wss://').max(300).optional(), domain: z.string().trim().regex(/^[a-zA-Z0-9.-]+(:\d+)?$/).max(200).optional() }), req.body));
-    return { ok: true };
+    const b = parse(z.object({ label: z.string().max(60).optional(), authToken: z.string().trim().min(20).max(100).optional(),
+      // no password: keep the one saved
+      sip: z.object({ ...sipAccount, password: z.string().max(200).default('') }).optional() }), req.body);
+    const c = await accounts.updateConnection(admin, parse(idParam, req.params).id, b);
+    if (b.sip) await sip.tryOut(c.id);
+    return { connection: connectionView(c) };
   });
   app.delete('/api/phone/connections/:id', async (req) => {
     const admin = requireAdmin(req);
     const { id } = parse(idParam, req.params);
     await accounts.disconnect(admin, id);
+    await sip.sync().catch(() => {}); // when the phone system is away, it gets the new list as soon as it is back
     await core.audit(admin.id, 'phone.disconnect', id);
     return { ok: true };
   });
@@ -68,7 +89,7 @@ export function phoneRoutes(app: FastifyInstance, phones: PhoneService, core: Co
     const b = parse(z.discriminatedUnion('from', [
       z.object({ from: z.literal('twilio'), sid: z.string().regex(/^PN[0-9a-fA-F]{32}$/), ...newNumber }),
       z.object({ from: z.literal('buy'), phone: z.string().regex(/^\+1\d{10}$/), ...newNumber }),
-      z.object({ from: z.literal('sip'), phone, username: z.string().trim().min(1, 'Type the SIP username').max(200), password: z.string().min(1, 'Type the SIP password').max(200), ...newNumber }),
+      z.object({ from: z.literal('sip'), phone, ...newNumber }),
     ]), req.body);
     const n = b.from === 'twilio' ? await accounts.importTwilio(admin, id, b) : b.from === 'buy' ? await accounts.buy(admin, id, b) : await accounts.addSip(admin, id, b);
     await core.audit(admin.id, b.from === 'buy' ? 'phone.buy' : 'phone.add_number', n.phone);
@@ -76,8 +97,7 @@ export function phoneRoutes(app: FastifyInstance, phones: PhoneService, core: Co
   });
   app.put('/api/phone/numbers/:id/assign', async (req) => {
     const admin = requireAdmin(req);
-    await accounts.assign(admin, parse(idParam, req.params).id, parse(z.object({ projectId: z.uuid().optional(), userIds: z.array(z.uuid()).max(100).optional(),
-      sipUsername: z.string().trim().max(200).optional(), sipPassword: z.string().max(200).optional() }), req.body));
+    await accounts.assign(admin, parse(idParam, req.params).id, parse(z.object({ projectId: z.uuid().optional(), userIds: z.array(z.uuid()).max(100).optional() }), req.body));
     return { ok: true };
   });
   app.delete('/api/phone/numbers/:id', async (req) => {
@@ -98,8 +118,11 @@ export function phoneRoutes(app: FastifyInstance, phones: PhoneService, core: Co
     const numbers = await accounts.numbersInProject(id);
     const people = new Map<string, string>();
     for (const u of numbers.flatMap((n) => n.users)) if (!people.has(u)) people.set(u, (await core.getUser(u))?.name ?? 'Someone');
+    // SIP accounts that are not signed in, so their numbers do not work right now
+    const down = new Set<string>();
+    for (const n of numbers) if (n.kind === 'sip' && !sip.status(await accounts.connection(n.connection_id)).ok) down.add(n.id);
     return {
-      numbers: numbers.map((n) => ({ ...numberView(n), sip_username: undefined, mine: user.role === 'admin' || n.users.includes(user.id), rings_me: n.users.includes(user.id) })),
+      numbers: numbers.map((n) => ({ ...numberView(n), down: down.has(n.id), mine: user.role === 'admin' || n.users.includes(user.id), rings_me: n.users.includes(user.id) })),
       people: [...people].map(([id, name]) => ({ id, name })), greetings: await greetings.list(id),
     };
   });
@@ -137,10 +160,9 @@ export function phoneRoutes(app: FastifyInstance, phones: PhoneService, core: Co
   });
 
   // ---- the person's own phone ----
-  /** Everything a freshly opened tab needs: what is ringing, and SIP logins for the numbers assigned to this person. */
   app.get('/api/phone/me', async (req) => {
     const user = requireUser(req);
-    return { ringMe: await phones.ringMe(user.id), ringing: await phones.ringingFor(user), sip: await accounts.sipLogins(user) };
+    return { ringMe: await phones.ringMe(user.id), ringing: await phones.ringingFor(user) };
   });
   app.put('/api/phone/me', async (req) => {
     const user = requireUser(req);
@@ -152,7 +174,8 @@ export function phoneRoutes(app: FastifyInstance, phones: PhoneService, core: Co
     reply.hijack();
     live.add(user, reply.raw);
   });
-  app.addHook('preClose', async () => live.closeAll());
+  app.addHook('onReady', async () => sip.start());
+  app.addHook('preClose', async () => { live.closeAll(); sip.stop(); });
 
   // ---- conversations ----
   app.get('/api/phone/waiting', async (req) => {
@@ -219,21 +242,6 @@ export function phoneRoutes(app: FastifyInstance, phones: PhoneService, core: Co
   app.get('/api/phone/calls/:id/recording', async (req, reply) => {
     const r = await phones.recording(requireUser(req), parse(idParam, req.params).id);
     return sound(req, reply, r.data, r.mime);
-  });
-  // calls on SIP run in the browser, which tells us about them
-  app.post('/api/phone/sip/incoming', async (req) => phones.sipIncoming(requireUser(req), parse(z.object({ numberId: z.uuid(), from: z.string().max(100), key: z.string().min(1).max(300) }), req.body)));
-  app.post('/api/phone/calls/:id/sip', async (req) => {
-    await phones.sipNews(requireUser(req), parse(idParam, req.params).id, parse(z.object({ event: z.enum(['ringing', 'answered', 'notice', 'hold', 'resume', 'ended']), by: z.enum(['us', 'them']).optional(), reason: z.string().max(200).optional() }), req.body));
-    return { ok: true };
-  });
-  app.post('/api/phone/calls/:id/sip-recording', async (req) => {
-    const user = requireUser(req);
-    const { id } = parse(idParam, req.params);
-    const { seconds } = parse(z.object({ seconds: z.coerce.number().int().min(0).max(24 * 3600) }), req.query);
-    const f = await req.file({ limits: { fileSize: 200 * 1024 * 1024, files: 1 } });
-    if (!f) throw badRequest('No recording');
-    await phones.sipRecording(user, id, await f.toBuffer(), f.mimetype.split(';')[0], seconds);
-    return { ok: true };
   });
 
   // ---- Twilio calling us ----

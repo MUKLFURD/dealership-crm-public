@@ -78,7 +78,6 @@ export default function CallWindow() {
           <div className="ph-live">
             <div className="ph-who"><button title="Open calls and texts" onClick={() => p.openThread(cur.call.thread_id, cur.call.project_id)}>{cur.call.name}</button><span className="ph-clock">{talked(cur)}</span></div>
             <div className="ph-state">{state}</div>
-            {cur.warn && <div className="ph-warn">{cur.warn}</div>}
             <div className="ph-row">
               <button className={`ph-btn${cur.muted ? ' on' : ''}`} aria-pressed={cur.muted} disabled={!cur.leg} onClick={() => p.mute(cur.call.id, !cur.muted)}>{cur.muted ? 'Unmute' : 'Mute'}</button>
               <button className="ph-btn" disabled={!cur.leg || !cur.since} onClick={() => (cur.held ? p.talkTo(cur.call.id) : p.hold(cur.call.id, true))}>{cur.held ? 'Resume' : 'Hold'}</button>

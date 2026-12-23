@@ -21,11 +21,11 @@ export interface ThreadRow extends PhoneThread {
 }
 export interface OpenHours { on: boolean; from: string; to: string }
 export interface PhoneNumber {
-  id: string; connection_id: string; project_id: string | null; phone: string; label: string; kind: 'twilio' | 'sip'; users: string[]; sip_username?: string | null;
+  id: string; connection_id: string; project_id: string | null; phone: string; label: string; kind: 'twilio' | 'sip'; users: string[];
   record: boolean; notice: boolean; ring_rule: 'owner' | 'all'; ring_seconds: number; hours: OpenHours[] | null; time_zone: string;
 }
-/** A number as someone in the project sees it. mine: they can call and text from it. */
-export interface MyNumber extends PhoneNumber { mine: boolean; rings_me: boolean }
+/** A number as someone in the project sees it. mine: they can call and text from it. down: its SIP account is not signed in. */
+export interface MyNumber extends PhoneNumber { mine: boolean; rings_me: boolean; down: boolean }
 export type GreetingKind = 'welcome' | 'notice' | 'hold' | 'voicemail';
 export interface Greeting { kind: GreetingKind; is_on: boolean; mode: 'file' | 'text' | 'music'; body: string; file_name: string | null; updated_at: string | null }
 export interface ProjectPhone { numbers: MyNumber[]; people: { id: string; name: string }[]; greetings: Greeting[] }

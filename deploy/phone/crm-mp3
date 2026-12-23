@@ -1,0 +1,8 @@
+#!/bin/sh
+# crm-mp3 <name>: makes rec/<name>.mp3 out of rec/<name>.wav
+set -eu
+cd /data/phone/rec
+nice lame --quiet -m m -b 24 --resample 16 "$1.wav" "$1.part"
+chmod 644 "$1.part"
+mv "$1.part" "$1.mp3"
+rm -f "$1.wav"

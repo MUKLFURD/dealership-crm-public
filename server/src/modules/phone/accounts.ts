@@ -11,12 +11,19 @@ export type ConnectionKind = 'twilio' | 'sip';
 export interface Connection {
   id: string; workspace_id: string; kind: ConnectionKind; label: string;
   account_sid: string | null; auth_token_enc: string | null; api_key_sid: string | null; api_key_secret_enc: string | null; app_sid: string | null;
-  texts_checked_at: Date | null; sip_server: string | null; sip_domain: string | null; created_at: Date;
+  texts_checked_at: Date | null; created_at: Date;
+  sip_server: string | null; sip_domain: string | null; sip_proxy: string; sip_username: string; sip_login: string; sip_password_enc: string | null;
+  sip_transport: 'udp' | 'tcp' | 'tls'; sip_dial_as: '1' | '+1' | '10'; sip_prefix: string;
+}
+/** A SIP account, with the same fields as in MicroSIP. */
+export interface SipAccount {
+  server: string; proxy: string; username: string; domain: string; login: string; password: string;
+  transport: Connection['sip_transport']; dialAs: Connection['sip_dial_as']; prefix: string;
 }
 export interface OpenHours { on: boolean; from: string; to: string }
 export interface PhoneNumber {
   id: string; connection_id: string; project_id: string | null; phone: string; label: string; provider_sid: string | null;
-  previous: Record<string, string> | null; sip_username: string | null; sip_password_enc: string | null;
+  previous: Record<string, string> | null;
   record: boolean; notice: boolean; ring_rule: 'owner' | 'all'; ring_seconds: number; hours: OpenHours[] | null; time_zone: string;
   /** joined in */
   kind: ConnectionKind; users: string[];
@@ -95,21 +102,29 @@ export class PhoneAccounts {
     return c;
   }
 
-  async connectSip(admin: User, input: { label: string; server: string; domain: string }): Promise<Connection> {
-    const [c] = await this.sql<Connection[]>`insert into phone_connections (workspace_id, kind, label, sip_server, sip_domain, created_by)
-      values (${workspaceOf(admin)}, 'sip', ${input.label.trim() || input.domain}, ${input.server}, ${input.domain}, ${admin.id}) returning *`;
+  async connectSip(admin: User, i: SipAccount & { label: string }): Promise<Connection> {
+    const [c] = await this.sql<Connection[]>`insert into phone_connections
+      (workspace_id, kind, label, sip_server, sip_proxy, sip_username, sip_domain, sip_login, sip_password_enc, sip_transport, sip_dial_as, sip_prefix, created_by)
+      values (${workspaceOf(admin)}, 'sip', ${i.label.trim() || i.server}, ${i.server}, ${i.proxy}, ${i.username}, ${i.domain || i.server}, ${i.login}, ${this.box.encrypt(i.password)},
+        ${i.transport}, ${i.dialAs}, ${i.prefix}, ${admin.id}) returning *`;
     return c;
   }
 
-  async updateConnection(admin: User, id: string, p: { label?: string; authToken?: string; server?: string; domain?: string }) {
+  async updateConnection(admin: User, id: string, p: { label?: string; authToken?: string; sip?: Partial<SipAccount> }): Promise<Connection> {
     const c = await this.managedConnection(admin, id);
     if (p.authToken) {
       if (c.kind !== 'twilio') throw badRequest('Only Twilio connections have an Auth Token');
       await new Twilio({ accountSid: c.account_sid!, authToken: p.authToken }, this.fetch).request('GET', '.json');
       await this.sql`update phone_connections set auth_token_enc = ${this.box.encrypt(p.authToken)} where id = ${id}`;
     }
-    await this.sql`update phone_connections set label = ${p.label?.trim() || c.label},
-      sip_server = ${c.kind === 'sip' ? p.server ?? c.sip_server : null}, sip_domain = ${c.kind === 'sip' ? p.domain ?? c.sip_domain : null} where id = ${id}`;
+    if (p.sip && c.kind === 'sip') {
+      const i = p.sip, server = i.server ?? c.sip_server!;
+      await this.sql`update phone_connections set sip_server = ${server}, sip_proxy = ${i.proxy ?? c.sip_proxy}, sip_username = ${i.username ?? c.sip_username},
+        sip_domain = ${(i.domain ?? c.sip_domain) || server}, sip_login = ${i.login ?? c.sip_login}, sip_password_enc = ${i.password ? this.box.encrypt(i.password) : c.sip_password_enc},
+        sip_transport = ${i.transport ?? c.sip_transport}, sip_dial_as = ${i.dialAs ?? c.sip_dial_as}, sip_prefix = ${i.prefix ?? c.sip_prefix} where id = ${id}`;
+    }
+    await this.sql`update phone_connections set label = ${p.label?.trim() || c.label} where id = ${id}`;
+    return this.connection(id);
   }
 
   /** Puts every number back to how it was set up before, and takes the CRM's key and app out of Twilio. */
@@ -152,12 +167,22 @@ export class PhoneAccounts {
     const [n] = await this.sql<PhoneNumber[]>`${this.select} where c.account_sid = ${accountSid} and n.phone = ${phone} order by n.created_at limit 1`;
     return n ?? null;
   }
-  /** SIP numbers this person can use, with the login their browser needs. */
-  async sipLogins(user: User) {
-    const rows = await this.sql<(PhoneNumber & { sip_server: string; sip_domain: string })[]>`
-      select n.*, c.sip_server, c.sip_domain from phone_numbers n join phone_connections c on c.id = n.connection_id
-      join phone_number_users u on u.number_id = n.id and u.user_id = ${user.id} where c.kind = 'sip' and n.project_id is not null`;
-    return rows.map((n) => ({ numberId: n.id, server: n.sip_server, domain: n.sip_domain, username: n.sip_username!, password: this.box.decrypt(n.sip_password_enc!) }));
+  /** Every SIP account of every workspace that is filled in, with its password: the phone system signs in to all of them. */
+  async sipConnections(): Promise<(Connection & { password: string })[]> {
+    const rows = await this.sql<Connection[]>`select * from phone_connections where kind = 'sip' and sip_username <> '' and sip_password_enc is not null order by created_at`;
+    return rows.map((c) => ({ ...c, password: this.box.decrypt(c.sip_password_enc!) }));
+  }
+  /**
+   * Our number that a call on this SIP account is for. called: what the provider put in the request, a phone number or the username.
+   * A provider that does not say on which account it calls can only be told apart by that, so accounts at the same server count too.
+   */
+  async sipNumber(connectionId: string, called: string[]): Promise<PhoneNumber | null> {
+    const rows = await this.sql<(PhoneNumber & { sip_username: string })[]>`select n.*, c.kind, c.sip_username, '{}'::uuid[] as users from phone_numbers n
+      join phone_connections c on c.id = n.connection_id
+      where c.kind = 'sip' and c.sip_server = (select sip_server from phone_connections where id = ${connectionId}) order by (c.id = ${connectionId}) desc, n.created_at`;
+    // the first one first: the username is often the main number, also on a call to another number of the account
+    const n = called.map(parsePhone).map((p) => rows.find((x) => x.phone === p)).find((x) => x) ?? rows.find((x) => called.includes(x.sip_username)) ?? rows.find((x) => x.connection_id === connectionId);
+    return n ? this.number(n.id) : null;
   }
 
   /** Can this person call, text and answer with this number? */
@@ -222,7 +247,7 @@ export class PhoneAccounts {
     return this.insertNumber(c, { ...input, phone: now.phone_number, provider_sid: input.sid, previous });
   }
 
-  async addSip(admin: User, connectionId: string, input: NewNumber & { phone: string; username: string; password: string }): Promise<PhoneNumber> {
+  async addSip(admin: User, connectionId: string, input: NewNumber & { phone: string }): Promise<PhoneNumber> {
     const c = await this.managedConnection(admin, connectionId);
     if (c.kind !== 'sip') throw badRequest('This is not a SIP connection');
     await this.checkOwners(admin, input);
@@ -230,7 +255,7 @@ export class PhoneAccounts {
     if (!phone) throw badRequest('Type the full phone number, such as (512) 555-0100');
     const [taken] = await this.sql`select 1 from phone_numbers where connection_id = ${c.id} and phone = ${phone}`;
     if (taken) throw badRequest('This number is in the CRM already');
-    return this.insertNumber(c, { ...input, phone, sip_username: input.username, sip_password: input.password });
+    return this.insertNumber(c, { ...input, phone });
   }
 
   /** Everything a customer does with the number goes to the CRM. The app and trunk are cleared because they would win. */
@@ -242,11 +267,11 @@ export class PhoneAccounts {
     };
   }
 
-  private async insertNumber(c: Connection, i: NewNumber & { phone: string; provider_sid?: string; previous?: Record<string, string> | null; sip_username?: string; sip_password?: string }) {
+  private async insertNumber(c: Connection, i: NewNumber & { phone: string; provider_sid?: string; previous?: Record<string, string> | null }) {
     const id = await this.sql.begin(async (tx) => {
-      const [n] = await tx<{ id: string }[]>`insert into phone_numbers (connection_id, project_id, phone, label, provider_sid, previous, sip_username, sip_password_enc, time_zone)
+      const [n] = await tx<{ id: string }[]>`insert into phone_numbers (connection_id, project_id, phone, label, provider_sid, previous, time_zone)
         values (${c.id}, ${i.projectId}, ${i.phone}, ${i.label.trim() || showPhone(i.phone)}, ${i.provider_sid ?? null}, ${i.previous ? tx.json(i.previous) : null},
-          ${i.sip_username ?? null}, ${i.sip_password ? this.box.encrypt(i.sip_password) : null}, ${areaInfo(i.phone)?.timeZone ?? 'America/New_York'}) returning id`;
+          ${areaInfo(i.phone)?.timeZone ?? 'America/New_York'}) returning id`;
       for (const u of i.userIds) await tx`insert into phone_number_users (number_id, user_id) values (${n.id}, ${u})`;
       return n.id;
     });
@@ -262,13 +287,11 @@ export class PhoneAccounts {
   }
 
   /** Admins: which project a number belongs to and who has it. */
-  async assign(admin: User, id: string, p: { projectId?: string; userIds?: string[]; sipUsername?: string; sipPassword?: string }) {
-    const { n } = await this.managedNumber(admin, id);
+  async assign(admin: User, id: string, p: { projectId?: string; userIds?: string[] }) {
+    await this.managedNumber(admin, id);
     await this.checkOwners(admin, p);
     await this.sql.begin(async (tx) => {
       if (p.projectId) await tx`update phone_numbers set project_id = ${p.projectId} where id = ${id}`;
-      if (n.kind === 'sip' && p.sipUsername) await tx`update phone_numbers set sip_username = ${p.sipUsername} where id = ${id}`;
-      if (n.kind === 'sip' && p.sipPassword) await tx`update phone_numbers set sip_password_enc = ${this.box.encrypt(p.sipPassword)} where id = ${id}`;
       if (p.userIds) {
         await tx`delete from phone_number_users where number_id = ${id}`;
         for (const u of new Set(p.userIds)) await tx`insert into phone_number_users (number_id, user_id) values (${id}, ${u})`;

@@ -6,6 +6,9 @@ export interface Config {
   uploadDir: string;
   bootstrapAdmin?: { email: string; password: string };
   imapPollSeconds: number;
+  /** The phone system for SIP accounts (deploy/phone) and the folder shared with it. No host: only Twilio works. */
+  phoneHost?: string;
+  phoneDir: string;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
@@ -27,5 +30,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
         ? { email: env.BOOTSTRAP_ADMIN_EMAIL, password: env.BOOTSTRAP_ADMIN_PASSWORD }
         : undefined,
     imapPollSeconds: Number(env.IMAP_POLL_SECONDS ?? 60),
+    phoneHost: env.PHONE_HOST || undefined,
+    phoneDir: env.PHONE_DIR ?? '/data/phone',
   };
 }

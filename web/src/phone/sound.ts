@@ -1,4 +1,4 @@
-/** Sounds the CRM makes itself, so nothing has to be downloaded: ringing, a new text, hold music. */
+/** Sounds the CRM makes itself, so nothing has to be downloaded: ringing and a new text. */
 let shared: AudioContext | null = null;
 const context = () => { shared ??= new AudioContext(); shared.resume().catch(() => {}); return shared; };
 
@@ -19,23 +19,7 @@ function repeat(every: number, play: (ctx: AudioContext, out: GainNode) => void)
 }
 /** Someone is calling us. */
 export const ringIn = () => repeat(3000, (ctx, out) => { for (const i of [0, 0.25, 0.8, 1.05]) { beep(ctx, out, 659, ctx.currentTime + i, 0.2, 0.12); beep(ctx, out, 784, ctx.currentTime + i, 0.2, 0.1); } });
-/** What we hear while their phone rings, for providers that send no ringing sound. */
-export const ringOut = () => repeat(6000, (ctx, out) => { beep(ctx, out, 440, ctx.currentTime, 2, 0.05); beep(ctx, out, 480, ctx.currentTime, 2, 0.05); });
 export function textSound() { const ctx = context(); beep(ctx, ctx.destination, 880, ctx.currentTime, 0.12, 0.08); beep(ctx, ctx.destination, 1175, ctx.currentTime + 0.13, 0.18, 0.08); }
-
-/** Twelve seconds of a slow, soft chord pattern that can loop. */
-export function holdMusic(ctx: BaseAudioContext): AudioBuffer {
-  const rate = ctx.sampleRate, beat = 0.75, chords = [[262, 330, 392, 494], [220, 262, 330, 392], [175, 220, 262, 330], [196, 247, 294, 349]];
-  const buf = ctx.createBuffer(1, Math.round(rate * beat * 16), rate), d = buf.getChannelData(0);
-  chords.forEach((notes, c) => notes.forEach((f, i) => {
-    const start = Math.round((c * 4 + i) * beat * rate);
-    for (let n = 0; n < rate * 2.500; n++) {
-      const t = n / rate, v = 0.12 * Math.min(1, t * 60) * Math.exp(-1.800 * t);
-      d[(start + n) % d.length] += v * (Math.sin(2 * Math.PI * f * t) + 0.3 * Math.sin(4 * Math.PI * f * t));
-    }
-  }));
-  return buf;
-}
 
 /** Any audio the browser can read (MP3, WAV, M4A from a phone, a recording), as the mono 8 kHz WAV phone lines use. */
 export async function toPhoneWav(file: Blob): Promise<Blob> {

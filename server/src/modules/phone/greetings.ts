@@ -85,6 +85,15 @@ export class Greetings {
   }
 
   // ---- links Twilio can open without a login ----
+  /** The same for our own phone system: a WAV file, words for the computer voice, or the ready-made music. null when it is off. */
+  async pieces(projectId: string, kind: GreetingKind): Promise<{ file: string } | { words: string } | 'music' | null> {
+    const g = await this.one(projectId, kind);
+    if (!g.is_on) return null;
+    if (g.mode === 'music') return 'music';
+    if (g.mode === 'file' && g.stored_name) return { file: join(this.dir(projectId), g.stored_name) };
+    return g.body ? { words: g.body } : null;
+  }
+
   private sign(what: string) { return createHmac('sha256', this.key).update(what).digest('base64url'); }
   /** g: a greeting (project, stored name). f: a file in a text (id, time in ms until which it works). */
   link(type: 'g' | 'f', a: string, b: string | number): string {
@@ -97,16 +106,30 @@ export class Greetings {
   async linkedAudio(projectId: string, stored: string) { return this.read(projectId, stored); }
 }
 
+const RATE = 8000;
+/** Phone-quality WAV from samples between -1 and 1. */
+function wav(samples: Float64Array): Buffer {
+  const out = Buffer.alloc(44 + samples.length * 2);
+  out.write('RIFF', 0); out.writeUInt32LE(36 + samples.length * 2, 4); out.write('WAVEfmt ', 8); out.writeUInt32LE(16, 16); out.writeUInt16LE(1, 20);
+  out.writeUInt16LE(1, 22); out.writeUInt32LE(RATE, 24); out.writeUInt32LE(RATE * 2, 28); out.writeUInt16LE(2, 32); out.writeUInt16LE(16, 34);
+  out.write('data', 36); out.writeUInt32LE(samples.length * 2, 40);
+  samples.forEach((x, i) => out.writeInt16LE(Math.round(Math.max(-1, Math.min(1, x)) * 32767), 44 + i * 2));
+  return out;
+}
 /** A US ringing tone, two seconds on and four off: what the caller hears while the team's screens ring. */
 export function ringTone(): Buffer {
-  const rate = 8000, samples = rate * 6;
-  const out = Buffer.alloc(44 + samples * 2);
-  out.write('RIFF', 0); out.writeUInt32LE(36 + samples * 2, 4); out.write('WAVEfmt ', 8); out.writeUInt32LE(16, 16); out.writeUInt16LE(1, 20);
-  out.writeUInt16LE(1, 22); out.writeUInt32LE(rate, 24); out.writeUInt32LE(rate * 2, 28); out.writeUInt16LE(2, 32); out.writeUInt16LE(16, 34);
-  out.write('data', 36); out.writeUInt32LE(samples * 2, 40);
-  for (let i = 0; i < rate * 2; i++) {
-    const t = i / rate;
-    out.writeInt16LE(Math.round(4000 * (Math.sin(2 * Math.PI * 440 * t) + Math.sin(2 * Math.PI * 480 * t))), 44 + i * 2);
-  }
-  return out;
+  return wav(new Float64Array(RATE * 6).map((_, i) => (i < RATE * 2 ? 0.12 * (Math.sin(2 * Math.PI * 440 * i / RATE) + Math.sin(2 * Math.PI * 480 * i / RATE)) : 0)));
+}
+/** Ready-made hold music for our own phone system: twelve seconds of a slow, soft chord pattern that can loop. */
+export function holdMusic(): Buffer {
+  const beat = 0.75, chords = [[262, 330, 392, 494], [220, 262, 330, 392], [175, 220, 262, 330], [196, 247, 294, 349]];
+  const d = new Float64Array(RATE * beat * 16);
+  chords.forEach((notes, c) => notes.forEach((f, i) => {
+    const start = (c * 4 + i) * beat * RATE;
+    for (let n = 0; n < RATE * 2.5; n++) {
+      const t = n / RATE;
+      d[(start + n) % d.length] += 0.12 * Math.min(1, t * 60) * Math.exp(-1.8 * t) * (Math.sin(2 * Math.PI * f * t) + 0.3 * Math.sin(4 * Math.PI * f * t));
+    }
+  }));
+  return wav(d);
 }

@@ -1,12 +1,14 @@
-import { api, get, workspaceHeader } from '../api';
-import { holdMusic, ringOut } from './sound';
-import type { ProjectPhone } from './types';
+import { api } from '../api';
 import type { Call } from '@twilio/voice-sdk';
-import type { RTCSession, UA } from 'jssip';
+import type { RTCSession } from 'jssip';
 
 /** Our side of one call: the browser's microphone and speaker, whichever way the call travels. */
-export interface Leg { mute(on: boolean): void; hold(on: boolean): Promise<void>; keys(digits: string): Promise<void>; hangup(): Promise<void> }
-export type Connect = { kind: 'twilio'; token: string } | { kind: 'sip'; numberId: string; record: boolean; notice: boolean };
+export interface Leg {
+  mute(on: boolean): void; hold(on: boolean): Promise<void>; keys(digits: string): Promise<void>; hangup(): Promise<void>;
+  /** The call is over: let go of the microphone. */
+  close(): void;
+}
+export type Connect = { kind: 'twilio'; token: string } | { kind: 'sip'; token: string; password: string };
 
 /** Asks for the microphone before anyone's phone rings, so a refusal costs nothing. */
 export async function needMicrophone() {
@@ -59,124 +61,47 @@ export async function twilioLeg(callId: string, token: string, gone: () => void)
     hold: (on) => api('POST', `/api/phone/calls/${callId}/hold`, { on }),
     keys: (digits) => { typed += digits; return sendTyped(); },
     hangup: async () => { try { await api('POST', `/api/phone/calls/${callId}/hangup`); } finally { call.disconnect(); end(); } },
+    close: end,
   };
 }
 
-// ---- SIP ----
-export interface SipLogin { numberId: string; server: string; domain: string; username: string; password: string }
-export interface SipLine { login: SipLogin; ua: UA; ready: boolean }
-
-/** Signs in to the provider. onCall: someone calls the number. */
-export async function sipLine(login: SipLogin, onReady: (ready: boolean) => void, onCall: (session: RTCSession, from: string, key: string) => void): Promise<SipLine> {
+/** On a SIP account: the browser joins the call on the CRM's own phone system, the server does everything else. */
+export async function sipLeg(callId: string, c: Extract<Connect, { kind: 'sip' }>, gone: () => void): Promise<Leg> {
   const JsSIP = await import('jssip');
-  const ua = new JsSIP.UA({ sockets: [new JsSIP.WebSocketInterface(login.server)], uri: `sip:${login.username}@${login.domain}`, password: login.password, register: true });
-  const line: SipLine = { login, ua, ready: false };
-  const ready = (on: boolean) => { line.ready = on; onReady(on); };
-  ua.on('registered', () => ready(true)); ua.on('unregistered', () => ready(false)); ua.on('registrationFailed', () => ready(false)); ua.on('disconnected', () => ready(false));
-  ua.on('newRTCSession', (e: any) => { if (e.originator === 'remote') onCall(e.session, e.request.from.uri.user ?? '', e.request.call_id); });
-  ua.start();
-  return line;
-}
-
-const WHY: Record<string, string> = { Busy: 'The line was busy', Rejected: 'They declined the call', 'Not Found': 'This phone number does not exist', Unavailable: 'Their phone is off or out of reach', 'Authentication Error': 'The provider did not accept the SIP login', 'WebRTC Error': 'The sound could not be connected' };
-
-/**
- * Through a SIP provider: everything happens in this browser. The microphone goes through a mixer, so the customer can also
- * hear the recording notice and the hold audio, and the recording has both sides.
- */
-export async function sipLeg(callId: string, projectId: string, c: Extract<Connect, { kind: 'sip' }>, start: { ua: UA; to: string; domain: string } | { session: RTCSession }, on: { gone: () => void; warn: (text: string) => void }): Promise<Leg> {
-  const news = (event: string, x: object = {}) => api('POST', `/api/phone/calls/${callId}/sip`, { event, ...x }).catch(() => {});
-  const greetings = (await get<ProjectPhone>(`/api/projects/${projectId}/phone`)).greetings;
-  const ctx = new AudioContext();
-  const mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
-  const micGain = ctx.createGain(), toThem = ctx.createMediaStreamDestination(), tape = ctx.createMediaStreamDestination();
-  ctx.createMediaStreamSource(mic).connect(micGain).connect(toThem);
-  micGain.connect(tape);
+  const ua = new JsSIP.UA({ sockets: [new JsSIP.WebSocketInterface(`${location.origin.replace(/^http/, 'ws')}/api/phone/sip-ws`)], uri: 'sip:browser@crm.invalid', password: c.password, register: false });
   const speaker = new Audio();
   speaker.autoplay = true;
-  let muted = false, held = false, over = false, holdSound: AudioBufferSourceNode | null = null, quiet: (() => void) | null = null;
-  const talk = () => { micGain.gain.value = muted || held ? 0 : 1; speaker.muted = held; };
-
-  /** The project's own audio, or null when it is off or only a typed message, which needs Twilio's computer voice. */
-  const clip = async (kind: 'hold' | 'notice'): Promise<AudioBuffer | null> => {
-    const g = greetings.find((x) => x.kind === kind);
-    if (!g?.is_on) return null;
-    if (g.mode === 'music') return holdMusic(ctx);
-    if (g.mode !== 'file') return null;
-    const r = await fetch(`/api/projects/${projectId}/greetings/${kind}/audio`, { headers: workspaceHeader() });
-    return r.ok ? ctx.decodeAudioData(await r.arrayBuffer()) : null;
-  };
-  const play = (buf: AudioBuffer, loop: boolean) => { const s = ctx.createBufferSource(); s.buffer = buf; s.loop = loop; s.connect(toThem); s.connect(tape); s.start(); return s; };
-
-  let recorder: MediaRecorder | null = null, startedAt = 0;
-  const parts: Blob[] = [];
-  const upload = async () => {
-    const seconds = Math.round((Date.now() - startedAt) / 1000), type = recorder!.mimeType.split(';')[0];
-    if (!parts.length || seconds < 1) return;
-    const f = new FormData();
-    f.append('file', new Blob(parts, { type }), 'call');
-    const send = () => fetch(`/api/phone/calls/${callId}/sip-recording?seconds=${seconds}`, { method: 'POST', body: f, headers: workspaceHeader() }).then((r) => { if (!r.ok) throw new Error(); });
-    await send().catch(() => new Promise((r) => setTimeout(r, 3000)).then(send)).catch(() => on.warn('The recording of this call could not be saved'));
-  };
-  const answered = async () => {
-    quiet?.(); quiet = null;
-    news('answered');
-    if (!c.record) return;
-    const notice = c.notice ? await clip('notice').catch(() => null) : null;
-    // recording without telling them is not allowed in many states
-    if (c.notice && !notice) { on.warn('Not recorded: upload your recording notice as audio in Project settings, Phone'); return; }
-    if (over) return;
-    recorder = new MediaRecorder(tape.stream);
-    recorder.ondataavailable = (e) => { if (e.data.size) parts.push(e.data); };
-    recorder.onstop = () => { upload().finally(() => ctx.close()); };
-    startedAt = Date.now();
-    recorder.start(1000);
-    if (notice) { play(notice, false); news('notice'); }
-  };
-  const finish = (e?: { originator: string; cause?: string }) => {
-    if (over) return;
-    over = true;
-    quiet?.(); speaker.srcObject = null;
-    mic.getTracks().forEach((t) => t.stop());
-    news('ended', { by: e?.originator === 'local' ? 'us' : 'them', reason: e?.cause ? WHY[e.cause] : undefined });
-    if (recorder && recorder.state !== 'inactive') recorder.stop(); else ctx.close();
-    on.gone();
-  };
-
-  const heard = new WeakSet<MediaStreamTrack>();
-  const listen = (pc: RTCPeerConnection) => pc.addEventListener('track', (e) => {
-    if (e.track.kind !== 'audio' || heard.has(e.track)) return;
-    heard.add(e.track);
-    const theirs = new MediaStream([e.track]);
-    speaker.srcObject = theirs;
-    speaker.play().catch(() => {});
-    ctx.createMediaStreamSource(theirs).connect(tape);
+  let over = false;
+  const end = () => { if (over) return; over = true; speaker.srcObject = null; ua.stop(); gone(); };
+  const session = await new Promise<RTCSession>((ok, fail) => {
+    let s: RTCSession | null = null;
+    const no = (why: string) => { if (over) return; over = true; clearTimeout(timer); ua.stop(); fail(new Error(why)); };
+    const timer = setTimeout(() => no(s?.isEstablished() ? 'The sound could not be connected. A firewall or VPN on this computer, or the firewall of your CRM server, blocks UDP ports 10000 to 10039.' : 'The CRM’s phone system did not answer. Try again in a minute.'), 12_000);
+    ua.on('disconnected', () => { if (!s) no('The CRM’s phone system cannot be reached right now. Try again in a minute.'); });
+    ua.on('connected', () => {
+      if (s || over) return;
+      s = ua.call(`sip:${c.token}@crm.invalid`, {
+        mediaConstraints: { audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } as any, video: false },
+        eventHandlers: {
+          peerconnection: ({ peerconnection: pc }: { peerconnection: RTCPeerConnection }) => {
+            pc.addEventListener('track', (e) => { speaker.srcObject = new MediaStream([e.track]); speaker.play().catch(() => {}); });
+            pc.addEventListener('connectionstatechange', () => { if (pc.connectionState === 'connected' && !over) { clearTimeout(timer); ok(s!); } });
+          },
+          failed: () => no('The CRM’s phone system did not take the call. Try again.'),
+          ended: () => no('The call was cut off before it started'),
+        } as any,
+      });
+    });
+    ua.start();
   });
-  const media = { mediaStream: toThem.stream, mediaConstraints: { audio: true, video: false } };
-  let session: RTCSession;
-  const wire = (s: RTCSession) => {
-    s.on('peerconnection', (e: any) => listen(e.peerconnection));
-    s.on('progress', (e: any) => { if (e.originator !== 'remote') return; news('ringing'); if (!e.response?.body) quiet ??= ringOut(); });
-    s.on('accepted', () => { answered(); });
-    s.on('ended', (e: any) => finish(e)); s.on('failed', (e: any) => finish(e));
-  };
-  if ('session' in start) {
-    session = start.session;
-    wire(session);
-    session.answer(media);
-  } else {
-    session = start.ua.call(`sip:${start.to}@${start.domain}`, { ...media, eventHandlers: { peerconnection: (e: any) => listen(e.peerconnection) } } as any);
-    wire(session);
-  }
+  session.on('ended', end); session.on('failed', end);
+  // one after the other, so fast typing keeps its order
+  let typed: Promise<unknown> = Promise.resolve();
   return {
-    mute: (x) => { muted = x; talk(); },
-    hold: async (x) => {
-      held = x; talk();
-      news(x ? 'hold' : 'resume');
-      holdSound?.stop(); holdSound = null;
-      if (x) { const b = await clip('hold').catch(() => null); if (b && held && !over) holdSound = play(b, true); }
-    },
-    keys: async (digits) => { session.sendDTMF(digits, { transportType: 'RFC2833' as any, duration: 120, interToneGap: 80 }); },
-    hangup: async () => { try { session.terminate(); } catch { /* it just ended */ } finish({ originator: 'local' }); },
+    mute: (on) => (on ? session.mute({ audio: true }) : session.unmute({ audio: true })),
+    hold: (on) => api('POST', `/api/phone/calls/${callId}/hold`, { on }),
+    keys: (digits) => { const sent = typed.then(() => api('POST', `/api/phone/calls/${callId}/keys`, { digits })); typed = sent.catch(() => {}); return sent; },
+    hangup: async () => { try { await api('POST', `/api/phone/calls/${callId}/hangup`); } finally { end(); } },
+    close: end,
   };
 }

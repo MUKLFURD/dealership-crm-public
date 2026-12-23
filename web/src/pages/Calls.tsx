@@ -49,7 +49,7 @@ export default function Calls() {
     try { const r = await api<{ id: string }>('POST', '/api/phone/threads', { projectId, phone: dial }); setDial(''); navigate(`/calls/${r.id}`); }
     catch (e) { setErr((e as Error).message); }
   };
-  const down = numbers.filter((n) => phone.sipDown.includes(n.id));
+  const down = numbers.filter((n) => n.down);
   return (
     <div className="mail-page calls-page">
       <div className="head">
@@ -67,7 +67,7 @@ export default function Calls() {
         )}
         {projectId && <Link className="btn with-icon" to={`/projects/${projectId}?tab=phone`}>Greetings and hold</Link>}
       </div>
-      {down.length > 0 && <div className="pt-note"><span>Not connected to the SIP provider of {down.map((n) => n.label).join(', ')}. Calls to and from it do not work in this browser right now.</span></div>}
+      {down.length > 0 && <div className="pt-note"><span>The SIP account of {down.map((n) => n.label).join(', ')} is not signed in, so calls to and from it do not work right now. {user.role === 'admin' ? <Link to="/admin/phone">See why</Link> : 'An admin can see why in Admin, Phone numbers.'}</span></div>}
       {ready && !numbers.length ? (
         <div className="empty" style={{ margin: 'auto', maxWidth: 520 }}>
           <h2>This project has no phone number yet</h2>

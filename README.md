@@ -5,6 +5,7 @@ Phase 1: login with admin and user roles, separate workspaces with their own loc
 ## Layout
 - `server/` Node 22 + Fastify + PostgreSQL. Each part of the CRM is its own module in `server/src/modules/<name>/` with its own tables, `service.ts`, `routes.ts` and README. Modules talk through services and events, never each other's tables, so one part can change without touching the rest.
 - `web/` React + Vite. One file per page in `web/src/pages/`.
+- `deploy/` the production setup. `deploy/phone/` is the phone system (Asterisk) that signs in to SIP accounts and carries their calls.
 
 ## Run locally
 ```
@@ -20,5 +21,5 @@ Tests: `createdb crm_test` once, then `npm test -w server`.
 1. Point an A record for your CRM address (e.g. crm.yourdealership.com) at the VPS IP.
 2. Copy `deploy/setup.sh` to the VPS (for example `nano setup.sh`, paste, save) and run `bash setup.sh` as root.
    It asks for the address and admin email, installs Docker, gets the code from GitHub, starts the CRM with HTTPS (Caddy), and sets a nightly database backup (3 AM, 14 days, `/var/backups/crm`).
-3. Log in with the password it prints, add the AI key under Admin > AI settings, then set up each project's mailbox, AI email guide, signature and cars. For calls and texts, connect Twilio or a SIP provider under Admin > Phone numbers.
+3. Log in with the password it prints, add the AI key under Admin > AI settings, then set up each project's mailbox, AI email guide, signature and cars. For calls and texts, connect Twilio or a SIP account under Admin > Phone numbers. For SIP, a firewall at the hosting company (if there is one) has to allow UDP ports 10000 to 10039; that is the sound of the calls.
 4. To update later: `bash /opt/crm/deploy/update.sh` (backs up first).

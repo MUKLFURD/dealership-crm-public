@@ -4,7 +4,9 @@ import { api, get } from '../api';
 import { useSession } from '../session';
 import { showPhone, type PhoneNumber } from './types';
 
-interface Connection { id: string; kind: 'twilio' | 'sip'; label: string; account: string | null; server: string | null; domain: string | null }
+interface SipAccount { server: string; proxy: string; username: string; domain: string; login: string; transport: 'udp' | 'tcp' | 'tls'; dialAs: '1' | '+1' | '10'; prefix: string }
+/** status.ok null: still signing in. */
+interface Connection { id: string; kind: 'twilio' | 'sip'; label: string; account: string | null; sip: SipAccount | null; status: { ok: boolean | null; text: string } | null }
 interface Person { id: string; name: string; projects: string[] | null }
 interface Data { connections: Connection[]; numbers: PhoneNumber[]; people: Person[]; reachable: boolean }
 interface TwilioNumber { sid: string; phone: string; name: string; canText: boolean; inCrm: boolean; usedBy: string }
@@ -19,9 +21,11 @@ export default function PhoneAdmin() {
   const [adding, setAdding] = useState<{ c: Connection; how: 'have' | 'buy' | 'sip' } | null>(null);
   const [err, setErr] = useState(''); const [msg, setMsg] = useState('');
   const load = () => get<Data>('/api/phone/connections').then(setD).catch((e) => setErr((e as Error).message));
-  useEffect(() => { load(); }, []);
+  useEffect(() => { load(); window.addEventListener('crm:numbers-changed', load); return () => window.removeEventListener('crm:numbers-changed', load); }, []);
+  const waiting = !!d?.connections.some((c) => c.status?.ok === null);
+  useEffect(() => { if (!waiting) return; const t = setInterval(load, 4000); return () => clearInterval(t); }, [waiting]);
   if (!d) return err ? <div className="err">{err}</div> : null;
-  const run = async (f: () => Promise<unknown>, done: string) => { setErr(''); setMsg(''); try { await f(); setMsg(done); } catch (e) { setErr((e as Error).message); } await load(); changed(); };
+  const run = async (f: () => Promise<unknown>, done: string) => { setErr(''); setMsg(''); try { await f(); setMsg(done); } catch (e) { setErr((e as Error).message); } changed(); };
   const assign = (n: PhoneNumber, x: object) => run(() => api('PUT', `/api/phone/numbers/${n.id}/assign`, x), 'Saved');
   const label = (c: Connection) => (c.kind === 'twilio' ? 'Twilio' : 'SIP');
   const disconnect = (c: Connection) => {
@@ -40,14 +44,15 @@ export default function PhoneAdmin() {
       <div className="card">
         <div className="row" style={{ justifyContent: 'space-between' }}>
           <div><h2 style={{ margin: 0 }}>Phone connections</h2><div className="muted">Where your numbers live. You can have more than one, Twilio and SIP side by side.</div></div>
-          <div className="row"><button className="btn" onClick={() => { setEdit(null); setForm('twilio'); }}>Connect Twilio</button><button className="btn" onClick={() => { setEdit(null); setForm('sip'); }}>Connect a SIP provider</button></div>
+          <div className="row"><button className="btn" onClick={() => { setEdit(null); setForm('twilio'); }}>Connect Twilio</button><button className="btn" onClick={() => { setEdit(null); setForm('sip'); }}>Connect SIP</button></div>
         </div>
-        {form && <ConnectForm key={form} kind={form} close={() => setForm(null)} done={(c) => { setForm(null); setMsg(`${c.label} is connected. Now add a number below.`); setAdding({ c, how: c.kind === 'twilio' ? 'have' : 'sip' }); load(); }} />}
-        {edit && <ConnectForm key={edit.id} kind={edit.kind} old={edit} close={() => setEdit(null)} done={() => { setEdit(null); setMsg('Saved'); load(); changed(); }} />}
+        {form && <ConnectForm key={form} kind={form} close={() => setForm(null)} done={(c) => { setForm(null); setMsg(c.status && !c.status.ok ? '' : `${c.label} is connected. Now add a number below.`); setAdding({ c, how: c.kind === 'twilio' ? 'have' : 'sip' }); load(); }} />}
+        {edit && <ConnectForm key={edit.id} kind={edit.kind} old={edit} close={() => setEdit(null)} done={() => { setEdit(null); setMsg('Saved'); changed(); }} />}
         <div style={{ marginTop: 8 }}>
           {d.connections.map((c) => (
             <div key={c.id} className="list-item">
-              <div style={{ flex: 1, minWidth: 0 }}><div style={{ fontWeight: 600 }}>{c.label} <span className="pill pa-kind">{label(c)}</span></div><div className="muted">{c.kind === 'twilio' ? `Account ${c.account}` : `${c.domain}, ${c.server}`}</div></div>
+              <div style={{ flex: 1, minWidth: 0 }}><div style={{ fontWeight: 600 }}>{c.label} <span className="pill pa-kind">{label(c)}</span></div><div className="muted">{c.sip ? `${c.sip.username || 'No username'} at ${c.sip.server}` : `Account ${c.account}`}</div>
+                {c.status && <div className={c.status.ok === null ? 'muted' : c.status.ok ? 'ok' : 'err'} role="status">{c.status.text}{c.status.ok === null ? '...' : ''}</div>}</div>
               {c.kind === 'twilio' ? <><button className="btn small" onClick={() => setAdding({ c, how: 'have' })}>Add a number I have</button><button className="btn small" onClick={() => setAdding({ c, how: 'buy' })}>Buy a number</button></>
                 : <button className="btn small" onClick={() => setAdding({ c, how: 'sip' })}>Add a number</button>}
               <button className="btn small" onClick={() => { setForm(null); setEdit(c); }}>Edit</button>
@@ -57,7 +62,7 @@ export default function PhoneAdmin() {
           {!d.connections.length && !form && <div className="muted" style={{ padding: '10px 0' }}>Nothing connected yet.</div>}
         </div>
       </div>
-      {adding && <AddNumber key={adding.c.id + adding.how} c={adding.c} how={adding.how} people={d.people} close={() => setAdding(null)} done={(m) => { setMsg(m); load(); changed(); }} />}
+      {adding && <AddNumber key={adding.c.id + adding.how} c={adding.c} how={adding.how} people={d.people} close={() => setAdding(null)} done={(m) => { setMsg(m); changed(); }} />}
       {err && <div className="err">{err}</div>}{msg && <div className="ok">{msg}</div>}
       <div className="card" style={{ overflowX: 'auto', padding: 0 }}>
         <table className="pa-table">
@@ -93,14 +98,17 @@ export default function PhoneAdmin() {
 
 /** Connects a new account, or changes one (old). */
 function ConnectForm({ kind, old, close, done }: { kind: 'twilio' | 'sip'; old?: Connection; close: () => void; done: (c: Connection) => void }) {
-  const [f, setF] = useState({ label: old?.label ?? '', accountSid: '', authToken: '', server: old?.server ?? 'wss://', domain: old?.domain ?? '' });
+  const [f, setF] = useState({ label: old?.label ?? '', accountSid: '', authToken: '' });
+  const [sip, setSip] = useState({ server: '', proxy: '', username: '', domain: '', login: '', transport: 'udp', dialAs: '1', prefix: '', ...old?.sip, password: '' });
   const [busy, setBusy] = useState(false); const [err, setErr] = useState('');
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement>) => setF({ ...f, [k]: e.target.value });
+  const put = (k: keyof typeof sip) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setSip({ ...sip, [k]: e.target.value });
   const save = async (e: React.FormEvent) => {
     e.preventDefault(); setErr(''); setBusy(true);
     try {
-      if (old) { await api('PATCH', `/api/phone/connections/${old.id}`, { label: f.label, ...(kind === 'sip' ? { server: f.server, domain: f.domain } : f.authToken ? { authToken: f.authToken } : {}) }); done(old); }
-      else done((await api('POST', '/api/phone/connections', kind === 'twilio' ? { kind, label: f.label, accountSid: f.accountSid, authToken: f.authToken } : { kind, label: f.label, server: f.server, domain: f.domain })).connection);
+      const r = old ? await api('PATCH', `/api/phone/connections/${old.id}`, { label: f.label, ...(kind === 'sip' ? { sip } : f.authToken ? { authToken: f.authToken } : {}) })
+        : await api('POST', '/api/phone/connections', { kind, label: f.label, ...(kind === 'sip' ? sip : { accountSid: f.accountSid, authToken: f.authToken }) });
+      done(r.connection);
     } catch (x) { setErr((x as Error).message); setBusy(false); }
   };
   return (
@@ -114,14 +122,26 @@ function ConnectForm({ kind, old, close, done }: { kind: 'twilio' | 'sip'; old?:
         </>
       ) : (
         <>
-          <div className="muted">Works with providers and phone systems that offer SIP over WebSocket (also called WebRTC or WSS). Ask yours for the WebSocket address and the SIP domain. The username and password come with each number, in the next step.
-            Calls run straight between the browser and your provider, so they only ring and get saved while someone has the CRM open. There is no texting or robot check on SIP numbers, and voicemail stays with your provider.</div>
-          <div className="grid2"><label className="f">WebSocket address<input value={f.server} onChange={set('server')} placeholder="wss://sip.provider.com" required /></label>
-            <label className="f">SIP domain<input value={f.domain} onChange={set('domain')} placeholder="sip.provider.com" required /></label>
-            <label className="f">Name{old ? '' : ' (optional)'}<input value={f.label} onChange={set('label')} placeholder="My provider" maxLength={60} /></label></div>
+          <div className="muted">The same fields as an account in MicroSIP, so you can copy them from there. The CRM signs in to your provider with them. The password is stored encrypted.</div>
+          <div className="grid2">
+            <label className="f">Account name<input value={f.label} onChange={set('label')} placeholder="My provider" maxLength={60} /></label>
+            <label className="f">SIP server<input value={sip.server} onChange={put('server')} placeholder="sip.provider.com" autoCapitalize="none" spellCheck={false} required /></label>
+            <label className="f">SIP proxy<input value={sip.proxy} onChange={put('proxy')} placeholder="If your provider gave you one" autoCapitalize="none" spellCheck={false} /></label>
+            <label className="f">Username<input value={sip.username} onChange={put('username')} autoCapitalize="none" spellCheck={false} autoComplete="off" required /></label>
+            <label className="f">Domain<input value={sip.domain} onChange={put('domain')} placeholder="Same as the SIP server" autoCapitalize="none" spellCheck={false} /></label>
+            <label className="f">Login<input value={sip.login} onChange={put('login')} placeholder="Same as the username" autoCapitalize="none" spellCheck={false} autoComplete="off" /></label>
+            <label className="f">{old ? 'New password (leave empty to keep the one saved)' : 'Password'}<input type="password" autoComplete="new-password" value={sip.password} onChange={put('password')} required={!old} /></label>
+          </div>
+          <details className="pa-more"><summary>More options</summary>
+            <div className="grid2">
+              <label className="f">Transport<select value={sip.transport} onChange={put('transport')}><option value="udp">UDP (most providers)</option><option value="tcp">TCP</option><option value="tls">TLS</option></select></label>
+              <label className="f">How numbers are dialed<select value={sip.dialAs} onChange={put('dialAs')}><option value="1">1 512 555 0100 (most providers)</option><option value="+1">+1 512 555 0100</option><option value="10">512 555 0100</option></select></label>
+              <label className="f">Dialing prefix<input value={sip.prefix} onChange={put('prefix')} maxLength={10} /></label>
+            </div></details>
+          <div className="muted">SIP numbers can call and be called, with recording, greetings, hold and voicemail. Texts only work with Twilio.</div>
         </>
       )}
-      <div className="row"><button className="btn primary" disabled={busy}>{old ? 'Save' : busy ? 'Connecting...' : 'Connect'}</button><button type="button" className="btn" onClick={close}>Cancel</button>{err && <span className="err">{err}</span>}</div>
+      <div className="row"><button className="btn primary" disabled={busy}>{busy ? (kind === 'sip' ? 'Signing in...' : 'Connecting...') : old ? 'Save' : 'Connect'}</button><button type="button" className="btn" onClick={close}>Cancel</button>{err && <span className="err">{err}</span>}</div>
     </form>
   );
 }
@@ -132,7 +152,7 @@ function AddNumber({ c, how, people, close, done }: { c: Connection; how: 'have'
   const [area, setArea] = useState('');
   const [found, setFound] = useState<{ price: { amount: string; currency: string } | null; numbers: { phone: string; city: string }[] } | null>(null);
   const [pick, setPick] = useState('');
-  const [f, setF] = useState({ label: '', projectId: projectId ?? '', userIds: [] as string[], phone: '', username: '', password: '' });
+  const [f, setF] = useState({ label: '', projectId: projectId ?? '', userIds: [] as string[], phone: '' });
   const [busy, setBusy] = useState(''); const [err, setErr] = useState('');
   const loadHave = () => get<{ numbers: TwilioNumber[] }>(`/api/phone/connections/${c.id}/numbers`).then((r) => setHave(r.numbers)).catch((e) => setErr((e as Error).message));
   useEffect(() => { if (how === 'have') loadHave(); }, []);
@@ -149,9 +169,9 @@ function AddNumber({ c, how, people, close, done }: { c: Connection; how: 'have'
     e.preventDefault(); setErr(''); setBusy('Saving...');
     const own = { projectId: f.projectId, label: f.label, userIds: f.userIds };
     try {
-      const r = await api('POST', `/api/phone/connections/${c.id}/numbers`, how === 'have' ? { from: 'twilio', sid: pick, ...own } : how === 'buy' ? { from: 'buy', phone: pick, ...own } : { from: 'sip', phone: f.phone, username: f.username, password: f.password, ...own });
+      const r = await api('POST', `/api/phone/connections/${c.id}/numbers`, how === 'have' ? { from: 'twilio', sid: pick, ...own } : how === 'buy' ? { from: 'buy', phone: pick, ...own } : { from: 'sip', phone: f.phone, ...own });
       done(`${showPhone(r.number.phone)} is ready in the CRM.`);
-      setPick(''); setF({ ...f, label: '', phone: '', username: '', password: '' });
+      setPick(''); setF({ ...f, label: '', phone: '' });
       if (how === 'have') loadHave(); else if (how === 'buy') { setArea(''); setFound(null); }
     } catch (x) { setErr((x as Error).message); }
     setBusy('');
@@ -178,9 +198,7 @@ function AddNumber({ c, how, people, close, done }: { c: Connection; how: 'have'
           {found && <div className="pa-pick">{found.numbers.map((n) => <button type="button" key={n.phone} aria-pressed={pick === n.phone} className={pick === n.phone ? 'on' : ''} onClick={() => setPick(n.phone)}><b>{showPhone(n.phone)}</b><span>{n.city}</span></button>)}</div>}
         </>
       )}
-      {how === 'sip' && <div className="grid2"><label className="f">Phone number<input type="tel" placeholder="(512) 555-0100" value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} required /></label>
-        <label className="f">SIP username<input value={f.username} onChange={(e) => setF({ ...f, username: e.target.value })} required /></label>
-        <label className="f">SIP password<input type="password" autoComplete="new-password" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} required /></label></div>}
+      {how === 'sip' && <div className="grid2"><label className="f">Phone number your provider gave you<input type="tel" placeholder="(512) 555-0100" value={f.phone} onChange={(e) => setF({ ...f, phone: e.target.value })} required /></label></div>}
       {ready && (
         <>
           <div className="grid2"><label className="f">Name it<input placeholder="Main line" maxLength={60} value={f.label} onChange={(e) => setF({ ...f, label: e.target.value })} /></label>
