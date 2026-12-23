@@ -5,6 +5,8 @@ export interface PhoneCall {
   id: string; thread_id: string; project_id: string; phone: string; name: string; lead_id: string | null; car: string; stage: string;
   number_id: string | null; number_label: string; direction: 'in' | 'out'; user_id: string | null; user_name: string | null;
   status: 'starting' | 'ringing' | 'active' | 'voicemail' | 'ended'; result: CallResult | null; corrected: boolean; note: string; steps: { at: number; t: string }[];
+  /** An AI agent talked to them. transcript: what was said. */
+  ai: boolean; transcript: { who: 'caller' | 'agent'; text: string }[];
   started_at: string; answered_at: string | null; seconds: number; has_recording: boolean; recording_seconds: number | null; recording_coming: boolean;
 }
 export interface PhoneText {

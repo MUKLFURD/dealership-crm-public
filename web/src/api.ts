@@ -30,6 +30,8 @@ export type Role = 'admin' | 'user';
 export interface User { id: string; email: string; name: string; title: string; role: Role; active: boolean;
   /** The admin over every workspace, who can switch between them. */
   general: boolean;
+  /** An AI phone agent. It never logs in. */
+  ai: boolean;
 }
 export interface ProjectRef { id: string; name: string }
 /** projects: only in the general admin's list of every workspace. */
@@ -90,7 +92,7 @@ export interface ScheduledEmail {
   id: string; subject: string; text_body: string; html_body: string | null; send_at: string;
   status: 'scheduled' | 'sending' | 'sent' | 'failed' | 'cancelled'; error: string | null; user_id: string | null;
 }
-export interface Member { id: string; name: string; email: string; in_rotation: boolean }
+export interface Member { id: string; name: string; email: string; ai: boolean; in_rotation: boolean }
 
 export function formatPhone(d: string | null | undefined) {
   return d && d.length === 10 ? `(${d.slice(0, 3)}) ${d.slice(3, 6)}-${d.slice(6)}` : d ?? '';

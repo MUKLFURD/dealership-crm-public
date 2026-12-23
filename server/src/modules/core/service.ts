@@ -10,6 +10,8 @@ export type Role = 'admin' | 'user';
 export interface User { id: string; email: string; name: string; title: string; role: Role; active: boolean;
   /** The admin over every workspace. They work in one at a time and can switch. */
   general: boolean;
+  /** An AI phone agent (see phone/agents.ts). It is in projects like anyone else, but never logs in. */
+  ai: boolean;
   /**
    * The workspace this person is in. On a logged-in general admin it is the one they have open;
    * on a general admin read from the database it is null.
@@ -51,18 +53,27 @@ export class CoreService {
     const [u] = await this.sql<User[]>`
       insert into users (email, name, password_hash, role, general, workspace_id)
       values (${email}, ${input.name.trim()}, ${hash}, ${input.role}, ${general}, ${input.workspaceId})
-      returning id, email, name, title, role, active, general, workspace_id`;
+      returning id, email, name, title, role, active, general, ai, workspace_id`;
+    return u;
+  }
+
+  /** An AI phone agent. It starts turned off, and has no email or password anyone could log in with. */
+  async createAiUser(name: string, workspaceId: string): Promise<User> {
+    const [u] = await this.sql<User[]>`
+      insert into users (email, name, password_hash, role, ai, active, workspace_id)
+      values (${`agent-${randomToken(12).toLowerCase()}@ai.invalid`}, ${name.trim()}, '', 'user', true, false, ${workspaceId})
+      returning id, email, name, title, role, active, general, ai, workspace_id`;
     return u;
   }
 
   /** The members of one workspace. withGeneral adds the general admin, who can work in all of them. */
   async listUsers(workspaceId: string, withGeneral = false): Promise<User[]> {
-    return this.sql<User[]>`select id, email, name, title, role, active, general, workspace_id from users
+    return this.sql<User[]>`select id, email, name, title, role, active, general, ai, workspace_id from users
       where workspace_id = ${workspaceId} ${withGeneral ? this.sql`or general` : this.sql``} order by name`;
   }
 
   async getUser(id: string): Promise<User | null> {
-    const [u] = await this.sql<User[]>`select id, email, name, title, role, active, general, workspace_id from users where id = ${id}`;
+    const [u] = await this.sql<User[]>`select id, email, name, title, role, active, general, ai, workspace_id from users where id = ${id}`;
     return u ?? null;
   }
 
@@ -85,7 +96,7 @@ export class CoreService {
         role = coalesce(${patch.role ?? null}, role),
         active = coalesce(${patch.active ?? null}, active),
         password_hash = coalesce(${hash}, password_hash)
-      where id = ${id} returning id, email, name, title, role, active, general, workspace_id`;
+      where id = ${id} returning id, email, name, title, role, active, general, ai, workspace_id`;
     if (!u) throw notFound('User not found');
     if (patch.active === false || hash) await this.sql`delete from sessions where user_id = ${id}`;
     return u;
@@ -106,8 +117,8 @@ export class CoreService {
     const email = normalizeEmail(emailIn);
     if (!email) return null;
     const [row] = await this.sql<(User & { password_hash: string })[]>`
-      select id, email, name, title, role, active, general, workspace_id, password_hash from users where email = ${email}`;
-    if (!row || !row.active || !(await argon2.verify(row.password_hash, password))) return null;
+      select id, email, name, title, role, active, general, ai, workspace_id, password_hash from users where email = ${email}`;
+    if (!row || !row.active || row.ai || !(await argon2.verify(row.password_hash, password))) return null;
     const token = randomToken();
     await this.sql`insert into sessions (token_hash, user_id, expires_at)
       values (${hashToken(token)}, ${row.id}, now() + ${SESSION_DAYS + ' days'}::interval)`;
@@ -118,7 +129,7 @@ export class CoreService {
   async userForToken(token: string | undefined): Promise<User | null> {
     if (!token) return null;
     const [u] = await this.sql<User[]>`
-      select u.id, u.email, u.name, u.title, u.role, u.active, u.general,
+      select u.id, u.email, u.name, u.title, u.role, u.active, u.general, u.ai,
         coalesce(u.workspace_id, s.workspace_id, (select id from workspaces order by created_at, id limit 1)) as workspace_id
       from sessions s join users u on u.id = s.user_id
       where s.token_hash = ${hashToken(token)} and s.expires_at > now() and u.active`;
@@ -262,8 +273,8 @@ export class CoreService {
   }
 
   async members(projectId: string) {
-    return this.sql<{ id: string; name: string; email: string; in_rotation: boolean }[]>`
-      select u.id, u.name, u.email, m.in_rotation from project_members m join users u on u.id = m.user_id
+    return this.sql<{ id: string; name: string; email: string; ai: boolean; in_rotation: boolean }[]>`
+      select u.id, u.name, u.email, u.ai, m.in_rotation from project_members m join users u on u.id = m.user_id
       where m.project_id = ${projectId} order by u.name`;
   }
 

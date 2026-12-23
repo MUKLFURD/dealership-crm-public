@@ -38,6 +38,8 @@ import { contactsRoutes } from './modules/contacts/routes.js';
 import { PhoneService } from './modules/phone/service.js';
 import { phoneRoutes } from './modules/phone/routes.js';
 import type { PhoneFetch } from './modules/phone/twilio.js';
+import type { VoiceConnect } from './modules/phone/agent-talk.js';
+import { agentRoutes } from './modules/phone/agent-routes.js';
 import { Asterisk, type Pbx } from './modules/phone/pbx.js';
 import { sipTunnel } from './modules/phone/sip-tunnel.js';
 
@@ -53,6 +55,8 @@ export interface AppDeps {
   assistantWeb?: WebDeps;
   phoneFetch?: PhoneFetch;
   pbx?: Pbx;
+  voiceConnect?: VoiceConnect;
+  voiceFetch?: typeof fetch;
 }
 
 export interface Services {
@@ -101,7 +105,12 @@ export async function buildApp(deps: AppDeps): Promise<{ app: FastifyInstance; s
   const contacts = new ContactsService(sql);
   const pbx = deps.pbx ?? (config.phoneHost ? new Asterisk(config.phoneHost, config.phoneDir, (m, e) => app.log.error({ err: e }, m)) : null);
   const phone = new PhoneService(sql, box, core, leads, contacts,
-    { fetch: deps.phoneFetch ?? fetch, publicUrl: config.publicUrl, uploadDir: config.uploadDir, appSecret: config.appSecret, pbx }, (m, e) => app.log.error({ err: e }, m));
+    { fetch: deps.phoneFetch ?? fetch, publicUrl: config.publicUrl, uploadDir: config.uploadDir, appSecret: config.appSecret, pbx,
+      voiceConnect: deps.voiceConnect, audioHost: config.phoneAudioHost, audioPort: config.phoneAudioPort,
+      agents: {
+        fetch: deps.voiceFetch ?? fetch, inventory, openAiKey: (ws) => ai.openAiKey(ws), policies: (id) => ai.policyText(id),
+        values: (project, user, lead) => ai.valuesFor(project, user, lead), write: (ws, system, text) => assistant.write(ws, system, text),
+      } }, (m, e) => app.log.error({ err: e }, m));
   events.on('project.deleted', ({ projectId }) => phone.forgetProject(projectId));
   const weather = new WeatherService(sql, async (id) => (await core.getProject(id))?.address ?? '', deps.weatherFetch);
 
@@ -162,6 +171,7 @@ export async function buildApp(deps: AppDeps): Promise<{ app: FastifyInstance; s
   assistantRoutes(app, assistant, core);
   contactsRoutes(app, contacts, core);
   phoneRoutes(app, phone, core, config.publicUrl);
+  agentRoutes(app, phone, core);
   if (pbx) {
     // a WebSocket request goes past the checks above, so it has its own: the CRM's own page, and someone logged in
     const tunnel = sipTunnel(app.server, pbx, async (req) => {

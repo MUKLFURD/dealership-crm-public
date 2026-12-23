@@ -166,6 +166,11 @@ export class AssistantService {
   }
 
 
+  /** One answer to one text, for other parts of the CRM. */
+  async write(workspaceId: string, system: string, text: string): Promise<string> {
+    return (await (await this.model(workspaceId)).reply({ system, history: [{ role: 'user', content: text }], tools: [], runTool: async () => '' })).text;
+  }
+
   private async model(workspaceId: string): Promise<ChatModel> {
     const s = (await this.core.getWorkspaceSetting<AiSettings>(workspaceId, 'ai')) ?? { provider: 'claude', model: DEFAULT_MODELS.claude, apiKeyEnc: null };
     if (!s.apiKeyEnc) throw badRequest('An admin needs to add an AI API key in Admin settings');

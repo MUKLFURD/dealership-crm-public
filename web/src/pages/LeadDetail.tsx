@@ -96,7 +96,7 @@ export default function LeadDetail() {
         </select>
         <select value={lead.assigned_to ?? ''} onChange={(e) => patch({ assigned_to: e.target.value || null })}>
           <option value="">Unassigned</option>
-          {members.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+          {members.filter((m) => !m.ai).map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
         </select>
         {lead.phone && phone.phone?.numbers.some((n) => n.mine) && <button className="btn ph-call" onClick={() => phone.call(lead.phone!)}><Icon name="phone" size={15} />Call</button>}
         <button className={`btn${lead.answered_phone_at ? ' on' : ''}`} onClick={() => patch({ answered_phone: !lead.answered_phone_at })}

@@ -270,6 +270,7 @@ export class LeadsService {
     if (patch.assigned_to) {
       const members = await this.core.members(lead.project_id);
       if (!members.some((m) => m.id === patch.assigned_to)) throw badRequest('That user is not in this project');
+      if (members.some((m) => m.id === patch.assigned_to && m.ai)) throw badRequest('Leads can only be assigned to people');
     }
     // A day note's date is when it was last changed; an emptied note has none.
     const noteAt = (next: string | undefined, prev: string, prevAt: Date | null) =>

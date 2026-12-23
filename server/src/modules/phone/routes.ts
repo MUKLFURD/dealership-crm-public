@@ -46,7 +46,7 @@ export function phoneRoutes(app: FastifyInstance, phones: PhoneService, core: Co
     return {
       connections: (await accounts.connections(ws)).map(connectionView), numbers: (await accounts.numbersInWorkspace(ws)).map(numberView),
       // projects null: an admin, who is in every project
-      people: await Promise.all((await core.listUsers(ws, true)).filter((u) => u.active).map(async (u) => ({ id: u.id, name: u.name, projects: u.role === 'admin' ? null : await core.projectsOfUser(u.id) }))),
+      people: await Promise.all((await core.listUsers(ws, true)).filter((u) => u.active && !u.ai).map(async (u) => ({ id: u.id, name: u.name, projects: u.role === 'admin' ? null : await core.projectsOfUser(u.id) }))),
       // Twilio has to be able to reach the CRM
       reachable: publicUrl.startsWith('https://'),
     };

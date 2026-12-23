@@ -438,7 +438,7 @@ function GeneralTab({ project, members, reload }: { project: any; members: Membe
         {members.map((m) => (
           <div key={m.id} className="list-item">
             <div className="avatar">{m.name[0]?.toUpperCase()}</div>
-            <div style={{ flex: 1 }}><div style={{ fontWeight: 600 }}>{m.name}</div><div className="muted">{m.email}</div></div>
+            <div style={{ flex: 1 }}><div style={{ fontWeight: 600 }}>{m.name}{m.ai && <span className="ai-tag">AI</span>}</div><div className="muted">{m.ai ? 'Answers phone calls' : m.email}</div></div>
             {admin && <button className="btn small danger" onClick={async () => { await api('DELETE', `/api/projects/${project.id}/members/${m.id}`); reload(); }}>Remove</button>}
           </div>
         ))}
@@ -446,7 +446,7 @@ function GeneralTab({ project, members, reload }: { project: any; members: Membe
           <div className="row" style={{ marginTop: 12 }}>
             <select value={add} onChange={(e) => setAdd(e.target.value)}>
               <option value="">Add a member…</option>
-              {users.filter((u) => !members.some((m) => m.id === u.id)).map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
+              {users.filter((u) => !members.some((m) => m.id === u.id)).map((u) => <option key={u.id} value={u.id}>{u.name}{u.ai ? ' (AI phone agent)' : ''}</option>)}
             </select>
             <button className="btn" disabled={!add} onClick={async () => { await api('PUT', `/api/projects/${project.id}/members/${add}`, {}); setAdd(''); reload(); }}>Add</button>
           </div>

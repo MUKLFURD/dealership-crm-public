@@ -124,6 +124,7 @@ function FileView({ f }: { f: PhoneFile }) {
 
 function CallBubble({ c }: { c: PhoneCall }) {
   const [open, setOpen] = useState(false);
+  const [talk, setTalk] = useState(false);
   const [err, setErr] = useState('');
   const out = c.direction === 'out', missed = c.result === 'missed', live = c.status !== 'ended';
   const title = out ? 'Outgoing call' : c.result === 'left_voicemail' ? 'Voicemail' : missed ? 'Missed call' : 'Incoming call';
@@ -133,8 +134,10 @@ function CallBubble({ c }: { c: PhoneCall }) {
     <article className={`pt-call ${c.direction}${missed ? ' missed' : ''}`} aria-label={title}>
       <div className="h"><Icon name={c.direction} size={18} /><div><strong>{title}</strong> <small>{time(c.started_at)}{length && `, ${length} long`}</small>
         <div><small>{[c.user_name, `${out ? 'from' : 'to'} ${c.number_label}`].filter(Boolean).join(', ')}{c.note ? `. Note: ${c.note}` : ''}</small></div></div></div>
-      {live ? <span className="res r-live">{state}</span> : c.result && !missed && c.result !== 'left_voicemail' && <span className={`res r-${c.result}`}>{RESULTS[c.result].t}</span>}
+      {live ? <span className="res r-live">{state}</span> : c.result && !missed && c.result !== 'left_voicemail' && <span className={`res r-${c.ai && c.result === 'answered' ? 'ai' : c.result}`}>{c.ai && c.result === 'answered' ? 'Answered by AI' : RESULTS[c.result].t}</span>}
       {c.has_recording ? <Player c={c} /> : c.recording_coming && <small>The recording is on its way...</small>}
+      {c.transcript.length > 0 && <button className="more" aria-expanded={talk} onClick={() => setTalk(!talk)}>{talk ? 'Hide what was said' : 'What was said'}</button>}
+      {talk && <div className="panel pt-said">{c.transcript.map((x, i) => <div key={i}><b>{x.who === 'agent' ? 'AI' : 'Caller'}</b> {x.text}</div>)}</div>}
       <button className="more" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? 'Hide what happened' : 'What happened'}</button>
       {open && (
         <div className="panel">
