@@ -105,7 +105,7 @@ export class PhoneAccounts {
   async connectSip(admin: User, i: SipAccount & { label: string }): Promise<Connection> {
     const [c] = await this.sql<Connection[]>`insert into phone_connections
       (workspace_id, kind, label, sip_server, sip_proxy, sip_username, sip_domain, sip_login, sip_password_enc, sip_transport, sip_dial_as, sip_prefix, created_by)
-      values (${workspaceOf(admin)}, 'sip', ${i.label.trim() || i.server}, ${i.server}, ${i.proxy}, ${i.username}, ${i.domain || i.server}, ${i.login}, ${this.box.encrypt(i.password)},
+      values (${workspaceOf(admin)}, 'sip', ${i.label.trim() || i.domain}, ${i.server || i.domain}, ${i.proxy}, ${i.username}, ${i.domain}, ${i.login}, ${this.box.encrypt(i.password)},
         ${i.transport}, ${i.dialAs}, ${i.prefix}, ${admin.id}) returning *`;
     return c;
   }
@@ -118,9 +118,9 @@ export class PhoneAccounts {
       await this.sql`update phone_connections set auth_token_enc = ${this.box.encrypt(p.authToken)} where id = ${id}`;
     }
     if (p.sip && c.kind === 'sip') {
-      const i = p.sip, server = i.server ?? c.sip_server!;
-      await this.sql`update phone_connections set sip_server = ${server}, sip_proxy = ${i.proxy ?? c.sip_proxy}, sip_username = ${i.username ?? c.sip_username},
-        sip_domain = ${(i.domain ?? c.sip_domain) || server}, sip_login = ${i.login ?? c.sip_login}, sip_password_enc = ${i.password ? this.box.encrypt(i.password) : c.sip_password_enc},
+      const i = p.sip, domain = i.domain ?? c.sip_domain!;
+      await this.sql`update phone_connections set sip_server = ${(i.server ?? c.sip_server) || domain}, sip_proxy = ${i.proxy ?? c.sip_proxy}, sip_username = ${i.username ?? c.sip_username},
+        sip_domain = ${domain}, sip_login = ${i.login ?? c.sip_login}, sip_password_enc = ${i.password ? this.box.encrypt(i.password) : c.sip_password_enc},
         sip_transport = ${i.transport ?? c.sip_transport}, sip_dial_as = ${i.dialAs ?? c.sip_dial_as}, sip_prefix = ${i.prefix ?? c.sip_prefix} where id = ${id}`;
     }
     await this.sql`update phone_connections set label = ${p.label?.trim() || c.label} where id = ${id}`;

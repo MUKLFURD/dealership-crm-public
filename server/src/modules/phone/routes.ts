@@ -17,12 +17,12 @@ const greeting = z.object({ id: z.uuid(), kind: z.enum(GREETING_KINDS as [string
 const host = (what: string) => z.string().trim().transform((x) => x.replace(/^sips?:/i, '')).refine((x) => /^[a-zA-Z0-9]([a-zA-Z0-9.-]*[a-zA-Z0-9])?(:\d{1,5})?$/.test(x), `${what}: type only the address, such as sip.provider.com or 203.0.113.5:5060`);
 /** Without anything that means something else inside a SIP address. */
 const sipUser = z.string().trim().max(200).regex(/^[^\s@:;<>"?,/]*$/, 'Type only the name, without @ and what comes after it');
-/** A SIP account, the same fields as in MicroSIP. */
+/** A SIP account: the same fields as in MicroSIP, and the same ones are required. */
 const sipAccount = {
-  server: host('SIP server'), proxy: z.string().trim().max(300).regex(/^[\w.:;, -]*$/, 'SIP proxy: type only the address, such as proxy.provider.com').default(''),
-  username: sipUser.min(1, 'Type the username'), domain: z.union([z.literal(''), host('Domain')]).default(''),
+  server: z.union([z.literal(''), host('SIP server')]).default(''), proxy: z.string().trim().max(300).regex(/^[\w.:;, -]*$/, 'SIP proxy: type only the address, such as proxy.provider.com').default(''),
+  username: sipUser.min(1, 'Type the username'), domain: host('Domain'),
   // some providers have logins such as name@company
-  login: z.string().trim().max(200).default(''), password: z.string().min(1, 'Type the password').max(200),
+  login: z.string().trim().max(200).default(''), password: z.string().max(200).default(''),
   transport: z.enum(['udp', 'tcp', 'tls']).default('udp'), dialAs: z.enum(['1', '+1', '10']).default('1'), prefix: z.string().trim().max(10).regex(/^[0-9*#+]*$/, 'The dialing prefix can only have digits, * and #').default(''),
 };
 const numberView = (n: PhoneNumber) => ({
@@ -35,7 +35,7 @@ export function phoneRoutes(app: FastifyInstance, phones: PhoneService, core: Co
   /** What an admin sees of a connection. Never the secrets. */
   const connectionView = (c: Connection) => ({
     id: c.id, kind: c.kind, label: c.label, account: c.account_sid ? `${c.account_sid.slice(0, 6)}…${c.account_sid.slice(-4)}` : null,
-    sip: c.kind === 'sip' ? { server: c.sip_server, proxy: c.sip_proxy, username: c.sip_username, domain: c.sip_domain === c.sip_server ? '' : c.sip_domain, login: c.sip_login, transport: c.sip_transport, dialAs: c.sip_dial_as, prefix: c.sip_prefix } : null,
+    sip: c.kind === 'sip' ? { server: c.sip_server, proxy: c.sip_proxy, username: c.sip_username, domain: c.sip_domain, login: c.sip_login, transport: c.sip_transport, dialAs: c.sip_dial_as, prefix: c.sip_prefix } : null,
     status: c.kind === 'sip' ? sip.status(c) : null,
   });
 
@@ -66,8 +66,8 @@ export function phoneRoutes(app: FastifyInstance, phones: PhoneService, core: Co
   app.patch('/api/phone/connections/:id', async (req) => {
     const admin = requireAdmin(req);
     const b = parse(z.object({ label: z.string().max(60).optional(), authToken: z.string().trim().min(20).max(100).optional(),
-      // no password: keep the one saved
-      sip: z.object({ ...sipAccount, password: z.string().max(200).default('') }).optional() }), req.body);
+      // an empty password keeps the one saved
+      sip: z.object(sipAccount).optional() }), req.body);
     const c = await accounts.updateConnection(admin, parse(idParam, req.params).id, b);
     if (b.sip) await sip.tryOut(c.id);
     return { connection: connectionView(c) };
