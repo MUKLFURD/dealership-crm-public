@@ -8,6 +8,7 @@ import EmailComposer from '../components/EmailComposer';
 import Conversation, { Icon, ICONS } from '../components/Conversation';
 import MailMessages, { MailFiles } from '../components/MailMessages';
 import MailComposer from '../components/MailComposer';
+import { snippetOf } from '../lib/quoted';
 import PersonMail from '../components/PersonMail';
 
 interface Item {
@@ -223,7 +224,7 @@ export default function Mail() {
           {t.has_files && <span className="d">📎</span>}<span className="d">{when(t.last_at)}</span></div>
         <div className="ml sub"><span className="t">{t.subject || '(no subject)'}</span>
           {w?.section === 'reply' && <span className="mail-tag">{w.draft ? 'AI reply ready' : 'Needs a reply'}</span>}</div>
-        <div className="ml snip"><span className="t">{t.direction === 'out' ? 'You: ' : ''}{t.snippet}</span></div>
+        <div className="ml snip"><span className="t">{t.direction === 'out' ? 'You: ' : ''}{snippetOf(t.snippet, t.subject)}</span></div>
       </button>{quick(t)}</div>
     );
   };

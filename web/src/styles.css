@@ -248,6 +248,10 @@ option.opt-deal { background: #ede9fe; } option.opt-sold { background: #fde68a; 
 .mail-tag { flex: none; font-size: 11px; font-weight: 600; border-radius: 999px; padding: 0 7px; background: var(--blue-soft); color: var(--blue); }
 .queue-item.on .mail-tag { background: #dbe7ff; }
 .mail-frame { display: block; width: 100%; border: 0; margin-top: 10px; background: #fff; }
+.mail-more { align-self: flex-start; margin-top: 8px; border: 1px solid var(--line2); background: #f3f4f6; color: var(--muted); border-radius: 999px; font: inherit; font-size: 12px; padding: 2px 10px; cursor: pointer; }
+.mail-more:hover { color: var(--blue); border-color: #93c5fd; }
+.msg-history { margin-left: 42px; }
+.msg-quoted { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: 13px; color: var(--muted); border-left: 2px solid var(--line2); padding-left: 10px; margin: 8px 0 0; }
 .mail-files { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
 .mail-file { display: inline-flex; gap: 6px; border: 1px solid var(--line2); border-radius: 8px; padding: 5px 10px; font-size: 13px; background: #fff; max-width: 100%; overflow-wrap: anywhere; }
 .msg-open .mail-files { margin-left: 42px; }
