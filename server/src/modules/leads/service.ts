@@ -54,7 +54,7 @@ export interface InquiryContact {
 
 /** A lead someone adds by hand (from an email or a phone call). */
 export interface ManualLead {
-  channel: 'email' | 'call'; first_name: string; last_name?: string; email?: string | null; phone?: string | null;
+  channel: 'email' | 'call'; first_name?: string; last_name?: string; email?: string | null; phone?: string | null;
   vehicle_interest?: string; message?: string; postal_code?: string;
 }
 
@@ -243,7 +243,7 @@ export class LeadsService {
     if (!(await this.core.canAccessProject(by, projectId))) throw notFound('Project not found');
     if (!normalizeEmail(m.email ?? null) && !normalizePhone(m.phone ?? null)) throw badRequest('Add an email or a phone number');
     return this.upsertFromInquiry(projectId, null, {
-      firstName: m.first_name.trim(), lastName: (m.last_name ?? '').trim(), email: m.email, phone: m.phone,
+      firstName: (m.first_name ?? '').trim(), lastName: (m.last_name ?? '').trim(), email: m.email, phone: m.phone,
       source: m.channel === 'call' ? 'Phone call' : 'Email', vehicleInterest: (m.vehicle_interest ?? '').trim(),
       message: (m.message ?? '').trim(), postalCode: (m.postal_code ?? '').trim(),
     }, { channel: m.channel, assignTo: by.id, addedBy: by.id });

@@ -68,7 +68,7 @@ export function leadsRoutes(app: FastifyInstance, leads: LeadsService, core: Cor
     const user = requireUser(req);
     const body = parse(z.object({
       projectId: z.uuid(), channel: z.enum(['email', 'call']),
-      first_name: z.string().trim().min(1, 'First name is required').max(100), last_name: z.string().max(100).optional(),
+      first_name: z.string().max(100).optional(), last_name: z.string().max(100).optional(),
       email: z.string().max(200).nullable().optional(), phone: z.string().max(30).nullable().optional(),
       vehicle_interest: z.string().max(300).optional(), message: z.string().max(5000).optional(), postal_code: z.string().max(20).optional(),
     }), req.body);

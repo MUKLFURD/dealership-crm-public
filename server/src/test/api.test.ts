@@ -78,6 +78,18 @@ describe('intake and leads', () => {
     expect(leads.find((l: any) => l.email === 'n@x.com').message ?? '').toBe('');
   });
 
+  it('a lead can be added by hand without a name, and gets the name when it is known later', async () => {
+    const p = await project();
+    const add = (b: object) => s.call(s.adminAuth, 'POST', '/api/leads', { projectId: p.id, channel: 'call', ...b });
+    const r = await add({ first_name: ' ', last_name: '', phone: '(214) 555-0100' });
+    expect(r.status).toBe(201);
+    expect(r.body.lead).toMatchObject({ first_name: '', last_name: '', phone: '2145550100' });
+    expect((await add({ email: 'noname@x.com' })).status).toBe(201);
+    expect((await add({})).status).toBe(400); // still needs an email or phone
+    const again = await add({ first_name: 'Ann', phone: '2145550100' });
+    expect(again.body).toMatchObject({ created: false, lead: { id: r.body.lead.id, first_name: 'Ann' } });
+  });
+
   it('creates project leads (nobody\'s name on them), and dedupes by email or phone', async () => {
     const p = await project();
     const a = await user('a@test.com', p.id);
