@@ -17,3 +17,5 @@ Everyone: `GET /api/attention`, for every project (admins) or the projects the u
 
 Matching repeat inquiries: same email or phone in the project. If the first names differ (two people sharing a family
 email or phone), the inquiry becomes its own lead, with a note naming the other one.
+
+- `GET /api/leads/columns?projectId=` and `PUT /api/leads/columns` `{ projectId, widths }`: the leads-table column widths each user dragged, kept per project (`lead_column_widths`).

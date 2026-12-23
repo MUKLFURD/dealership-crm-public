@@ -416,6 +416,22 @@ export class LeadsService {
   }
 
   /** Changes a comment's text; the comment keeps its author and time, and is marked as edited. */
+  /** The user's leads-table column widths for one project ({} until they drag one). */
+  async columnWidths(user: User, projectId: string): Promise<Record<string, number>> {
+    if (!(await this.core.canAccessProject(user, projectId))) throw notFound('Project not found');
+    const [row] = await this.sql<{ widths: Record<string, number> }[]>`
+      select widths from lead_column_widths where user_id = ${user.id} and project_id = ${projectId}`;
+    return row?.widths ?? {};
+  }
+
+  async saveColumnWidths(user: User, projectId: string, widths: Record<string, number>) {
+    if (!(await this.core.canAccessProject(user, projectId))) throw notFound('Project not found');
+    await this.sql`
+      insert into lead_column_widths (user_id, project_id, widths) values (${user.id}, ${projectId}, ${this.sql.json(widths as any)})
+      on conflict (user_id, project_id) do update set widths = excluded.widths, updated_at = now()`;
+    return widths;
+  }
+
   async editNote(by: User, leadId: string, noteId: number, text: string) {
     await this.getForUser(by, leadId);
     if (!text.trim()) throw badRequest('Comment is empty');

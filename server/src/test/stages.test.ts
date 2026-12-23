@@ -87,6 +87,17 @@ describe('notes typed in the leads list', () => {
     expect(list.map((l: any) => l.email)).toEqual(['a@x.com', 'd@x.com', 'b@x.com', 'e@x.com', 'c@x.com']);
   });
 
+  it('keeps leads-table column widths per user and project', async () => {
+    const { p } = await projectWithLead('One', 'a@x.com');
+    const { p: q } = await projectWithLead('Two', 'b@x.com');
+    expect((await s.call(s.adminAuth, 'GET', `/api/leads/columns?projectId=${p.id}`)).body.widths).toEqual({});
+    await s.call(s.adminAuth, 'PUT', '/api/leads/columns', { projectId: p.id, widths: { name: 200, message: 300 } });
+    await s.call(s.adminAuth, 'PUT', '/api/leads/columns', { projectId: p.id, widths: { name: 210, message: 300 } });
+    expect((await s.call(s.adminAuth, 'GET', `/api/leads/columns?projectId=${p.id}`)).body.widths).toEqual({ name: 210, message: 300 });
+    expect((await s.call(s.adminAuth, 'GET', `/api/leads/columns?projectId=${q.id}`)).body.widths).toEqual({});
+    expect((await s.call(s.adminAuth, 'PUT', '/api/leads/columns', { projectId: p.id, widths: { name: -5 } })).status).toBe(400);
+  });
+
   it('brings a returning lead to the top, marked, keeping its notes, until dismissed or emailed', async () => {
     const { p, lead } = await projectWithLead('One', 'a@x.com');
     await s.app.inject({ method: 'POST', url: `/api/intake/${p.intake_token}`, payload: { email: 'b@x.com', first_name: 'Bo' } });
