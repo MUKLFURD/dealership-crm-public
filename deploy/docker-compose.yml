@@ -28,6 +28,9 @@ services:
       UPLOAD_DIR: /data/uploads
       PHONE_HOST: phone
       PHONE_DIR: /data/phone
+      # Where the phone service brings the sound of calls an AI agent takes. Only inside this server: never add it to ports.
+      PHONE_AUDIO_HOST: app
+      PHONE_AUDIO_PORT: 9092
     volumes: [uploads:/data/uploads, phonedata:/data/phone]
 
   # Signs in to the SIP accounts set up in Admin and carries their calls. Only the sound of calls is open to the internet:
@@ -50,7 +53,7 @@ services:
     environment:
       DOMAIN: ${DOMAIN}
       # Change this when Caddyfile changes, so an update restarts Caddy with the new one.
-      CADDYFILE_VERSION: "3"
+      CADDYFILE_VERSION: "4"
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddydata:/data

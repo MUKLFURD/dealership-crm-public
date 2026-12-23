@@ -3,10 +3,13 @@ import { copyFile, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import type { Sql } from '../../db.js';
 import { badRequest, HttpError } from '../../shared/errors.js';
-import type { Connection } from './accounts.js';
+import type { Connection, PhoneNumber } from './accounts.js';
 import { holdMusic, type GreetingKind } from './greetings.js';
 import { PbxError, type Pbx, type PbxEvent, type PbxListener } from './pbx.js';
-import type { CallRow, PhoneService } from './service.js';
+import { isOpen, type CallRow, type PhoneService } from './service.js';
+import { AgentCalls } from './agent-calls.js';
+import type { Agent } from './agents.js';
+import type { VoiceConnect } from './agent-talk.js';
 
 /** The name of a connection's account in the phone system, and back. */
 const nameOf = (connectionId: string) => `a${connectionId.replace(/-/g, '')}`;
@@ -79,11 +82,24 @@ export class SipCalls implements PbxListener {
   private held = new Map<string, string | null>();
   private jobs = new Map<string, (ok: boolean) => void>();
 
-  constructor(private sql: Sql, private phones: PhoneService, private pbx: Pbx | null, private log: (msg: string, err: unknown) => void) {}
+  /** Calls that are being recorded from their first to their last word. */
+  private taping = new Set<string>();
+  /** AI agents that take a call as soon as the welcome message ends. */
+  private planned = new Map<string, Agent>();
+  readonly agentCalls: AgentCalls;
+
+  constructor(private sql: Sql, private phones: PhoneService, private pbx: Pbx | null, private log: (msg: string, err: unknown) => void, private audio: { connect?: VoiceConnect; host: string; port: number }) {
+    this.agentCalls = new AgentCalls(sql, phones.agents, (id, how, why) => this.run(() => this.agentDone(id, how, why)), log, audio.port, audio.connect);
+  }
   start() { this.pbx?.start(this); }
-  stop() { this.pbx?.stop(); for (const t of this.timers.values()) clearTimeout(t); }
+  stop() { this.agentCalls.close(); this.pbx?.stop(); for (const t of this.timers.values()) clearTimeout(t); }
   /** Waits for what is going on right now. */
-  async idle() { await this.syncing; await this.news; }
+  async idle() {
+    await this.syncing;
+    // news can lead to more news
+    for (let n; n !== this.news;) { n = this.news; await n; }
+    await this.agentCalls.idle();
+  }
 
   private get box(): Pbx {
     if (!this.pbx) throw new HttpError(503, 'SIP needs the phone system that runs next to the CRM on your server. It is not set up here.');
@@ -173,7 +189,9 @@ export class SipCalls implements PbxListener {
 
   private async handle(e: PbxEvent) {
     if (e.type === 'StasisStart') {
-      const id: string = e.channel.id, [what, ...a] = e.args as string[];
+      const id: string = e.channel.id, [what, ...a] = (e.args ?? []) as string[];
+      const ai = new RegExp(`^ai-(${UUID})$`).exec(id)?.[1];
+      if (ai) return this.agentJoins(ai, id);
       if (what === 'in') await this.incoming(id, e.channel.caller?.number ?? '', a);
       else if (what === 'browser') await this.browserJoins(id, a[0]);
       else if (what === 'customer') await this.dialNow(a[0], id);
@@ -197,7 +215,8 @@ export class SipCalls implements PbxListener {
       const m = new RegExp(`^(call|voicemail)-(${UUID})$`).exec(e.recording.name);
       if (!m) return;
       // someone who said nothing until the line was closed did not leave a message
-      const empty = !e.recording.duration || (m[1] === 'voicemail' && e.recording.talking_duration <= 1);
+      // or it is on the recording of the whole call already, after an AI agent talked to them
+      const empty = !e.recording.duration || (m[1] === 'voicemail' && (e.recording.talking_duration <= 1 || this.taping.has(m[2])));
       if (empty) await this.forgetRecording(e.recording.name); else await this.phones.recordingDone(m[2], e.recording.name, e.recording.duration);
       if (m[1] === 'voicemail') await this.drop(channelOf((await this.phones.call(m[2])).customer_sid));
     }
@@ -283,7 +302,9 @@ export class SipCalls implements PbxListener {
     try { await this.ask('POST', `/channels/${enc(channelOf(c.customer_sid))}/snoop/${as}-${c.id}`, q); return true; } catch (e) { if (!gone(e)) this.log('listening in on a SIP call failed', e); return false; }
   }
   private async record(c: CallRow) {
-    if (!await this.snoop(c, 'sn', { spy: 'both', app: 'crm', appArgs: `record,${c.id}` })) await this.phones.step(c.id, 'Recording could not start');
+    if (this.taping.has(c.id)) return;
+    this.taping.add(c.id);
+    if (!await this.snoop(c, 'sn', { spy: 'both', app: 'crm', appArgs: `record,${c.id}` })) { this.taping.delete(c.id); await this.phones.step(c.id, 'Recording could not start'); }
   }
 
   // ---- being called ----
@@ -293,7 +314,10 @@ export class SipCalls implements PbxListener {
     if (!n?.project_id) return this.drop(channel);
     const c = await this.phones.logIncoming(n, from, `sip:${channel}`);
     const straight = await this.phones.straightToVoicemail(c, n);
-    if (straight) { await this.phones.step(c.id, straight); return this.voicemail(c.id); }
+    const agent = await this.phones.muted(c) ? null : await this.phones.agents.takes(n.project_id, straight ? 'closed' : 'at once');
+    if (straight && !agent) { await this.phones.step(c.id, straight); return this.voicemail(c.id); }
+    // gets on the line while they hear the welcome message
+    if (agent) { this.planned.set(c.id, agent); this.prepare(c, agent, n).catch(() => {}); }
     const hello = [await this.sound(n.project_id, 'welcome'), n.record && n.notice ? await this.sound(n.project_id, 'notice') : null].filter((x) => x !== null);
     if (!hello.length) { await this.ask('POST', `/channels/${enc(channel)}/ring`); return this.ring(c.id, 0); }
     await this.ask('POST', `/channels/${enc(channel)}/answer`);
@@ -301,12 +325,81 @@ export class SipCalls implements PbxListener {
   }
   /** The caller hears ringing while the screens of this turn's people ring. After a greeting the phone network no longer makes that sound, so we do. */
   private async ring(callId: string, stage: number, tone = false): Promise<void> {
-    const c = await this.phones.call(callId);
+    const c = await this.phones.call(callId), again = !!c.agent_id;
     if (c.status !== 'ringing') return;
+    const planned = this.planned.get(callId);
+    if (planned) { this.planned.delete(callId); return this.toAgent(c, planned); }
     if (tone) await this.quietly('POST', `/channels/${enc(channelOf(c.customer_sid))}/play`, { media: 'tone:ring;tonezone=us', playbackId: `tone-${callId}` });
+    // the AI agent wanted to put them through, or was cut off, while the office is closed
+    if (again && stage === 0 && !await this.isOpen(c)) return this.voicemail(callId);
     const seconds = this.phones.beingAnswered(c) ? 0 : await this.phones.ringTurn(c, stage);
-    if (seconds === null) return this.voicemail(callId);
+    if (seconds === null) {
+      const agent = again ? null : await this.phones.agents.takes(c.project_id, 'unanswered');
+      return agent ? this.toAgent(c, agent) : this.voicemail(callId);
+    }
     this.timers.set(callId, setTimeout(() => this.run(() => this.ring(callId, seconds ? stage + 1 : stage)), (seconds || 2) * 1000));
+  }
+  // ---- AI agents ----
+  private async isOpen(c: CallRow) { const n = c.number_id ? await this.phones.accounts.number(c.number_id) : null; return !n || isOpen(n.hours, n.time_zone); }
+  private prepare(c: CallRow, agent: Agent, n: Pick<PhoneNumber, 'hours' | 'time_zone'>) { return this.agentCalls.prepare(c, agent, { open: isOpen(n.hours, n.time_zone), timeZone: n.time_zone }); }
+  /** Waits for the AI outside the line of news, so other calls go on meanwhile. The caller hears the greeting or ringing until then. */
+  private async toAgent(c: CallRow, agent: Agent) {
+    const n = c.number_id ? await this.phones.accounts.number(c.number_id) : null;
+    if (!n) return this.voicemail(c.id);
+    this.prepare(c, agent, n).then(() => this.run(() => this.agentIn(c.id, agent)), (e) => this.run(async () => {
+      this.log('an AI agent could not take a call', e);
+      if ((await this.phones.call(c.id)).status !== 'ringing') return;
+      await this.sql`update phone_calls set agent_id = ${agent.id} where id = ${c.id}`; // not tried again on this call
+      await this.phones.step(c.id, `${agent.name} (AI) could not answer: ${(e as Error).message}`);
+      await this.ring(c.id, this.wasRung(await this.phones.call(c.id)) ? 99 : 0, true);
+    }));
+  }
+  private wasRung(c: CallRow) { return c.steps.some((x) => x.t.startsWith('Rang ') || x.t === 'Nobody was available to ring'); }
+  private async agentIn(callId: string, agent: Agent) {
+    if (!await this.phones.agentAnswers(callId, agent)) {
+      this.agentCalls.drop(callId);
+      // a person pressed Answer at the same moment. Should their browser not get through, it goes on from here.
+      return this.ring(callId, 99);
+    }
+    const c = await this.phones.call(callId), channel = channelOf(c.customer_sid);
+    try {
+      for (const x of ['tone', 'hello']) await this.quietly('DELETE', `/playbacks/${x}-${callId}`);
+      await this.ask('POST', `/channels/${enc(channel)}/answer`);
+      await this.ask('POST', `/bridges/br-${callId}`, { type: 'mixing' });
+      await this.ask('POST', `/bridges/br-${callId}/addChannel`, { channel });
+      const line = await this.agentCalls.line(callId);
+      if (line) await this.ask('POST', '/channels/externalMedia', { app: 'crm', channelId: `ai-${callId}`, external_host: `${this.audio.host}:${line.port}`, encapsulation: 'audiosocket', transport: 'tcp', format: 'slin', data: line.word });
+    } catch (e) {
+      if (gone(e)) return; // they hung up in that very second, which ends the call
+      this.log('connecting an AI agent failed', e);
+      return this.agentDone(callId, 'failed', 'The sound did not reach the AI agent');
+    }
+    const n = c.number_id ? await this.phones.accounts.number(c.number_id) : null;
+    if (n?.record) await this.record(c);
+  }
+  /** The channel with the AI's sound is there. */
+  private async agentJoins(callId: string, channel: string) {
+    if (!this.agentCalls.agentOf(callId)) return this.drop(channel);
+    await this.ask('POST', `/bridges/br-${callId}/addChannel`, { channel });
+    void this.agentCalls.begin(callId).catch((e) => this.log('an AI agent could not start talking', e));
+  }
+  /** The AI agent said goodbye, wants a person to take over, or is gone. */
+  private async agentDone(callId: string, how: 'hangup' | 'transfer' | 'failed', why = '') {
+    const c = await this.phones.call(callId);
+    this.agentCalls.drop(callId);
+    if (c.status !== 'active' || c.user_id !== c.agent_id) return;
+    if (how === 'hangup') {
+      await this.sql`update phone_calls set ended_by = coalesce(ended_by, 'us') where id = ${callId}`;
+      return this.end(c);
+    }
+    await this.agentOut(c, how === 'transfer' ? 'The AI agent is putting them through' : `The AI agent stopped: ${why}`);
+    await this.ring(callId, 0, true);
+  }
+  private async agentOut(c: CallRow, step: string) {
+    if (!await this.phones.agentLeaves(c.id, step)) return;
+    await this.quietly('POST', `/bridges/br-${c.id}/removeChannel`, { channel: channelOf(c.customer_sid) });
+    await this.drop(`ai-${c.id}`);
+    await this.quietly('DELETE', `/bridges/br-${c.id}`);
   }
   private async bringIn(c: CallRow) {
     const channel = channelOf(c.customer_sid);
@@ -352,7 +445,7 @@ export class SipCalls implements PbxListener {
     if (c.ours) {
       if (c.status === 'ended') return;
       // pressed Answer, but their browser fell away before it was connected: it goes on ringing
-      if (c.direction === 'in' && !c.answered) return;
+      if (c.direction === 'in' && c.status === 'ringing') return;
       await this.sql`update phone_calls set ended_by = coalesce(ended_by, 'us') where id = ${c.id}`;
       return this.end(await this.phones.call(c.id));
     }
@@ -380,7 +473,9 @@ export class SipCalls implements PbxListener {
   /** Clears up what is left of a call. */
   private async over(callId: string) {
     clearTimeout(this.timers.get(callId));
-    this.timers.delete(callId); this.rang.delete(callId); this.held.delete(callId);
+    this.timers.delete(callId); this.rang.delete(callId); this.held.delete(callId); this.taping.delete(callId); this.planned.delete(callId);
+    this.agentCalls.drop(callId);
+    await this.drop(`ai-${callId}`);
     const { agent_sid } = await this.phones.call(callId);
     if (agent_sid) await this.drop(channelOf(agent_sid));
     await this.quietly('DELETE', `/bridges/br-${callId}`);
@@ -396,6 +491,7 @@ export class SipCalls implements PbxListener {
     for (const { id } of await this.sql<{ id: string }[]>`select id from phone_calls where status <> 'ended' and customer_sid like 'sip:%'`) {
       const c = await this.phones.call(id);
       if (await this.alive(c) === false) { await this.phones.finish(id); await this.over(id); }
+      else if (c.direction === 'in' && c.agent_id && c.status === 'active' && c.user_id === c.agent_id && !this.agentCalls.agentOf(id)) { await this.agentOut(c, 'The CRM was restarted, so the AI agent had to stop'); await this.voicemail(id); }
       else if (c.direction === 'in' && c.status === 'ringing') await this.voicemail(id);
     }
   }

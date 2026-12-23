@@ -281,7 +281,7 @@ export class PhoneAccounts {
   private async checkOwners(admin: User, i: { projectId?: string; userIds?: string[] }) {
     if (i.projectId) await this.core.assertProjectAccess(admin, i.projectId);
     if (i.userIds?.length) {
-      const people = new Set((await this.core.listUsers(workspaceOf(admin), true)).map((u) => u.id));
+      const people = new Set((await this.core.listUsers(workspaceOf(admin), true)).filter((u) => !u.ai).map((u) => u.id));
       if (i.userIds.some((u) => !people.has(u))) throw badRequest('Pick people from this workspace');
     }
   }

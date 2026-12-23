@@ -102,6 +102,12 @@ export class AiService {
     return this.providerFactory({ provider: s.provider, model: s.model, apiKey: this.box.decrypt(s.apiKeyEnc), baseUrl: s.baseUrl });
   }
 
+  /** For the voice AI, which only works with OpenAI: this workspace's key, if it is one from OpenAI itself. */
+  async openAiKey(workspaceId: string): Promise<string | null> {
+    const s = await this.settings(workspaceId);
+    return s.provider === 'openai' && s.apiKeyEnc ? this.box.decrypt(s.apiKeyEnc) : null;
+  }
+
   async testProvider(workspaceId: string) {
     const provider = await this.provider(workspaceId);
     try {
@@ -132,6 +138,11 @@ export class AiService {
   async policies(projectId: string): Promise<Policies> {
     const [r] = await this.sql<Policies[]>`select ${this.sql(POLICY_FIELDS as unknown as string[])} from project_policies where project_id = ${projectId}`;
     return r ?? (Object.fromEntries(POLICY_FIELDS.map((f) => [f, ''])) as unknown as Policies);
+  }
+
+  async policyText(projectId: string): Promise<string> {
+    const p = await this.policies(projectId);
+    return POLICY_FIELDS.filter((f) => p[f]?.trim()).map((f) => `${POLICY_LABELS[f]}: ${p[f].trim()}`).join('\n');
   }
 
   async savePolicies(projectId: string, p: Partial<Policies>) {

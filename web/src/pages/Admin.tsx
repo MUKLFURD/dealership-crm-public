@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Navigate, useNavigate, useParams } from 'react-router-dom';
+import { Link, Navigate, useNavigate, useParams } from 'react-router-dom';
 import { api, get, type User } from '../api';
 import { useSession } from '../session';
 import TemplateEditor from '../components/TemplateEditor';
@@ -9,9 +9,10 @@ import Contacts from './Contacts';
 import CarLibrary from './CarLibrary';
 import Workspaces from './Workspaces';
 import PhoneAdmin from '../phone/PhoneAdmin';
+import AgentAdmin from '../phone/AgentAdmin';
 
 const TABS = [
-  ['users', 'Members'], ['phone', 'Phone numbers'], ['contacts', 'Contacts'], ['library', 'Car library'], ['workspaces', 'Workspaces'],
+  ['users', 'Members'], ['phone', 'Phone numbers'], ['agent', 'AI phone agent'], ['contacts', 'Contacts'], ['library', 'Car library'], ['workspaces', 'Workspaces'],
   ['metrics', 'Metrics'], ['ai', 'AI settings'], ['helper', 'AI helper'], ['templates', 'Default templates'],
 ] as const;
 
@@ -31,6 +32,7 @@ export default function Admin() {
       </div>
       {tab === 'users' && <UsersTab />}
       {tab === 'phone' && <PhoneAdmin />}
+      {tab === 'agent' && <AgentAdmin />}
       {tab === 'contacts' && <Contacts inAdmin />}
       {tab === 'library' && <CarLibrary inAdmin />}
       {tab === 'workspaces' && <Workspaces />}
@@ -93,10 +95,10 @@ function UsersTab() {
         {users.map((u) => (
           <div key={u.id} className="list-item">
             <div className="avatar">{u.name[0]?.toUpperCase()}</div>
-            <div style={{ flex: 1 }}><div style={{ fontWeight: 600 }}>{u.name}{!u.active && <span className="muted"> (off)</span>}</div><div className="muted">{u.email} · {u.general ? 'General admin' : u.role === 'admin' ? 'Admin' : 'User'}</div></div>
-            <input className="title-input" placeholder="Title, e.g. Sales Manager" defaultValue={u.title} title="Used in signatures and [salesperson title]"
-              onBlur={async (e) => { if (e.target.value !== u.title) { await api('PATCH', `/api/users/${u.id}`, { title: e.target.value }); setMsg(`Title saved for ${u.name}`); load(); } }} />
-            <button className="btn small" onClick={() => resetPw(u)}>Reset password</button>
+            <div style={{ flex: 1 }}><div style={{ fontWeight: 600 }}>{u.name}{!u.active && <span className="muted"> (off)</span>}{u.ai && <span className="ai-tag">AI</span>}</div><div className="muted">{u.ai ? 'Answers phone calls' : `${u.email} · ${u.general ? 'General admin' : u.role === 'admin' ? 'Admin' : 'User'}`}</div></div>
+            {!u.ai && <input className="title-input" placeholder="Title, e.g. Sales Manager" defaultValue={u.title} title="Used in signatures and [salesperson title]"
+              onBlur={async (e) => { if (e.target.value !== u.title) { await api('PATCH', `/api/users/${u.id}`, { title: e.target.value }); setMsg(`Title saved for ${u.name}`); load(); } }} />}
+            {u.ai ? <Link className="btn small with-icon" to={`/admin/agent?id=${u.id}`}>Set up</Link> : <button className="btn small" onClick={() => resetPw(u)}>Reset password</button>}
             {u.id !== me.id && <button className="btn small" onClick={async () => { await api('PATCH', `/api/users/${u.id}`, { active: !u.active }); load(); }}>{u.active ? 'Turn off' : 'Turn on'}</button>}
             {u.id !== me.id && <button className="btn small danger" onClick={() => del(u)}>Delete</button>}
           </div>

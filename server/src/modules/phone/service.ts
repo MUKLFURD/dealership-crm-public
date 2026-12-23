@@ -14,6 +14,8 @@ import { identityOf, parsePhone, PhoneAccounts, showPhone, type OpenHours, type 
 import { Greetings } from './greetings.js';
 import { LiveHub } from './live.js';
 import type { Pbx } from './pbx.js';
+import { AgentService, type Agent, type AgentDeps } from './agents.js';
+import type { Said, VoiceConnect } from './agent-talk.js';
 import { isSip, outgoingSid, SipCalls } from './sip-calls.js';
 import { plainError, tag, text, twiml, TwilioError, type PhoneFetch } from './twilio.js';
 
@@ -27,6 +29,7 @@ export interface CallRow {
   status: 'starting' | 'ringing' | 'active' | 'voicemail' | 'ended'; result: CallResult | null; result_by: string | null; machine: string | null;
   ended_by: 'us' | 'them' | null; note: string; steps: { at: number; t: string }[]; customer_sid: string | null; agent_sid: string | null; conference_sid: string | null;
   started_at: Date; answered_at: Date | null; ended_at: Date | null; seconds: number;
+  agent_id: string | null; transcript: Said[];
   recording_sid: string | null; recording_file: string | null; recording_mime: string | null; recording_seconds: number | null;
   /** joined in */
   project_id: string; phone: string;
@@ -84,13 +87,15 @@ export class PhoneService {
   readonly accounts: PhoneAccounts;
   readonly greetings: Greetings;
   readonly sip: SipCalls;
+  readonly agents: AgentService;
   private running = new Set<Promise<unknown>>();
 
   constructor(private sql: Sql, box: SecretBox, private core: CoreService, private leads: LeadsService, private contacts: ContactsService,
-    o: { fetch: PhoneFetch; publicUrl: string; uploadDir: string; appSecret: string; pbx: Pbx | null }, private log: (msg: string, err: unknown) => void = () => {}) {
+    o: { fetch: PhoneFetch; publicUrl: string; uploadDir: string; appSecret: string; pbx: Pbx | null; agents: AgentDeps; voiceConnect?: VoiceConnect; audioHost: string; audioPort: number }, private log: (msg: string, err: unknown) => void = () => {}) {
     this.accounts = new PhoneAccounts(sql, box, core, o.fetch, o.publicUrl);
     this.greetings = new Greetings(sql, async (id) => { const p = await core.getProject(id); return p?.dealership || p?.name || 'us'; }, o.uploadDir, o.publicUrl, o.appSecret);
-    this.sip = new SipCalls(sql, this, o.pbx, log);
+    this.agents = new AgentService(sql, box, core, leads, this.greetings, o.agents, log);
+    this.sip = new SipCalls(sql, this, o.pbx, log, { connect: o.voiceConnect, host: o.audioHost, port: o.audioPort });
   }
 
   /** Work that must not hold up an answer to Twilio, such as fetching a recording. */
@@ -98,7 +103,7 @@ export class PhoneService {
     const p = job().catch((e) => this.log(what, e)).finally(() => this.running.delete(p));
     this.running.add(p);
   }
-  async idle() { await this.sip.idle(); while (this.running.size) await Promise.all([...this.running]); }
+  async idle() { await this.sip.idle(); await this.agents.idle(); while (this.running.size) await Promise.all([...this.running]); }
 
   // ---- people ----
   async ringMe(userId: string): Promise<boolean> {
@@ -246,6 +251,7 @@ export class PhoneService {
       id: c.id, thread_id: c.thread_id, project_id: c.project_id, phone: c.phone, name: p.name || showPhone(c.phone), lead_id: p.lead_id, car: p.car, stage: p.stage,
       number_id: c.number_id, number_label: c.number_label, direction: c.direction, user_id: c.user_id, user_name: c.user_id ? people.get(c.user_id) ?? null : null,
       status: c.status, result: c.result, corrected: !!c.result_by, note: c.note, steps: c.steps, started_at: c.started_at, answered_at: c.answered_at, seconds: c.seconds,
+      ai: !!c.agent_id, transcript: c.transcript,
       has_recording: !!c.recording_file, recording_seconds: c.recording_seconds, recording_coming: !!c.recording_sid && !c.recording_file,
     };
   }
@@ -338,12 +344,15 @@ export class PhoneService {
       where id = ${id} and status <> 'ended' returning id`;
     if (!done) return;
     const c = await this.call(id);
+    // nobody of the team took over from the AI agent
+    const onlyAi = !!c.agent_id && c.user_id === c.agent_id;
+    if (c.agent_id) await this.agents.keepCaller(c).catch((e) => this.log('saving who called the AI agent failed', e));
     if (c.answered_at) await this.step(id, c.ended_by === 'us' ? `${(await this.userNames([c.user_id])).get(c.user_id ?? '') ?? 'We'} hung up` : 'They hung up');
     else if (c.direction === 'out' && c.ended_by === 'us') await this.step(id, 'Hung up before anyone answered');
     // when the phone company said why, that is the last step already
     else if (c.direction === 'out' && [undefined, 'Their phone is ringing'].includes(c.steps.at(-1)?.t)) await this.step(id, 'Nobody answered');
     const result = await this.settle(id);
-    if (c.direction === 'in' && result !== 'answered') {
+    if (c.direction === 'in' && (result !== 'answered' || onlyAi)) {
       await this.sql`update phone_threads set call_back = true, unread = unread + 1, last_at = now() where id = ${c.thread_id}`;
       await this.stopRinging(id, c.project_id);
     } else if (result === 'answered') await this.sql`update phone_threads set call_back = false, last_at = now() where id = ${c.thread_id}`;
@@ -439,9 +448,25 @@ export class PhoneService {
       await this.closeRoom(callId);
     }
   }
+  /** An AI agent picks up. false: a person was first, or the caller is gone. */
+  async agentAnswers(callId: string, a: Agent): Promise<boolean> {
+    const [c] = await this.sql`update phone_calls set status = 'active', answered_at = coalesce(answered_at, now()), user_id = ${a.id}, agent_id = ${a.id} where id = ${callId} and status = 'ringing'
+      and (claimed_at is null or claimed_at < now() - make_interval(secs => ${CLAIM_SECONDS})) returning id`;
+    if (!c) return false;
+    await this.step(callId, `${a.name} (AI) answered`);
+    await this.stopRinging(callId, (await this.call(callId)).project_id, a.name);
+    await this.callChanged(callId);
+    return true;
+  }
+  /** The AI agent leaves a caller who is still there. The call rings again, for people. */
+  async agentLeaves(callId: string, why: string): Promise<boolean> {
+    const [c] = await this.sql`update phone_calls set status = 'ringing', claimed_at = null where id = ${callId} and status = 'active' and user_id = agent_id returning id`;
+    if (c) await this.step(callId, why);
+    return !!c;
+  }
   /** The caller and one of us are talking. */
   async answered(callId: string) {
-    const [c] = await this.sql<{ user_id: string | null }[]>`update phone_calls set status = 'active', answered_at = now() where id = ${callId} and status = 'ringing' returning user_id`;
+    const [c] = await this.sql<{ user_id: string | null }[]>`update phone_calls set status = 'active', answered_at = coalesce(answered_at, now()) where id = ${callId} and status = 'ringing' returning user_id`;
     if (c) await this.step(callId, `${(await this.userNames([c.user_id])).get(c.user_id ?? '') ?? 'Someone'} answered`);
   }
   private async closeRoom(callId: string) {
@@ -523,9 +548,12 @@ export class PhoneService {
     const [c] = await this.sql<{ id: string }[]>`select id from phone_calls where customer_sid = ${sid}`;
     return this.call(c.id);
   }
-  async straightToVoicemail(c: CallRow, n: PhoneNumber): Promise<string | null> {
+  async muted(c: CallRow): Promise<boolean> {
     const [t] = await this.sql<{ muted: boolean }[]>`select coalesce(muted_until > now(), false) as muted from phone_threads where id = ${c.thread_id}`;
-    if (t.muted) return 'Muted, so it went straight to voicemail without ringing';
+    return t.muted;
+  }
+  async straightToVoicemail(c: CallRow, n: PhoneNumber): Promise<string | null> {
+    if (await this.muted(c)) return 'Muted, so it went straight to voicemail without ringing';
     if (!isOpen(n.hours, n.time_zone)) return 'You were closed, so it went straight to voicemail';
     return null;
   }

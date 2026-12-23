@@ -587,3 +587,16 @@ input.tick { width: 18px; height: 18px; margin: 0; flex: none; }
   .pt-pop { right: auto; left: 0; } .pt-head, .pt-items, .pt-compose, .pt-note { padding-left: 12px; padding-right: 12px; }
   .ph-window, .ph-small, .ph-news { right: 12px; max-width: calc(100% - 24px); }
 }
+
+/* AI phone agent */
+.ai-tag { margin-left: 8px; border-radius: 999px; padding: 2px 8px; font-size: 11px; font-weight: 700; background: #ede9fe; color: #5b21b6; }
+.pt-call .r-ai { background: #ede9fe; color: #5b21b6; }
+.pt-said { font-size: 13px; max-height: 320px; overflow-y: auto; } .pt-said b { font-weight: 600; margin-right: 4px; }
+.ag-cols { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 16px; align-items: start; } .ag-cols > div { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.ag-card { display: flex; flex-direction: column; gap: 12px; } .ag-card h2 { margin: 0; }
+.ag-pick { display: flex; gap: 10px; align-items: flex-start; font-size: 14px; cursor: pointer; } .ag-pick input { width: 18px; height: 18px; margin: 1px 0 0; flex: none; } .ag-pick .muted { font-size: 13px; }
+.ag-lessons { border: 1px solid var(--line); border-radius: 10px; max-height: 260px; overflow-y: auto; } .ag-lessons > * { padding: 9px 12px; border-bottom: 1px solid #f0f1f3; font-size: 14px; } .ag-lessons > :last-child { border-bottom: 0; }
+.ag-lesson { display: flex; gap: 10px; align-items: center; } .ag-lesson > div { flex: 1; min-width: 0; overflow-wrap: anywhere; } .ag-text { white-space: pre-wrap; margin-top: 6px; }
+.ag-link { font-size: 13px; } .ag-todo { font-size: 14px; background: #fffbeb; border-color: #fcd34d; } .ag-todo ul { margin: 6px 0 0; padding-left: 20px; }
+.ag-talk { display: flex; flex-direction: column; gap: 8px; max-height: 300px; overflow-y: auto; } .ag-talk div { border-radius: 12px; padding: 8px 12px; font-size: 14px; max-width: 88%; align-self: flex-start; background: #eceff3; } .ag-talk .me { align-self: flex-end; background: var(--blue); color: #fff; }
+@media (max-width: 1000px) { .ag-cols { grid-template-columns: minmax(0, 1fr); } }

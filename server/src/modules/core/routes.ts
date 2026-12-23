@@ -124,6 +124,7 @@ export function coreRoutes(app: FastifyInstance, core: CoreService, opts: { secu
     }), req.body);
     const target = await core.managedUser(admin, id);
     if (target.general && ((body.role && body.role !== 'admin') || body.active === false)) throw badRequest('The general admin cannot be turned off');
+    if (target.ai && (body.role || body.password)) throw badRequest('An AI agent cannot log in, so it has no role or password');
     const user = await core.updateUser(id, body);
     await core.audit(admin.id, 'user.update', id, { ...body, password: body.password ? '***' : undefined });
     return { user };
