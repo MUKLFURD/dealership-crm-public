@@ -296,7 +296,7 @@ export default function Mail() {
               </div>
               {cur?.section === 'first' && message && <div className="queue-msg"><div className="muted" style={{ fontSize: 12, marginBottom: 2 }}>Their inquiry</div>{message}</div>}
               {extra && extra.messages.length > 0 && (
-                <details key={shown.id} open={!emails.length && !cur}>
+                <details key={`more-${shown.id}`} open={!emails.length && !cur}>
                   <summary className="muted" style={{ cursor: 'pointer', marginBottom: 8 }}>{extra.messages.length} more email{extra.messages.length === 1 ? '' : 's'} with them in the mailbox</summary>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}><MailMessages messages={extra.messages} /></div>
                 </details>
