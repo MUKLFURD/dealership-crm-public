@@ -1,5 +1,6 @@
 import { when, type Email, type LeadEvent, type Member } from '../api';
 import { statusLabel } from './StatusPill';
+import { clock, RESULTS, type CallResult } from '../phone/types';
 
 function describe(e: LeadEvent, members: Member[]): string {
   const name = (id: unknown) => members.find((m) => m.id === id)?.name ?? 'someone';
@@ -17,6 +18,9 @@ function describe(e: LeadEvent, members: Member[]): string {
     case 'email_unscheduled': return `Scheduled email cancelled: ${e.body.subject ?? ''}`;
     case 'spam': return e.body.isSpam ? 'Marked as spam' : 'Not spam';
     case 'email_opened': return 'Opened our email';
+    case 'call': return `${e.body.direction === 'out' ? 'Call to them' : 'Call from them'}: ${RESULTS[e.body.result as CallResult]?.t ?? 'ended'}${e.body.seconds ? `, talked ${clock(e.body.seconds)}` : ''}`;
+    case 'text_in': return `Text received: ${e.body.text || 'a file'}`;
+    case 'text_out': return `Text sent: ${e.body.text || 'a file'}`;
     case 'phone_answered': return e.body.answered ? 'Answered the phone' : 'Answered the phone: unmarked';
     case 'pickup_date': return e.body.date ? `Pick-up date set: ${e.body.date}` : 'Pick-up date cleared';
     case 'delivery_date': return e.body.date ? `Delivery date set: ${e.body.date}` : 'Delivery date cleared';

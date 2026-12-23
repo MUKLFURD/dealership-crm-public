@@ -5,11 +5,12 @@
 		# Browsers only ever use HTTPS for this site.
 		Strict-Transport-Security "max-age=31536000; includeSubDomains"
 		# Only load scripts, styles and pictures from the CRM itself; never show the CRM inside another site's frame.
-		Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+		# Phone calls: the browser connects to Twilio, or over a secure WebSocket (wss:) to the SIP provider set up in Admin.
+		Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' wss: https://eventgw.twilio.com https://sdk.twilio.com; media-src 'self' blob: https://sdk.twilio.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
 		X-Frame-Options "DENY"
 		X-Content-Type-Options "nosniff"
 		Referrer-Policy "same-origin"
-		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		Permissions-Policy "camera=(), microphone=(self), geolocation=()"
 		-Server
 	}
 

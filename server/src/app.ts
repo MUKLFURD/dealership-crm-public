@@ -35,6 +35,9 @@ import { assistantRoutes } from './modules/assistant/routes.js';
 import { CrmTools } from './modules/assistant/crm-tools.js';
 import { ContactsService } from './modules/contacts/service.js';
 import { contactsRoutes } from './modules/contacts/routes.js';
+import { PhoneService } from './modules/phone/service.js';
+import { phoneRoutes } from './modules/phone/routes.js';
+import type { PhoneFetch } from './modules/phone/twilio.js';
 
 export interface AppDeps {
   sql: Sql;
@@ -46,12 +49,13 @@ export interface AppDeps {
   weatherFetch?: Fetch;
   chatModelFactory?: ChatModelFactory;
   assistantWeb?: WebDeps;
+  phoneFetch?: PhoneFetch;
 }
 
 export interface Services {
   events: EventBus; core: CoreService; leads: LeadsService; intake: IntakeService; templates: TemplatesService;
   inventory: InventoryService; email: EmailService; ai: AiService; weather: WeatherService; assistant: AssistantService;
-  contacts: ContactsService; mail: MailService;
+  contacts: ContactsService; mail: MailService; phone: PhoneService;
 }
 
 /** Local dev screens (Vite on localhost). Compares the host exactly, so localhost.example.com does not pass. */
@@ -92,6 +96,9 @@ export async function buildApp(deps: AppDeps): Promise<{ app: FastifyInstance; s
   const ai = new AiService(sql, events, box, core, leads, email, templates, inventory, deps.providerFactory);
   const assistant = new AssistantService(sql, box, core, deps.chatModelFactory, deps.assistantWeb, new CrmTools(core, leads, email));
   const contacts = new ContactsService(sql);
+  const phone = new PhoneService(sql, box, core, leads, contacts,
+    { fetch: deps.phoneFetch ?? fetch, publicUrl: config.publicUrl, uploadDir: config.uploadDir, appSecret: config.appSecret }, (m, e) => app.log.error({ err: e }, m));
+  events.on('project.deleted', ({ projectId }) => phone.forgetProject(projectId));
   const weather = new WeatherService(sql, async (id) => (await core.getProject(id))?.address ?? '', deps.weatherFetch);
 
   await app.register(cookie);
@@ -150,6 +157,7 @@ export async function buildApp(deps: AppDeps): Promise<{ app: FastifyInstance; s
   weatherRoutes(app, weather, core);
   assistantRoutes(app, assistant, core);
   contactsRoutes(app, contacts, core);
+  phoneRoutes(app, phone, core, config.publicUrl);
 
   // Serve the built web app, with client-side routing.
   if (deps.webDir && existsSync(deps.webDir)) {
@@ -160,5 +168,5 @@ export async function buildApp(deps: AppDeps): Promise<{ app: FastifyInstance; s
     });
   }
 
-  return { app, services: { events, core, leads, intake, templates, inventory, email, ai, weather, assistant, contacts, mail } };
+  return { app, services: { events, core, leads, intake, templates, inventory, email, ai, weather, assistant, contacts, mail, phone } };
 }

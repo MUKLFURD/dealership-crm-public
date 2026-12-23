@@ -159,6 +159,14 @@ export class LeadsService {
       order by created_at desc limit 50`;
   }
 
+  /** The newest lead for each of these phones (10 digits), for naming callers. */
+  async byPhones(projectId: string, phones: string[]): Promise<Map<string, Lead>> {
+    if (!phones.length) return new Map();
+    const rows = await this.sql<Lead[]>`select distinct on (phone) * from leads
+      where project_id = ${projectId} and phone in ${this.sql(phones)} order by phone, created_at desc`;
+    return new Map(rows.map((l) => [l.phone!, l]));
+  }
+
   async findByEmail(projectId: string, emailIn: string): Promise<Lead | null> {
     const email = normalizeEmail(emailIn);
     return email ? this.findMatch(projectId, email, null) : null;

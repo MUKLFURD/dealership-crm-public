@@ -6,9 +6,10 @@ import { useSession } from '../session';
 import TemplateEditor from '../components/TemplateEditor';
 import VariableHelp from '../components/VariableHelp';
 import CarPhotos, { type Photo } from '../components/CarPhotos';
+import PhoneSettings from '../phone/PhoneSettings';
 
-type Tab = 'guide' | 'templates' | 'policies' | 'signature' | 'cars' | 'mailbox' | 'general';
-const TABS: [Tab, string][] = [['guide', 'AI instructions'], ['templates', 'Templates'], ['policies', 'Policies'], ['signature', 'Signature'], ['cars', 'Cars'], ['mailbox', 'Mailbox'], ['general', 'General']];
+type Tab = 'guide' | 'templates' | 'policies' | 'signature' | 'cars' | 'mailbox' | 'phone' | 'general';
+const TABS: [Tab, string][] = [['guide', 'AI instructions'], ['templates', 'Templates'], ['policies', 'Policies'], ['signature', 'Signature'], ['cars', 'Cars'], ['mailbox', 'Mailbox'], ['phone', 'Phone'], ['general', 'General']];
 
 export default function ProjectSettings() {
   const { id } = useParams() as { id: string };
@@ -33,6 +34,7 @@ export default function ProjectSettings() {
       {tab === 'signature' && <SignatureTab id={id} />}
       {tab === 'cars' && <CarsTab id={id} />}
       {tab === 'mailbox' && <MailboxTab id={id} />}
+      {tab === 'phone' && <PhoneSettings id={id} />}
       {tab === 'general' && <GeneralTab project={project} members={members} reload={load} />}
     </div>
   );

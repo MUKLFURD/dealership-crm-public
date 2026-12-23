@@ -19,6 +19,8 @@ import Helper from './pages/Helper';
 import CarLibrary from './pages/CarLibrary';
 import NotInLeads, { notInLeadsCount } from './pages/NotInLeads';
 import Contacts from './pages/Contacts';
+import Calls, { callsWaiting } from './pages/Calls';
+import { PhoneProvider } from './phone/PhoneProvider';
 
 interface Me { user: User; projects: ProjectRef[]; workspace: WorkspaceRef; workspaces: WorkspaceRef[] }
 /** Each workspace remembers its own last project in this browser. */
@@ -63,6 +65,7 @@ export default function App() {
   const [attention, setAttention] = useState(0);
   const [queued, setQueued] = useState(0);
   const [notInLeads, setNotInLeads] = useState(0);
+  const [toCallBack, setToCallBack] = useState(0);
   const [sideHidden, setSideHidden] = useState(() => localStorage.getItem('crm_side_hidden') === '1');
   const toggleSide = () => setSideHidden((h) => { localStorage.setItem('crm_side_hidden', h ? '0' : '1'); return !h; });
   const signedIn = state !== 'loading' && !!state?.user;
@@ -91,11 +94,20 @@ export default function App() {
     window.addEventListener('crm:attention-changed', load);
     return () => { clearInterval(t); window.removeEventListener('crm:attention-changed', load); };
   }, [signedIn, location.pathname]);
+  // people waiting for a call back, or with a text nobody read yet
+  useEffect(() => {
+    if (!signedIn || !pid) { setToCallBack(0); return; }
+    const load = () => callsWaiting(pid).then(setToCallBack).catch(() => {});
+    load();
+    window.addEventListener('crm:phone-changed', load);
+    return () => window.removeEventListener('crm:phone-changed', load);
+  }, [signedIn, pid, location.pathname]);
   /** Picking a project in the sidebar shows that project's version of the page you're on. */
   const switchProject = (id: string) => {
     setProjectId(id);
     if (location.pathname.startsWith('/projects/')) navigate(`/projects/${id}`);
     else if (location.pathname.startsWith('/leads/')) navigate('/leads');
+    else if (location.pathname.startsWith('/calls/')) navigate('/calls');
   };
 
   if (state === 'loading') return null;
@@ -125,6 +137,7 @@ export default function App() {
           </div>
         </div>
       )}
+      <PhoneProvider>
       <div className={`shell${sideHidden ? ' side-hidden' : ''}${projectId ? ' with-bar' : ''}`}>
         {sideHidden && <button className="side-open" onClick={toggleSide} title="Show menu" aria-label="Show menu">☰</button>}
         <aside className="side">
@@ -134,6 +147,7 @@ export default function App() {
           <nav className="nav">
             <NavLink to="/leads">Leads</NavLink>
             <NavLink to="/mail">Mail{queued > 0 && <span className="nav-badge nav-badge-blue">{queued}</span>}</NavLink>
+            <NavLink to="/calls">Calls{toCallBack > 0 && <span className="nav-badge">{toCallBack}</span>}</NavLink>
             {projectId && <NavLink to={`/projects/${projectId}`}>Project settings</NavLink>}
             <NavLink to="/helper">AI helper</NavLink>
             <NavLink to="/not-in-leads">Not in leads{notInLeads > 0 && <span className="nav-badge">{notInLeads}</span>}</NavLink>
@@ -170,6 +184,7 @@ export default function App() {
             <Route path="/contacts" element={isAdmin ? <ToAdminTab tab="contacts" /> : <Contacts />} />
             <Route path="/not-in-leads" element={<NotInLeads />} />
             <Route path="/mail" element={<Mail key={projectId} />} />
+            <Route path="/calls/:threadId?" element={<Calls key={projectId} />} />
             <Route path="/send" element={<Navigate to="/mail" replace />} />
             <Route path="/projects" element={<Projects />} />
             <Route path="/projects/:id" element={<ProjectSettings />} />
@@ -184,6 +199,7 @@ export default function App() {
         </main>
         </div>
       </div>
+      </PhoneProvider>
     </SessionContext.Provider>
   );
 }

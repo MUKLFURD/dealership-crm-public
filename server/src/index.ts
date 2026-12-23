@@ -42,9 +42,18 @@ const copyTimer = setInterval(async () => {
   try { await services.mail.syncAll(); } catch (e) { app.log.error(e, 'mailbox copy failed'); } finally { copying = false; }
 }, config.imapPollSeconds * 1000);
 
+// Phone: pick up texts and recordings that did not reach us, and close calls whose ending we missed.
+let phoning = false;
+const phoneTimer = setInterval(async () => {
+  if (phoning) return;
+  phoning = true;
+  try { await services.phone.tick(); } finally { phoning = false; }
+}, 60_000);
+
 const shutdown = async () => {
   clearInterval(timer);
   clearInterval(copyTimer);
+  clearInterval(phoneTimer);
   await app.close();
   await services.ai.idle();
   await sql.end();
