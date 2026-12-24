@@ -9,6 +9,7 @@ import type { TemplatesService } from '../templates/service.js';
 import { InventoryService } from '../inventory/service.js';
 import { makeProvider, AiRefusedError, type LlmProvider, type ProviderName, DEFAULT_MODELS } from './providers.js';
 import { buildUserPrompt, SYSTEM_PROMPT } from './prompt.js';
+import { draftToHtml, draftToText, htmlToDraft, isFormatted } from './format.js';
 import { VARIABLES, fillVariables, varKey } from './variables.js';
 import { renderSignature, renderHtmlSignature, SIGNATURE_STYLES, DEFAULT_LINES, isStyle, isReady } from './signatures.js';
 import { areaInfo } from '../../shared/areaCodes.js';
@@ -23,7 +24,11 @@ export interface Draft {
   instructions: string; provider: string; model: string; error: string | null; edited: boolean;
   sent_email_id: string | null; created_by: string | null; created_at: Date; updated_at: Date;
   photo_ids: string[]; prompt: string;
+  /** The body as the editor shows it (body itself holds the AI's **bold**, ## heading and - list marks). */
+  body_html: string;
 }
+/** Adds body_html to a row from ai_drafts. */
+const shown = (d: Draft): Draft => ({ ...d, body_html: d.body ? draftToHtml(d.body) : '' });
 export interface QueueItem {
   section: 'first' | 'reply'; lead: Lead; draft: Draft | null;
   lastIn: { id: string; subject: string; created_at: Date } | null; since: Date;
@@ -112,7 +117,7 @@ export class AiService {
     const provider = await this.provider(workspaceId);
     try {
       const out = await provider.draft({ system: SYSTEM_PROMPT, user: '# Task\nThis is a settings test. Write a two-sentence email thanking a customer named Sam for their interest in a used sedan.' });
-      return { ok: true, subject: out.subject, body: out.body };
+      return { ok: true, subject: out.subject, body: draftToText(out.body) };
     } catch (e) {
       return { ok: false, error: (e as Error).message };
     }
@@ -296,7 +301,7 @@ export class AiService {
         order by lead_id, created_at desc`,
       this.email.awaitingReply(scope),
     ]);
-    const draftBy = new Map(drafts.map((d) => [d.lead_id, d]));
+    const draftBy = new Map(drafts.map((d) => [d.lead_id, shown(d)]));
     const leads = new Map((await this.leads.getMany([...new Set([...drafts.map((d) => d.lead_id), ...waiting.map((w) => w.lead_id)])])).map((l) => [l.id, l]));
     const items: QueueItem[] = [];
     for (const w of waiting) {
@@ -308,7 +313,7 @@ export class AiService {
     // someone wrote to the lead themselves after this draft was made: it must not go out as a second first email
     const lastWrote = await this.email.lastWrote(drafts.map((d) => d.lead_id));
     const stale = (d: Draft) => +(lastWrote.get(d.lead_id) ?? 0) > +d.created_at;
-    for (const d of drafts) {
+    for (const d of draftBy.values()) {
       if (d.kind === 'first' && !waitingIds.has(d.lead_id) && !stale(d) && leads.get(d.lead_id)?.status !== 'lost') items.push({ section: 'first', lead: leads.get(d.lead_id)!, draft: d, lastIn: null, since: d.created_at });
     }
     return items
@@ -338,13 +343,13 @@ export class AiService {
   }
 
   async listForLead(leadId: string): Promise<Draft[]> {
-    return this.sql<Draft[]>`select * from ai_drafts where lead_id = ${leadId} and status <> 'discarded'
-      order by created_at desc`;
+    return (await this.sql<Draft[]>`select * from ai_drafts where lead_id = ${leadId} and status <> 'discarded'
+      order by created_at desc`).map(shown);
   }
 
   async get(id: string): Promise<Draft | null> {
     const [d] = await this.sql<Draft[]>`select * from ai_drafts where id = ${id}`;
-    return d ?? null;
+    return d ? shown(d) : null;
   }
 
   async getForUser(user: User, id: string): Promise<{ draft: Draft; lead: Lead }> {
@@ -407,7 +412,8 @@ export class AiService {
 
   /** A user asks for a draft (or a new version). Waits for the AI and returns the finished draft. */
   async requestDraft(user: User, leadId: string, opts: { kind?: 'first' | 'reply'; instructions?: string;
-    current?: { subject: string; body: string }; photoIds?: string[] }) {
+    /** html: the email as it is in the editor, so the AI sees its formatting too. */
+    current?: { subject: string; body: string; html?: string }; photoIds?: string[] }) {
     const lead = await this.leads.getForUser(user, leadId);
     if (!lead.email) throw badRequest('This lead has no email address');
     await this.provider(workspaceOf(user)); // fail fast if no key
@@ -416,7 +422,8 @@ export class AiService {
     const kind = opts.kind ?? (lastIn ? 'reply' : 'first');
     const replyTo = kind === 'reply' ? lastIn?.id ?? null : null;
     const draft = await this.createRow(lead, kind, replyTo, opts.instructions ?? '', user.id, opts.photoIds);
-    await this.fill(draft.id, lead, kind, replyTo, opts.instructions ?? '', user, opts.current ?? null);
+    await this.fill(draft.id, lead, kind, replyTo, opts.instructions ?? '', user,
+      opts.current ? { subject: opts.current.subject, body: opts.current.html?.trim() ? htmlToDraft(opts.current.html) : opts.current.body } : null);
     return (await this.get(draft.id))!;
   }
 
@@ -580,7 +587,7 @@ export class AiService {
       body = ${patch.body ?? draft.body}, photo_ids = ${photoIds}::uuid[],
       status = case when ${textChanged} then 'ready' else status end,
       edited = edited or ${textChanged}, updated_at = now() where id = ${id} returning *`;
-    return d;
+    return shown(d);
   }
 
   async discard(user: User, id: string) {
@@ -594,8 +601,9 @@ export class AiService {
     const { draft, lead } = await this.getForUser(user, id);
     if (draft.status !== 'ready') throw badRequest(draft.status === 'sent' ? 'Already sent' : 'Draft is not ready');
     const subject = (patch.subject ?? draft.subject).trim();
-    const html = patch.html?.trim() ? patch.html : null;
-    const body = html ? htmlToText(html) : (patch.body ?? draft.body).trim();
+    const source = (patch.body ?? draft.body).trim();
+    const html = patch.html?.trim() ? patch.html : isFormatted(source) ? draftToHtml(source) : null;
+    const body = html ? htmlToText(html) : source;
     if (!subject || !body) throw badRequest('Subject and body are required');
     // Claim the draft first so a double click cannot send twice.
     const claimed = await this.sql`update ai_drafts set status = 'generating', updated_at = now()
@@ -608,7 +616,7 @@ export class AiService {
         ...await this.email.uploadAttachments(lead.id, patch.uploadIds ?? []),
       ];
       const email = await this.email.sendToLead(lead, user.id, { subject, text: body, html, signature, replyToEmailId: draft.reply_to_email_id, attachments });
-      const edited = draft.edited || subject !== draft.subject || body !== draft.body.trim();
+      const edited = draft.edited || subject !== draft.subject || body !== draftToText(draft.body);
       await this.sql`update ai_drafts set status = 'sent', subject = ${subject}, body = ${body}, edited = ${edited},
         sent_email_id = ${email.id}, updated_at = now() where id = ${id}`;
       return email;

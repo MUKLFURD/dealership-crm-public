@@ -87,6 +87,8 @@ export interface Draft {
   id: string; kind: 'first' | 'reply'; status: 'generating' | 'ready' | 'failed' | 'sent' | 'discarded';
   subject: string; body: string; error: string | null; edited: boolean; model: string; created_at: string;
   photo_ids: string[]; prompt?: string;
+  /** The body with its bold, headings and lists, for the editor. */
+  body_html: string;
 }
 export interface ScheduledEmail {
   id: string; subject: string; text_body: string; html_body: string | null; send_at: string;

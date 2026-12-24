@@ -9,8 +9,12 @@ interface TemplateRef { id: string; name: string }
 interface PhotoSet { car_id: string; label: string; available: boolean; asked: boolean; photo_ids: string[] }
 
 const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-/** Plain text (AI drafts, templates) to editor HTML. */
+/** Plain text (templates) to editor HTML. */
 export const textToHtml = (t: string) => esc(t.trim()).replace(/\r?\n/g, '<br>');
+
+/** What "Highlight key points" asks the AI. */
+const HIGHLIGHT = 'Only change how this email looks: put the most important details in bold, turn runs of facts into bullet lists, '
+  + 'and add short headings if it covers more than one topic. Keep the wording, facts and order; do not add or remove information.';
 
 const SIZES = [{ v: '2', label: 'Small' }, { v: '3', label: 'Normal' }, { v: '4', label: 'Large' }, { v: '5', label: 'Larger' }, { v: '6', label: 'Huge' }];
 
@@ -62,8 +66,8 @@ export default function EmailComposer({ lead, draft, replyTo, sendLabel = 'Send'
   const fileInput = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    if (ed.current) ed.current.innerHTML = initial?.html ?? (draft?.body ? textToHtml(draft.body) : '');
-    if (initial) setText(ed.current?.innerText ?? '');
+    if (ed.current) ed.current.innerHTML = initial?.html ?? (draft?.body_html ?? '');
+    if (initial || draft) setText(ed.current?.innerText ?? '');
     document.execCommand('defaultParagraphSeparator', false, 'div');
   }, []);
   useEffect(() => {
@@ -111,20 +115,20 @@ export default function EmailComposer({ lead, draft, replyTo, sendLabel = 'Send'
     } catch (e) { setErr((e as Error).message); } finally { setBusy(''); }
   };
 
-  const askAi = async () => {
+  const askAi = async (ask = instructions) => {
     setBusy('ai'); setErr('');
     try {
       const current = (ed.current?.innerText ?? '').trim();
       const r = await api<{ draft: Draft }>('POST', `/api/leads/${lead.id}/drafts`, {
-        instructions: instructions.trim() || undefined,
-        current: current ? { subject, body: current } : undefined,
+        instructions: ask.trim() || undefined,
+        current: current ? { subject, body: current, html: ed.current?.innerHTML } : undefined,
         // keep the pictures on this email (and tell the AI which car they show)
         photoIds: draftId || current || photoIds.length ? photoIds : undefined,
       });
       if (r.draft.status !== 'ready') throw new Error(r.draft.error ?? 'The AI could not write a draft');
       setDraftId(r.draft.id);
       setSubject(r.draft.subject);
-      setHtml(textToHtml(r.draft.body));
+      setHtml(r.draft.body_html);
       setInstructions('');
       onDraft?.(r.draft);
     } catch (e) { setErr((e as Error).message); } finally { setBusy(''); }
@@ -246,7 +250,8 @@ export default function EmailComposer({ lead, draft, replyTo, sendLabel = 'Send'
         <input style={{ flex: 1, minWidth: 200 }} value={instructions} onChange={(e) => setInstructions(e.target.value)}
           onKeyDown={(e) => { if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey) { e.preventDefault(); askAi(); } }}
           placeholder={hasText ? 'Tell the AI what to change, e.g. shorter, mention the trade-in' : 'Anything the AI should mention? (optional)'} />
-        <button className="btn" onClick={askAi} disabled={!!busy}>{busy === 'ai' ? 'Writing…' : hasText ? 'Change with AI' : 'Write with AI'}</button>
+        <button className="btn" onClick={() => askAi()} disabled={!!busy}>{busy === 'ai' ? 'Writing…' : hasText ? 'Change with AI' : 'Write with AI'}</button>
+        {hasText && <button className="btn" onClick={() => askAi(HIGHLIGHT)} disabled={!!busy} title="The AI keeps your words and adds bold, short headings and lists">Highlight key points</button>}
       </div>
 
       {photoSets.length > 0 && (

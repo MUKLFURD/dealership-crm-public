@@ -193,6 +193,30 @@ describe('AI email drafts (gate 1)', () => {
     expect(lead.timeline.map((e: any) => e.kind)).toContain('email_out');
   });
 
+  it('bold, headings and lists from the AI reach the editor, the customer and the next AI change', async () => {
+    const p = await ready();
+    s.provider.body = 'Hi Maria,\n\nThe **Civic** is **$21,000**.\n\n## The car\n- One owner\n- 32,000 miles';
+    const id = (await s.app.inject({ method: 'POST', url: `/api/intake/${p.intake_token}`,
+      payload: { first_name: 'Maria', email: 'bold@x.com', vehicle: 'Civic' } })).json().leadId;
+    await settle(s);
+    const d = (await s.call(s.adminAuth, 'GET', `/api/leads/${id}/drafts`)).body.drafts[0];
+    expect(d.body_html).toContain('<b>Civic</b>');
+    expect((await s.call(s.adminAuth, 'GET', `/api/drafts/queue?projectId=${p.id}`)).body.queue[0].draft.body_html).toBe(d.body_html);
+
+    const next = (await s.call(s.adminAuth, 'POST', `/api/leads/${id}/drafts`, { instructions: 'shorter',
+      current: { subject: 'x', body: 'flat', html: d.body_html } })).body.draft;
+    expect(s.provider.calls.at(-1)!.user).toContain(s.provider.body);
+    s.provider.body = null;
+
+    // sent as is, without the editor's HTML
+    expect((await s.call(s.adminAuth, 'POST', `/api/drafts/${next.id}/send`)).status).toBe(200);
+    const mail = s.transport.sent.at(-1)!;
+    expect(mail.html).toContain('The <b>Civic</b> is <b>$21,000</b>.');
+    expect(mail.html).toContain('<li>One owner</li>');
+    expect(mail.text).toContain('The Civic is $21,000.\n\nThe car\n• One owner\n• 32,000 miles');
+    expect((await s.sql`select edited from ai_drafts where id = ${next.id}`)[0].edited).toBe(false);
+  });
+
   it('send queue: ready drafts across leads, oldest first, gone once sent or discarded', async () => {
     const p = await ready();
     const send = (email: string, first_name: string) => s.app.inject({ method: 'POST', url: `/api/intake/${p.intake_token}`, payload: { first_name, email } });
