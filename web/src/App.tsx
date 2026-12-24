@@ -164,7 +164,7 @@ export default function App() {
           <div className="widgets">
             <MiniCalendar />
             {projectId && <WeatherWidget projectId={projectId} />}
-            <ClockStrip />
+            <ClockStrip projectId={projectId} />
           </div>
           <div className="me">
             <div className="avatar">{user.name[0]?.toUpperCase()}</div>
