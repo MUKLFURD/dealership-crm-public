@@ -122,7 +122,7 @@ export function aiRoutes(app: FastifyInstance, ai: AiService, core: CoreService,
     const user = requireUser(req);
     const { id } = parse(idParam, req.params);
     const body = parse(z.object({ kind: z.enum(['first', 'reply']).optional(), instructions: z.string().max(2000).optional(),
-      current: z.object({ subject: z.string().max(300), body: z.string().max(50000) }).optional(),
+      current: z.object({ subject: z.string().max(300), body: z.string().max(50000), html: z.string().max(200000).optional() }).optional(),
       photoIds: z.array(z.uuid()).max(30).optional() }), req.body ?? {});
     return { draft: await ai.requestDraft(user, id, body) };
   });

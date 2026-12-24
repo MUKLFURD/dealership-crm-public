@@ -57,8 +57,11 @@ export class FakeProvider implements LlmProvider {
   name = 'fake';
   model = 'fake-1';
   calls: DraftRequest[] = [];
+  /** Body to answer with instead of the usual one. */
+  body: string | null = null;
   async draft(req: DraftRequest) {
     this.calls.push(req);
+    if (this.body !== null) return { subject: 'About your inquiry', body: this.body };
     const isReply = req.user.includes("Write a reply");
     return { subject: isReply ? 'Re: test' : 'About your inquiry', body: isReply ? 'Reply body' : 'First email body' };
   }

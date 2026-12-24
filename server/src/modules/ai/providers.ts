@@ -15,7 +15,7 @@ export const DRAFT_SCHEMA = {
   type: 'object',
   properties: {
     subject: { type: 'string', description: 'Email subject line' },
-    body: { type: 'string', description: 'Plain text email body, without the signature' },
+    body: { type: 'string', description: 'Email body without the signature. Text with only these marks: **bold**, "## " headings and "- " bullets' },
   },
   required: ['subject', 'body'],
   additionalProperties: false,

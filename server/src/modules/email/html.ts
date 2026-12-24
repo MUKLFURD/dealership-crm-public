@@ -7,7 +7,7 @@ import sanitizeHtml from 'sanitize-html';
 export function cleanEmailHtml(html: string): string {
   return sanitizeHtml(html, {
     allowedTags: ['b', 'strong', 'i', 'em', 'u', 's', 'br', 'p', 'div', 'span', 'font', 'ul', 'ol', 'li', 'a', 'blockquote'],
-    allowedAttributes: { a: ['href', 'target', 'rel'], span: ['style'], div: ['style'], p: ['style'], font: ['color', 'size'] },
+    allowedAttributes: { a: ['href', 'target', 'rel'], span: ['style'], div: ['style'], p: ['style'], ul: ['style'], ol: ['style'], font: ['color', 'size'] },
     allowedSchemes: ['http', 'https', 'mailto', 'tel'],
     allowedStyles: {
       '*': {
@@ -17,6 +17,8 @@ export function cleanEmailHtml(html: string): string {
         'text-decoration': [/^(underline|line-through|none)$/],
         'text-align': [/^(left|right|center)$/],
       },
+      ul: { margin: [/^\d{1,2}(px)?( \d{1,2}(px)?){0,3}$/], 'padding-left': [/^\d{1,2}px$/] },
+      ol: { margin: [/^\d{1,2}(px)?( \d{1,2}(px)?){0,3}$/], 'padding-left': [/^\d{1,2}px$/] },
     },
     transformTags: { a: sanitizeHtml.simpleTransform('a', { target: '_blank', rel: 'noopener' }) },
   }).trim();
