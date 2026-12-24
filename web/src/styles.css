@@ -232,7 +232,16 @@ option.opt-deal { background: #ede9fe; } option.opt-sold { background: #fde68a; 
 .mail-list .queue-item { display: block; width: 100%; border-radius: 0; padding: 8px 12px; border-bottom: 1px solid #f0f1f3; }
 .mail-list .queue-sec { padding: 10px 12px 6px; }
 .mail-list .queue-none { padding: 0 12px 8px; }
-.mail-firsts { flex: none; max-height: 38vh; overflow: auto; border-bottom: 1px solid var(--line2); }
+.mail-firsts { flex: none; max-height: 38vh; overflow: auto; }
+.mail-firsts.set { max-height: calc(100% - 210px); min-height: 34px; }
+/* the line between new leads and the mailbox: drag it to resize; the area to grab is wider than the line */
+.mail-split { flex: none; position: relative; z-index: 2; height: 11px; margin: -5px 0; cursor: row-resize; touch-action: none; }
+.mail-split::before { content: ''; position: absolute; left: 0; right: 0; top: 5px; height: 1px; background: var(--line2); }
+.mail-split::after { content: ''; position: absolute; left: 50%; top: 3px; width: 32px; height: 5px; margin-left: -16px; border-radius: 3px; background: #c3c8d0; }
+.mail-split:hover::before, .mail-split:focus-visible::before, .mail-split:active::before { top: 4px; height: 3px; background: var(--blue); }
+.mail-split:hover::after, .mail-split:focus-visible::after, .mail-split:active::after { background: var(--blue); }
+.mail-split:focus-visible { outline: none; }
+body.row-resizing { cursor: row-resize; user-select: none; }
 .mail-tools { flex: none; border-bottom: 1px solid var(--line); }
 .mail-tools input { width: calc(100% - 24px); margin: 10px 12px 4px; height: 32px; font-size: 13px; }
 .mail-views { display: flex; padding: 0 6px; }
@@ -256,7 +265,7 @@ option.opt-deal { background: #ede9fe; } option.opt-sold { background: #fde68a; 
 .mail-files { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
 .mail-file { display: inline-flex; gap: 6px; border: 1px solid var(--line2); border-radius: 8px; padding: 5px 10px; font-size: 13px; background: #fff; max-width: 100%; overflow-wrap: anywhere; }
 .msg-open .mail-files { margin-left: 42px; }
-@media (max-width: 1000px) { .mail-page { height: auto; min-height: 100vh; } .mail-panes { grid-template-columns: 1fr; } .mail-list { border-right: 0; border-bottom: 1px solid var(--line2); max-height: 420px; } }
+@media (max-width: 1000px) { .mail-page { height: auto; min-height: 100vh; } .mail-panes { grid-template-columns: 1fr; } .mail-list { border-right: 0; border-bottom: 1px solid var(--line2); max-height: 420px; } .mail-firsts.set { max-height: 210px; } }
 .mail-row { position: relative; }
 .mail-row:hover .queue-item:not(.on) { background: #f3f4f6; }
 .mail-quick { position: absolute; top: 6px; right: 8px; display: flex; gap: 4px; opacity: 0; pointer-events: none; }
