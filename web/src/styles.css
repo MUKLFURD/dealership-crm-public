@@ -80,7 +80,8 @@ option.opt-deal { background: #ede9fe; } option.opt-sold { background: #fde68a; 
 .weather-now { display: flex; align-items: center; gap: 6px; font-size: 14px; }
 .weather-now b { font-size: 16px; }
 .weather-icon { font-size: 18px; line-height: 1; }
-.clocks-head { all: unset; cursor: pointer; display: block; width: 100%; font-weight: 600; color: var(--muted); padding: 2px 0 4px; }
+.clocks-head { all: unset; cursor: pointer; display: flex; justify-content: space-between; gap: 12px; width: 100%; font-weight: 600; color: var(--muted); padding: 2px 0 4px; }
+.clocks-local { font-weight: 400; color: var(--text); font-variant-numeric: tabular-nums; }
 .clocks-row { display: flex; justify-content: space-between; gap: 12px; padding: 1px 0; font-variant-numeric: tabular-nums; }
 .clocks-row span:first-child { color: var(--muted); }
 .ckv { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 7px 10px; font-size: 14px; align-items: center; }

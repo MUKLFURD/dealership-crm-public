@@ -26,18 +26,23 @@ export function useServerNow(): Date {
   return now;
 }
 
-/** Small box with the time in each main US time zone. Click the header to fold it. */
+const shortTime = (d: Date, timeZone?: string) => d.toLocaleTimeString('en-US', { timeZone, hour: 'numeric', minute: '2-digit' });
+
+/** Small box with the time in each main US time zone. Click the header to fold it to just the user's own local time. */
 export default function ClockStrip() {
   const now = useServerNow();
   const [open, setOpen] = useState(() => localStorage.getItem('crm_clocks') !== 'closed');
   const toggle = () => { localStorage.setItem('crm_clocks', open ? 'closed' : 'open'); setOpen(!open); };
   return (
     <div className="clocks">
-      <button className="clocks-head" onClick={toggle} aria-expanded={open}>US time {open ? '▾' : '▸'}</button>
+      <button className="clocks-head" onClick={toggle} aria-expanded={open}>
+        <span>{open ? 'US time ▾' : 'Local time ▸'}</span>
+        {!open && <span className="clocks-local">{shortTime(now)}</span>}
+      </button>
       {open && ZONES.map(([name, tz]) => (
         <div key={tz} className="clocks-row">
           <span>{name}</span>
-          <span>{now.toLocaleTimeString('en-US', { timeZone: tz, hour: 'numeric', minute: '2-digit' })}</span>
+          <span>{shortTime(now, tz)}</span>
         </div>
       ))}
     </div>
