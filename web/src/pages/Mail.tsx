@@ -10,6 +10,7 @@ import MailMessages, { MailFiles } from '../components/MailMessages';
 import MailComposer from '../components/MailComposer';
 import { snippetOf } from '../lib/quoted';
 import PersonMail from '../components/PersonMail';
+import ListSplit, { useListSplit } from '../components/ListSplit';
 
 interface Item {
   section: 'first' | 'reply'; lead: Lead; draft: Draft | null;
@@ -45,6 +46,7 @@ export default function Mail() {
   const [checking, setChecking] = useState(false);
   const [note, setNote] = useState('');
   const now = useServerNow();
+  const split = useListSplit();
   // the mailbox list, and what is open when it is not a queue entry: a conversation, or a new email
   const [view, setView] = useState<View>('inbox');
   const [search, setSearch] = useState('');
@@ -249,10 +251,11 @@ export default function Mail() {
       </div>
       <div className="mail-panes">
         <div className="mail-list">
-          <div className="mail-firsts">
+          <div className={`mail-firsts${split.height === null ? '' : ' set'}`} ref={split.top} style={{ height: split.height ?? undefined }}>
             <div className="queue-sec">New leads (first email) <span>{firsts.length}</span></div>
             {firsts.length ? firsts.map(entry) : <div className="muted queue-none">None waiting</div>}
           </div>
+          <ListSplit split={split} />
           <div className="mail-tools">
             {view !== 'replies' && <input type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search mail" aria-label="Search mail" />}
             <div className="mail-views">
