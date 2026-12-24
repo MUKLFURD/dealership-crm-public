@@ -56,6 +56,26 @@ describe('weather', () => {
     expect((await s.call(s.adminAuth, 'GET', `/api/projects/${id}`)).body.project).toMatchObject({ airport: "O'Hare (ORD)", ceo_name: 'Carla Ruiz' });
   });
 
+  it("gives the time zone of the project's city", async () => {
+    const id = await project('One', '100 Glenstone Ave, Springfield, MO 65802');
+    const url = `/api/projects/${id}/local-time`;
+    const place = { timeZone: 'America/Chicago', label: 'Springfield, MO' };
+    expect((await s.call(s.adminAuth, 'GET', url)).body).toEqual({ place });
+
+    // A city stored before time zones were kept is looked up once more, then never again.
+    await s.sql`update project_weather_location set time_zone = null`;
+    const calls = s.weather.urls.length;
+    expect((await s.call(s.adminAuth, 'GET', url)).body).toEqual({ place });
+    await s.call(s.adminAuth, 'GET', url);
+    expect(s.weather.urls.length).toBe(calls + 1);
+
+    const empty = await project('Two', '');
+    expect((await s.call(s.adminAuth, 'GET', `/api/projects/${empty}/local-time`)).body).toEqual({ place: null });
+    await s.call(s.adminAuth, 'POST', '/api/users', { email: 'u@test.com', name: 'u', password: 'user-password-1', role: 'user', projectIds: [] });
+    const u = await s.login('u@test.com', 'user-password-1');
+    expect((await s.call(u, 'GET', url)).status).toBe(403);
+  });
+
   it('measures the closest airport in a straight line', () => {
     expect(closestAirport(32.78, -96.8)).toMatchObject({ code: 'DAL' });
     expect(closestAirport(33.45, -112.07)).toMatchObject({ code: 'PHX' });

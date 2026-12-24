@@ -4,7 +4,7 @@ import { closestAirport } from '../../shared/airports.js';
 
 export type Fetch = (url: string) => Promise<{ ok: boolean; status: number; json(): Promise<any> }>;
 
-export interface WeatherLocation { query: string; label: string; state: string; lat: number; lon: number }
+export interface WeatherLocation { query: string; label: string; state: string; lat: number; lon: number; time_zone: string | null }
 export interface Weather { tempF: number; condition: string; icon: string; isDay: boolean; label: string; state: string; at: string }
 
 const STATES: Record<string, string> = {
@@ -68,7 +68,7 @@ export class WeatherService {
 
   private async stored(projectId: string): Promise<WeatherLocation | null> {
     const [row] = await this.sql<WeatherLocation[]>`
-      select query, label, state, lat, lon from project_weather_location where project_id = ${projectId}`;
+      select query, label, state, lat, lon, time_zone from project_weather_location where project_id = ${projectId}`;
     return row ?? null;
   }
 
@@ -77,17 +77,18 @@ export class WeatherService {
     const address = (await this.addressOf(projectId)).trim();
     if (!address) return null;
     const row = await this.stored(projectId);
-    if (row && row.query === address) return row;
+    const known = row && row.query === address ? row : null;
+    if (known && known.time_zone !== null) return known;
     let loc: WeatherLocation | null = null;
     for (const place of placesFromAddress(address)) {
       try { loc = await this.geocode(place); break; } catch { /* try the next one */ }
     }
-    if (!loc) return null;
+    if (!loc) return known;
     await this.sql`
-      insert into project_weather_location (project_id, query, label, state, lat, lon)
-      values (${projectId}, ${address}, ${loc.label}, ${loc.state}, ${loc.lat}, ${loc.lon})
+      insert into project_weather_location (project_id, query, label, state, lat, lon, time_zone)
+      values (${projectId}, ${address}, ${loc.label}, ${loc.state}, ${loc.lat}, ${loc.lon}, ${loc.time_zone})
       on conflict (project_id) do update set query = excluded.query, label = excluded.label,
-        state = excluded.state, lat = excluded.lat, lon = excluded.lon, updated_at = now()`;
+        state = excluded.state, lat = excluded.lat, lon = excluded.lon, time_zone = excluded.time_zone, updated_at = now()`;
     return { ...loc, query: address };
   }
 
@@ -102,13 +103,19 @@ export class WeatherService {
     const hit = results.find((r) => !wantState || String(r.admin1 ?? '').toLowerCase() === wantState);
     if (!hit) throw new Error(`not found: ${query}`);
     const state = ABBR[String(hit.admin1 ?? '').toLowerCase()] ?? String(hit.admin1 ?? '');
-    return { query, label: state ? `${hit.name}, ${state}` : hit.name, state, lat: hit.latitude, lon: hit.longitude };
+    return { query, label: state ? `${hit.name}, ${state}` : hit.name, state, lat: hit.latitude, lon: hit.longitude, time_zone: String(hit.timezone ?? '') };
   }
 
   /** The airport closest to the project's city. Null when there is no address, or it can't be found. */
   async airport(projectId: string): Promise<{ code: string; name: string; miles: number } | null> {
     const loc = await this.location(projectId);
     return loc && closestAirport(loc.lat, loc.lon);
+  }
+
+  /** The time zone of the project's city. Null when there is no address, or it can't be found. */
+  async localTime(projectId: string): Promise<{ timeZone: string; label: string } | null> {
+    const loc = await this.location(projectId);
+    return loc?.time_zone ? { timeZone: loc.time_zone, label: loc.label } : null;
   }
 
   async current(projectId: string): Promise<WeatherResult> {

@@ -12,6 +12,14 @@ export function weatherRoutes(app: FastifyInstance, weather: WeatherService, cor
     return weather.current(id);
   });
 
+  /** The time zone of the project's city, for the clock in the sidebar, or null. */
+  app.get('/api/projects/:id/local-time', async (req) => {
+    const user = requireUser(req);
+    const { id } = parse(idParam, req.params);
+    await core.assertProjectAccess(user, id);
+    return { place: await weather.localTime(id) };
+  });
+
   /** The closest airport to the project's address, or null. What someone typed in Project settings is on the project itself. */
   app.get('/api/projects/:id/closest-airport', async (req) => {
     const user = requireUser(req);

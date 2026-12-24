@@ -74,8 +74,8 @@ export class FakeWeather {
     if (url.includes('geocoding-api')) {
       const name = decodeURIComponent(new URL(url).searchParams.get('name') ?? '');
       const places = [
-        { name: 'Springfield', admin1: 'Illinois', latitude: 39.8, longitude: -89.64 },
-        { name: 'Springfield', admin1: 'Missouri', latitude: 37.21, longitude: -93.29 },
+        { name: 'Springfield', admin1: 'Illinois', latitude: 39.8, longitude: -89.64, timezone: 'America/Chicago' },
+        { name: 'Springfield', admin1: 'Missouri', latitude: 37.21, longitude: -93.29, timezone: 'America/Chicago' },
       ];
       return { ok: true, status: 200, json: async () => ({ results: name === 'Springfield' ? places : undefined }) };
     }
