@@ -4,12 +4,12 @@ import { api, get, workspaceHeader } from '../api';
 import { useSession } from '../session';
 import VariableHelp from '../components/VariableHelp';
 import { tryTalk, type Said, type TryTalk } from './tryTalk';
-import { clock, showPhone } from './types';
+import { clock, middle, seconds, showPhone } from './types';
 
 type Mode = 'unanswered' | 'closed' | 'always';
 interface Agent {
-  id: string; name: string; active: boolean; instructions: string; opening: string; guide: string; mode: Mode; model: string; voice: string;
-  tell_prices: boolean; transfer: boolean; projects: string[]; problems: string[];
+  id: string; name: string; active: boolean; instructions: string; opening: string; guide: string; mode: Mode; model: string; voice: string; pace: 'fast' | 'calm';
+  tell_prices: boolean; transfer: boolean; projects: string[]; problems: string[]; speeds: { model: string; calls: number; typical: number; slow: number }[];
 }
 interface Data { agents: Agent[]; key: 'own' | 'settings' | null; models: string[]; voices: string[] }
 interface Lesson { id: string; name: string; status: 'working' | 'ready' | 'failed'; transcript: string; error: string | null }
@@ -20,7 +20,7 @@ const MODES: [Mode, string, string][] = [
   ['closed', 'Only when you are closed', 'During business hours unanswered calls go to voicemail, as now.'],
   ['always', 'Every call, first', 'It can put the caller through to your team.'],
 ];
-const MODEL_NAMES: Record<string, string> = { 'gpt-realtime-2.1': 'OpenAI GPT-Realtime 2.1 (most natural)', 'gpt-realtime-2.1-mini': 'OpenAI GPT-Realtime 2.1 mini (cheaper)' };
+const MODEL_NAMES: Record<string, string> = { 'gpt-live-1.2': 'OpenAI GPT-Live 1.2 (answers soonest)', 'gpt-live-1.1': 'OpenAI GPT-Live 1.1', 'gpt-realtime-2.1': 'OpenAI GPT-Realtime 2.1', 'gpt-realtime-2.1-mini': 'OpenAI GPT-Realtime 2.1 mini (cheaper)' };
 const EXAMPLE = 'Example:\nYou answer the phone for [dealership name]. Be friendly and short.\nFind out which car they are calling about, then their name.\nIf they want to visit, ask for a day and time.\nNever offer a discount.';
 
 function Switch({ on, label, flip }: { on: boolean; label: string; flip: () => void }) {
@@ -114,9 +114,14 @@ function Setup({ a, d, reload, pick, add }: { a: Agent; d: Data; reload: () => P
   );
 }
 
+const modelName = (m: string) => (MODEL_NAMES[m] ?? m).replace(/ \(.*/, '').replace('OpenAI ', '');
+const near = (ms: number) => (ms <= 50 ? 'That is as good as it gets.' : ms <= 110 ? 'That is fine.' : 'A server closer to OpenAI would take most of that off every answer.');
+
 function VoiceCard({ a, d, save, saveKey }: { a: Agent; d: Data; save: (x: Partial<Agent>) => void; saveKey: (key: string) => Promise<boolean> }) {
   const [key, setKey] = useState('');
   const [open, setOpen] = useState(!d.key);
+  const [far, setFar] = useState('');
+  const measure = async () => { setFar('Measuring...'); try { const { ms } = await get<{ ms: number }>('/api/phone/agents-distance'); setFar(`${ms} ms from your server to OpenAI and back. ${near(ms)}`); } catch (e) { setFar((e as Error).message); } };
   const models = d.models.includes(a.model) ? d.models : [a.model, ...d.models];
   return (
     <div className="card ag-card">
@@ -124,6 +129,9 @@ function VoiceCard({ a, d, save, saveKey }: { a: Agent; d: Data; save: (x: Parti
       <label className="f">Voice<select value={a.voice} onChange={(e) => save({ voice: e.target.value })}>{d.voices.map((v) => <option key={v} value={v}>{v[0].toUpperCase() + v.slice(1)}{['marin', 'cedar'].includes(v) ? ' (best quality)' : ''}</option>)}</select></label>
       <label className="f">Model<select value={a.model} onChange={(e) => { if (e.target.value !== 'other') return save({ model: e.target.value }); const m = prompt('The model name, the way OpenAI writes it')?.trim(); if (m) save({ model: m }); }}>
         {models.map((m) => <option key={m} value={m}>{MODEL_NAMES[m] ?? m}</option>)}<option value="other">Another OpenAI voice model...</option></select></label>
+      <label className="f">How fast it answers<select value={a.pace} onChange={(e) => save({ pace: e.target.value as Agent['pace'] })}><option value="fast">Right away (may cut in when someone pauses)</option><option value="calm">Gives people more time to think</option></select></label>
+      {a.speeds.length > 0 && <div><div className="muted">How long callers waited for an answer</div>{a.speeds.map((s) => <div key={s.model} className="ag-speed"><span>{modelName(s.model)}</span><b>{seconds(s.typical)}</b><span className="muted">9 in 10 within {seconds(s.slow)}, last {s.calls} call{s.calls === 1 ? '' : 's'}</span></div>)}</div>}
+      {d.key && <div className="row"><button className="btn small" onClick={measure}>Check the distance to OpenAI</button><span className="muted" role="status" style={{ flex: 1, minWidth: 160 }}>{far}</span></div>}
       <div className="row"><span className={d.key ? 'muted' : 'err'} style={{ flex: 1 }}>{d.key === 'own' ? 'Uses the OpenAI key saved here.' : d.key ? 'Uses the OpenAI key from AI settings.' : 'No OpenAI key yet.'}</span>
         {!open && <button className="btn small" onClick={() => setOpen(true)}>{d.key === 'own' ? 'Change key' : 'Use another key'}</button>}</div>
       {open && <><label className="f">OpenAI API key<input type="password" autoComplete="off" value={key} onChange={(e) => setKey(e.target.value)} placeholder="sk-..." /></label>
@@ -194,12 +202,13 @@ function Talk({ a, hasKey, unsaved }: { a: Agent; hasKey: boolean; unsaved: bool
   const [state, setState] = useState('');
   const [on, setOn] = useState(false);
   const [said, setSaid] = useState<Said[]>([]);
+  const [waits, setWaits] = useState<number[]>([]);
   const talk = useRef<TryTalk | null>(null), here = useRef(true);
   useEffect(() => { here.current = true; return () => { here.current = false; talk.current?.stop(); }; }, []);
   const start = async () => {
-    setOn(true); setSaid([]); setState('Connecting...');
+    setOn(true); setSaid([]); setWaits([]); setState('Connecting...');
     try {
-      const t = await tryTalk(a.id, project, { said: setSaid, state: setState, over: (why) => { talk.current = null; setOn(false); setState(why); } });
+      const t = await tryTalk(a, project, { said: setSaid, state: setState, waited: (ms) => setWaits((w) => [...w, ms]), over: (why) => { talk.current = null; setOn(false); setState(why); } });
       if (here.current) talk.current = t; else t.stop();
     } catch (e) { setOn(false); setState((e as Error).message); }
   };
@@ -209,6 +218,7 @@ function Talk({ a, hasKey, unsaved }: { a: Agent; hasKey: boolean; unsaved: bool
       {projects.length > 1 && <label className="f">As a caller of<select value={project} disabled={on} onChange={(e) => setProject(e.target.value)}>{projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>}
       <div className="row">{on ? <button className="btn danger" onClick={() => talk.current?.stop()}>Hang up</button> : <button className="btn primary" disabled={!hasKey || !project} onClick={start}>Start talking</button>}
         <span className="muted" role="status">{state || (!hasKey ? 'Add an OpenAI key first' : unsaved ? 'It uses the last saved text' : '')}</span></div>
+      {waits.length > 0 && <div className="ag-speed"><span>Last answer after</span><b>{seconds(waits.at(-1)!)}</b><span className="muted">typical {seconds(middle(waits))}. On a phone call the phone network adds a little.</span></div>}
       {said.length > 0 && <div className="ag-talk">{said.map((x) => <div key={x.id} className={x.who === 'caller' ? 'me' : ''}>{x.text}</div>)}</div>}
     </div>
   );

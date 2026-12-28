@@ -195,7 +195,7 @@ export class FakeVoice {
   connect: VoiceConnect = async (o, on) => {
     if (this.refuse) throw new Error(this.refuse);
     this.key = o.apiKey; this.on = on; this.closed = false;
-    return { close: () => { this.closed = true; }, send: (m: any) => { this.sent.push(m); if (m.type === 'session.update') setTimeout(() => this.say({ type: 'session.updated' })); } };
+    return { close: () => { this.closed = true; }, send: (m: any) => { this.sent.push(m); if (m.type === 'session.update') setTimeout(() => this.say({ type: 'session.updated' })); if (m.type === 'session.start') setTimeout(() => this.say({ type: 'session.started' })); } };
   };
   say(m: object) { this.on.message(m); }
   lost(why: string) { this.on.closed(why); }
@@ -209,9 +209,18 @@ export class FakeVoice {
       this.say({ type: 'response.output_audio.delta', item_id: id, delta: Buffer.alloc(ms * 8, 0x10).toString('base64') });
       this.say({ type: 'response.output_audio_transcript.done', item_id: id, transcript: text });
     }
-    this.say({ type: 'response.done', response: { status: 'completed', output: tools.map((t, i) => ({ type: 'function_call', name: t.name, call_id: `${id}-${i}`, arguments: JSON.stringify(t.args ?? {}) })) } });
+    this.say({ type: 'response.done', response: { status: 'completed', output: [...(text ? [{ type: 'message', id }] : []), ...tools.map((t, i) => ({ type: 'function_call', name: t.name, call_id: `${id}-${i}`, arguments: JSON.stringify(t.args ?? {}) }))] } });
     return id;
   }
+  /** GPT-Live: the model with the tools asks for one. */
+  asks(name: string, args: object = {}) {
+    const call_id = `call-${Math.random()}`;
+    for (const event of [{ type: 'response.created' }, { type: 'response.output_item.done', item: { type: 'function_call', name, call_id, arguments: JSON.stringify(args) } }, { type: 'response.completed' }]) this.say({ type: 'response.event', event });
+    return call_id;
+  }
+  /** GPT-Live: words come with the time they were spoken, and sound comes as fast as it is spoken. */
+  live(who: 'caller' | 'agent', text: string, from: number, to: number) { this.say({ type: `session.${who === 'agent' ? 'output' : 'input'}_transcript.delta`, delta: text, start_ms: from, end_ms: to }); }
+  sound(ms: number, level = 0x10) { this.say({ type: 'session.output_audio.delta', delta: Buffer.alloc(ms * 8, level).toString('base64') }); }
   hears(text: string) {
     const item_id = `item-${Math.random()}`;
     this.say({ type: 'input_audio_buffer.speech_started' });

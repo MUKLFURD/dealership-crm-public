@@ -29,7 +29,7 @@ export interface CallRow {
   status: 'starting' | 'ringing' | 'active' | 'voicemail' | 'ended'; result: CallResult | null; result_by: string | null; machine: string | null;
   ended_by: 'us' | 'them' | null; note: string; steps: { at: number; t: string }[]; customer_sid: string | null; agent_sid: string | null; conference_sid: string | null;
   started_at: Date; answered_at: Date | null; ended_at: Date | null; seconds: number;
-  agent_id: string | null; transcript: Said[];
+  agent_id: string | null; transcript: Said[]; agent_waits: number[];
   recording_sid: string | null; recording_file: string | null; recording_mime: string | null; recording_seconds: number | null;
   /** joined in */
   project_id: string; phone: string;
@@ -251,7 +251,7 @@ export class PhoneService {
       id: c.id, thread_id: c.thread_id, project_id: c.project_id, phone: c.phone, name: p.name || showPhone(c.phone), lead_id: p.lead_id, car: p.car, stage: p.stage,
       number_id: c.number_id, number_label: c.number_label, direction: c.direction, user_id: c.user_id, user_name: c.user_id ? people.get(c.user_id) ?? null : null,
       status: c.status, result: c.result, corrected: !!c.result_by, note: c.note, steps: c.steps, started_at: c.started_at, answered_at: c.answered_at, seconds: c.seconds,
-      ai: !!c.agent_id, transcript: c.transcript,
+      ai: !!c.agent_id, transcript: c.transcript, waits: c.agent_waits,
       has_recording: !!c.recording_file, recording_seconds: c.recording_seconds, recording_coming: !!c.recording_sid && !c.recording_file,
     };
   }
