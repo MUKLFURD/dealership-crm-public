@@ -1,0 +1,47 @@
+# The voice AI on your own computer: hears, thinks and speaks without OpenAI. start.sh or start.ps1 makes .env and starts it.
+services:
+  # Thinks. LLM is a GGUF model on Hugging Face.
+  llm:
+    image: ghcr.io/ggml-org/llama.cpp:server-cuda
+    restart: unless-stopped
+    # swa-full keeps the whole conversation ready, so an answer does not start by reading the instructions again
+    command: ["-hf", "${LLM}", "--alias", "local", "--host", "0.0.0.0", "--port", "8080", "-ngl", "all", "-np", "1", "-c", "32768", "-fa", "on", "--swa-full", "--no-mmproj", "--reasoning", "off", "--jinja"]
+    volumes: [models:/root/.cache]
+    deploy: &gpu
+      resources: { reservations: { devices: [{ driver: nvidia, count: 1, capabilities: [gpu] }] } }
+
+  # Hears and speaks (Hugging Face speech-to-speech), and knows when someone is done talking. One call at a time.
+  voice:
+    build: .
+    restart: unless-stopped
+    depends_on: [llm]
+    command:
+      - speech-to-speech
+      - serve
+      - --host=0.0.0.0
+      - --llm_backend=chat-completions
+      - --model_name=local
+      - --responses_api_base_url=http://llm:8080/v1
+      - --responses_api_api_key=local
+      # speak the first sentence at once instead of waiting for three
+      - --stream_batch_sentences=1
+      # how long it holds an answer back in case the caller goes on. The usual 800 is a wait everyone hears.
+      - --speculative_reopen_ms=300
+      - --smart_turn_max_wait_ms=1500
+      # "yes" and "no" are short
+      - --min_speech_ms=256
+      - --chat_size=100
+    volumes: [models:/root/.cache]
+    deploy: *gpu
+
+  # The only way in, with the key the CRM knows.
+  gate:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on: [voice]
+    ports: ["8765:8765"]
+    environment: { KEY: "${KEY}" }
+    volumes: ["./Caddyfile:/etc/caddy/Caddyfile:ro"]
+
+volumes:
+  models:

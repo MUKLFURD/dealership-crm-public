@@ -11,7 +11,7 @@ interface Agent {
   id: string; name: string; active: boolean; instructions: string; opening: string; guide: string; mode: Mode; model: string; voice: string; pace: 'fast' | 'calm';
   tell_prices: boolean; transfer: boolean; projects: string[]; problems: string[]; speeds: { model: string; calls: number; typical: number; slow: number }[];
 }
-interface Data { agents: Agent[]; key: 'own' | 'settings' | null; models: string[]; voices: string[] }
+interface Data { agents: Agent[]; key: 'own' | 'settings' | null; models: string[]; voices: string[]; localVoices: string[]; local: { address: string; hasKey: boolean } | null }
 interface Lesson { id: string; name: string; status: 'working' | 'ready' | 'failed'; transcript: string; error: string | null }
 interface OldCall { id: string; started_at: string; seconds: number; direction: 'in' | 'out'; phone: string; user_name: string | null; project: string; used: boolean }
 
@@ -20,7 +20,8 @@ const MODES: [Mode, string, string][] = [
   ['closed', 'Only when you are closed', 'During business hours unanswered calls go to voicemail, as now.'],
   ['always', 'Every call, first', 'It can put the caller through to your team.'],
 ];
-const MODEL_NAMES: Record<string, string> = { 'gpt-live-1.2': 'OpenAI GPT-Live 1.2 (answers soonest)', 'gpt-live-1.1': 'OpenAI GPT-Live 1.1', 'gpt-realtime-2.1': 'OpenAI GPT-Realtime 2.1', 'gpt-realtime-2.1-mini': 'OpenAI GPT-Realtime 2.1 mini (cheaper)' };
+const MODEL_NAMES: Record<string, string> = { 'gpt-live-1.2': 'OpenAI GPT-Live 1.2 (answers soonest)', 'gpt-live-1.1': 'OpenAI GPT-Live 1.1', 'gpt-realtime-2.1': 'OpenAI GPT-Realtime 2.1', 'gpt-realtime-2.1-mini': 'OpenAI GPT-Realtime 2.1 mini (cheaper)', local: 'Your own computer' };
+const VOICE_NOTES: Record<string, string> = { marin: ' (best quality)', cedar: ' (best quality)', aiden: ' (man, American)', ryan: ' (man)', serena: ' (woman, slight accent)', vivian: ' (woman, slight accent)' };
 const EXAMPLE = 'Example:\nYou answer the phone for [dealership name]. Be friendly and short.\nFind out which car they are calling about, then their name.\nIf they want to visit, ask for a day and time.\nNever offer a discount.';
 
 function Switch({ on, label, flip }: { on: boolean; label: string; flip: () => void }) {
@@ -89,7 +90,7 @@ function Setup({ a, d, reload, pick, add }: { a: Agent; d: Data; reload: () => P
           <Learn a={a} guide={guide} setGuide={setGuide} saveGuide={() => save({ guide })} />
         </div>
         <div>
-          <Talk a={a} hasKey={!!d.key} unsaved={textChanged || guide !== a.guide} />
+          <Talk a={a} hasKey={a.model === 'local' ? !!d.local : !!d.key} unsaved={textChanged || guide !== a.guide} />
           <div className="card ag-card">
             <h2>When it picks up</h2>
             {MODES.map(([m, t, x]) => <label key={m} className="ag-pick"><input type="radio" name="mode" checked={a.mode === m} onChange={() => save({ mode: m })} /><span>{t}<div className="muted">{x}</div></span></label>)}
@@ -107,7 +108,7 @@ function Setup({ a, d, reload, pick, add }: { a: Agent; d: Data; reload: () => P
             <label className="ag-pick"><input type="checkbox" checked={a.tell_prices} onChange={() => save({ tell_prices: !a.tell_prices })} /><span>Tell the listed price of a car<div className="muted">Never a discount, a monthly payment or a trade-in value.</div></span></label>
             <label className="ag-pick"><input type="checkbox" checked={a.transfer} onChange={() => save({ transfer: !a.transfer })} /><span>Put callers through to your team<div className="muted">During business hours. If nobody answers, they get voicemail.</div></span></label>
           </div>
-          <VoiceCard a={a} d={d} save={save} saveKey={(apiKey) => run(() => api('PUT', '/api/phone/agents-key', { apiKey }))} />
+          <VoiceCard a={a} d={d} save={save} saveKey={(apiKey) => run(() => api('PUT', '/api/phone/agents-key', { apiKey }))} saveLocal={(address, key) => run(() => api('PUT', '/api/phone/agents-local', { address, key: key || undefined }))} />
         </div>
       </div>
     </>
@@ -117,7 +118,26 @@ function Setup({ a, d, reload, pick, add }: { a: Agent; d: Data; reload: () => P
 const modelName = (m: string) => (MODEL_NAMES[m] ?? m).replace(/ \(.*/, '').replace('OpenAI ', '');
 const near = (ms: number) => (ms <= 50 ? 'That is as good as it gets.' : ms <= 110 ? 'That is fine.' : 'A server closer to OpenAI would take most of that off every answer.');
 
-function VoiceCard({ a, d, save, saveKey }: { a: Agent; d: Data; save: (x: Partial<Agent>) => void; saveKey: (key: string) => Promise<boolean> }) {
+/** The computer with the graphics card that runs the voice AI (deploy/local-voice). */
+function LocalCard({ local, save }: { local: Data['local']; save: (address: string, key: string) => Promise<boolean> }) {
+  const [address, setAddress] = useState(local?.address ?? '');
+  const [key, setKey] = useState('');
+  const [state, setState] = useState('');
+  const check = async () => {
+    setState('Checking...');
+    try { const { ms, calls } = await get<{ ms: number; calls: number }>('/api/phone/agents-local/check'); setState(`It is ready. ${ms} ms there and back, ${calls} call${calls === 1 ? '' : 's'} at a time.`); } catch (e) { setState((e as Error).message); }
+  };
+  return <>
+    <div className="muted">Calls stay on your own computer and cost nothing per minute. It has to be on all the time. If it cannot be reached, or is already on another call, the call goes to your team and then to voicemail.</div>
+    <label className="f">Address of that computer<input value={address} onChange={(e) => setAddress(e.target.value)} placeholder="100.101.102.103" /></label>
+    <label className="f">Its key<input type="password" autoComplete="off" value={key} onChange={(e) => setKey(e.target.value)} placeholder={local?.hasKey ? 'Saved. Type a new one to change it' : 'The installer shows it at the end'} /></label>
+    <div className="row"><button className="btn primary" disabled={address.trim() === (local?.address ?? '') && !key.trim()} onClick={async () => { if (await save(address, key.trim())) { setKey(''); setState(''); } }}>Save</button>
+      <button className="btn" disabled={!local} onClick={check}>Check the connection</button><span className="muted" role="status" style={{ flex: 1, minWidth: 160 }}>{state}</span></div>
+  </>;
+}
+
+function VoiceCard({ a, d, save, saveKey, saveLocal }: { a: Agent; d: Data; save: (x: Partial<Agent>) => void; saveKey: (key: string) => Promise<boolean>; saveLocal: (address: string, key: string) => Promise<boolean> }) {
+  const local = a.model === 'local';
   const [key, setKey] = useState('');
   const [open, setOpen] = useState(!d.key);
   const [far, setFar] = useState('');
@@ -125,18 +145,20 @@ function VoiceCard({ a, d, save, saveKey }: { a: Agent; d: Data; save: (x: Parti
   const models = d.models.includes(a.model) ? d.models : [a.model, ...d.models];
   return (
     <div className="card ag-card">
-      <div><h2>Voice and AI model</h2><div className="muted">Calls need a model that listens and speaks by itself. For now that is OpenAI.</div></div>
-      <label className="f">Voice<select value={a.voice} onChange={(e) => save({ voice: e.target.value })}>{d.voices.map((v) => <option key={v} value={v}>{v[0].toUpperCase() + v.slice(1)}{['marin', 'cedar'].includes(v) ? ' (best quality)' : ''}</option>)}</select></label>
+      <div><h2>Voice and AI model</h2><div className="muted">Calls need an AI that listens and speaks: one from OpenAI, or one on your own computer with a strong graphics card.</div></div>
+      <label className="f">Voice<select value={a.voice} onChange={(e) => save({ voice: e.target.value })}>{(local ? d.localVoices : d.voices).map((v) => <option key={v} value={v}>{v[0].toUpperCase() + v.slice(1)}{VOICE_NOTES[v]}</option>)}</select></label>
       <label className="f">Model<select value={a.model} onChange={(e) => { if (e.target.value !== 'other') return save({ model: e.target.value }); const m = prompt('The model name, the way OpenAI writes it')?.trim(); if (m) save({ model: m }); }}>
         {models.map((m) => <option key={m} value={m}>{MODEL_NAMES[m] ?? m}</option>)}<option value="other">Another OpenAI voice model...</option></select></label>
       <label className="f">How fast it answers<select value={a.pace} onChange={(e) => save({ pace: e.target.value as Agent['pace'] })}><option value="fast">Right away (may cut in when someone pauses)</option><option value="calm">Gives people more time to think</option></select></label>
       {a.speeds.length > 0 && <div><div className="muted">How long callers waited for an answer</div>{a.speeds.map((s) => <div key={s.model} className="ag-speed"><span>{modelName(s.model)}</span><b>{seconds(s.typical)}</b><span className="muted">9 in 10 within {seconds(s.slow)}, last {s.calls} call{s.calls === 1 ? '' : 's'}</span></div>)}</div>}
+      {local ? <LocalCard key={d.local?.address} local={d.local} save={saveLocal} /> : <>
       {d.key && <div className="row"><button className="btn small" onClick={measure}>Check the distance to OpenAI</button><span className="muted" role="status" style={{ flex: 1, minWidth: 160 }}>{far}</span></div>}
       <div className="row"><span className={d.key ? 'muted' : 'err'} style={{ flex: 1 }}>{d.key === 'own' ? 'Uses the OpenAI key saved here.' : d.key ? 'Uses the OpenAI key from AI settings.' : 'No OpenAI key yet.'}</span>
         {!open && <button className="btn small" onClick={() => setOpen(true)}>{d.key === 'own' ? 'Change key' : 'Use another key'}</button>}</div>
       {open && <><label className="f">OpenAI API key<input type="password" autoComplete="off" value={key} onChange={(e) => setKey(e.target.value)} placeholder="sk-..." /></label>
         <div className="row"><button className="btn primary" disabled={!key.trim()} onClick={async () => { if (await saveKey(key)) { setKey(''); setOpen(false); } }}>Save key</button>
           {d.key === 'own' && <button className="btn" onClick={async () => { if (await saveKey('')) setOpen(false); }}>Remove this key</button>}<span className="muted">Stored encrypted, never shown again.</span></div></>}
+      </>}
     </div>
   );
 }
@@ -214,10 +236,10 @@ function Talk({ a, hasKey, unsaved }: { a: Agent; hasKey: boolean; unsaved: bool
   };
   return (
     <div className="card ag-card">
-      <div><h2>Talk to it now</h2><div className="muted">With your microphone, without a phone call. It works while the agent is off, and nothing is saved. OpenAI charges for it like for a call.</div></div>
+      <div><h2>Talk to it now</h2><div className="muted">With your microphone, without a phone call. It works while the agent is off, and nothing is saved.{a.model === 'local' ? '' : ' OpenAI charges for it like for a call.'}</div></div>
       {projects.length > 1 && <label className="f">As a caller of<select value={project} disabled={on} onChange={(e) => setProject(e.target.value)}>{projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>}
       <div className="row">{on ? <button className="btn danger" onClick={() => talk.current?.stop()}>Hang up</button> : <button className="btn primary" disabled={!hasKey || !project} onClick={start}>Start talking</button>}
-        <span className="muted" role="status">{state || (!hasKey ? 'Add an OpenAI key first' : unsaved ? 'It uses the last saved text' : '')}</span></div>
+        <span className="muted" role="status">{state || (!hasKey ? (a.model === 'local' ? 'Save the address of your computer first' : 'Add an OpenAI key first') : unsaved ? 'It uses the last saved text' : '')}</span></div>
       {waits.length > 0 && <div className="ag-speed"><span>Last answer after</span><b>{seconds(waits.at(-1)!)}</b><span className="muted">typical {seconds(middle(waits))}. On a phone call the phone network adds a little.</span></div>}
       {said.length > 0 && <div className="ag-talk">{said.map((x) => <div key={x.id} className={x.who === 'caller' ? 'me' : ''}>{x.text}</div>)}</div>}
     </div>

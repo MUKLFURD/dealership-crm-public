@@ -1,6 +1,8 @@
 import { mkdir, rm } from 'node:fs/promises';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { linearToUlaw, Stopwatch, ulawToLinear } from '../modules/phone/agent-line.js';
+import { WebSocket as WsClient, WebSocketServer, type WebSocket as Ws } from 'ws';
+import { linearToUlaw, loudness, Stopwatch, ulawToLinear } from '../modules/phone/agent-line.js';
+import { localAddress, Resampler } from '../modules/phone/agent-local.js';
 import { FakePbx, FakeVoice, setup } from './helpers.js';
 
 let s: Awaited<ReturnType<typeof setup>>;
@@ -370,4 +372,144 @@ it('turns phone sound into the AI\'s format and back', () => {
   const all = Buffer.from(Array.from({ length: 256 }, (_, i) => i));
   // 0x7f and 0xff are both silence
   expect(linearToUlaw(ulawToLinear(all)).map((x) => (x === 0x7f ? 0xff : x))).toEqual(all.map((x) => (x === 0x7f ? 0xff : x)));
+});
+
+describe('an AI on the dealership\'s own computer', () => {
+  const tone = (rate: number, hz: number, ms: number) => { const b = Buffer.alloc((rate * ms) / 500); for (let i = 0; i < b.length / 2; i++) b.writeInt16LE(Math.round(8000 * Math.sin((2 * Math.PI * hz * i) / rate)), i * 2); return b; };
+  /** Stands in for the computer: takes connections like the real server does. */
+  let box: WebSocketServer, ai: Ws | null, heard: any[], auth: string | undefined, path: string | undefined, full: boolean;
+  beforeEach(async () => {
+    heard = []; ai = null; full = false;
+    box = new WebSocketServer({ port: 0, host: '127.0.0.1' });
+    await new Promise((ok) => box.once('listening', ok));
+    box.on('connection', (ws, req) => {
+      ai = ws; auth = req.headers.authorization; path = req.url;
+      if (full) { ws.send(JSON.stringify({ type: 'error', error: { type: 'session_limit_reached', message: 'All 1 session slots are in use.' } })); return ws.close(); }
+      ws.on('message', (d) => { const m = JSON.parse(String(d)); heard.push(m); if (m.type === 'session.update') ws.send(JSON.stringify({ type: 'session.updated' })); });
+    });
+    await s.close();
+    pbx = new FakePbx();
+    s = await setup({ pbx, voiceFetch: (async (url: any, init: any) => openAi(String(url?.url ?? url), init)) as typeof fetch });
+  });
+  afterEach(() => { for (const c of box.clients) c.terminate(); box.close(); });
+  const of = (type: string) => heard.filter((m) => m.type === type), say = (m: object) => ai!.send(JSON.stringify(m));
+  const address = () => `127.0.0.1:${(box.address() as { port: number }).port}`;
+  async function own() {
+    const o = await office({ model: 'local' });
+    await admin('PUT', '/api/phone/agents-key', { apiKey: '' });
+    return o;
+  }
+
+  it('takes a call without OpenAI, with the sound that computer knows', async () => {
+    const o = await own();
+    const before = (await admin('GET', '/api/phone/agents')).body;
+    expect(before).toMatchObject({ key: null, local: null, agents: [{ model: 'local', voice: 'aiden' }] });
+    expect(before.agents[0].problems).toContain('Enter the address of the computer that runs the AI.');
+    expect((await admin('PUT', '/api/phone/agents-local', { address: address(), key: 'the-key' })).status).toBe(200);
+    const after = (await admin('GET', '/api/phone/agents')).body;
+    expect(after.local).toEqual({ address: `ws://${address()}`, hasKey: true });
+    expect(JSON.stringify(after)).not.toContain('the-key');
+
+    const id = await comesIn(o);
+    await until(() => pbx.line && of('response.create').length);
+    expect(auth).toBe('Bearer the-key');
+    expect(path).toBe('/v1/realtime?model=local');
+    const { session } = of('session.update')[0];
+    expect(session.audio).toEqual({ input: { turn_detection: { type: 'server_vad', create_response: true, interrupt_response: true } }, output: { voice: 'aiden' } });
+    expect(session.tools.map((t: { name: string }) => t.name)).toContain('save_caller');
+
+    const pcm = tone(8000, 440, 20), before2 = of('input_audio_buffer.append').length;
+    pbx.line!.write(Buffer.concat([Buffer.from([0x10, pcm.length >> 8, pcm.length & 0xff]), pcm]));
+    await until(() => of('input_audio_buffer.append').slice(before2).some((m) => Buffer.from(m.audio, 'base64').some((x) => x)));
+    expect(Buffer.from(of('input_audio_buffer.append')[0].audio, 'base64')).toHaveLength(640);
+    say({ type: 'response.created' });
+    say({ type: 'response.output_item.added', item: { id: 'a', type: 'message' } });
+    const bytes = pbx.lineBytes;
+    say({ type: 'response.output_audio.delta', item_id: 'a', delta: tone(16000, 440, 200).toString('base64') });
+    await until(() => pbx.lineBytes > bytes + 2000);
+    say({ type: 'response.output_audio_transcript.done', item_id: 'a', transcript: 'Bye!' });
+    say({ type: 'response.done', response: { status: 'completed', output: [{ type: 'message', id: 'a' }, { type: 'function_call', name: 'save_caller', call_id: '1', arguments: '{"first_name":"Ben","note":"Call back"}' }, { type: 'function_call', name: 'end_call', call_id: '2', arguments: '{}' }] } });
+    await until(() => pbx.requests.some((r) => r.method === 'DELETE' && r.path === '/channels/in-1'));
+    await over();
+    expect(await call(o)).toMatchObject({ id, result: 'answered', ai: true, note: 'Call back', transcript: [{ who: 'agent', text: 'Bye!' }] });
+  });
+
+  it('sends the caller to people when the computer is off or already on a call', async () => {
+    const o = await own();
+    await admin('PUT', '/api/phone/agents-local', { address: address() });
+    full = true;
+    await comesIn(o);
+    await until(async () => (await call(o)).told.includes('Rang Rosa'));
+    expect((await call(o)).told[0]).toBe('Mia (AI) could not answer: The AI computer is already on as many calls as it can take');
+    await over();
+    await s.sql`delete from phone_calls`;
+    await admin('PUT', '/api/phone/agents-local', { address: '127.0.0.1:1' });
+    await comesIn(o);
+    await until(async () => (await call(o)).told.includes('Rang Rosa'));
+    expect((await call(o)).told[0]).toMatch(/could not answer: The AI computer cannot be reached/);
+  });
+
+  it('is tried out through the CRM, by one browser with a word that works once', async () => {
+    const o = await own();
+    await admin('PUT', '/api/phone/agents-local', { address: address() });
+    await s.app.listen({ port: 0, host: '127.0.0.1' });
+    const at = `ws://127.0.0.1:${(s.app.server.address() as { port: number }).port}`;
+    const { line } = (await admin('POST', `/api/phone/agents/${o.agent}/try`, { projectId: o.project })).body;
+    const told: any[] = [];
+    let sound = 0;
+    const browser = new WsClient(at + line);
+    browser.on('message', (d: Buffer, binary) => { if (binary) sound += d.length; else told.push(JSON.parse(String(d))); });
+    await until(() => told.some((m) => m.ready) && of('response.create').length && sound > 0);
+    const again = new WsClient(at + line);
+    await new Promise((ok) => again.once('error', ok));
+    say({ type: 'response.created' });
+    say({ type: 'response.output_item.added', item: { id: 'a', type: 'message' } });
+    say({ type: 'response.output_audio_transcript.done', item_id: 'a', transcript: 'Hi, this is Mia.' });
+    // refused because nothing can be answered: it does not wait for that answer forever
+    say({ type: 'response.done', response: { status: 'completed', output: [{ type: 'function_call', name: 'save_caller', call_id: '1', arguments: '{"first_name":"Ben"}' }] } });
+    await until(() => of('response.create').length === 2);
+    say({ type: 'error', error: { type: 'function_call_output_pending', message: 'no' } });
+    say({ type: 'response.done', response: { status: 'completed', output: [{ type: 'function_call', name: 'end_call', call_id: '2', arguments: '{}' }] } });
+    await until(() => told.some((m) => m.over === 'hangup'));
+    expect(told.find((m) => m.said).said).toEqual([{ who: 'agent', text: 'Hi, this is Mia.' }]);
+    expect((await admin('GET', `/api/leads?projectId=${o.project}`)).body.leads).toEqual([]);
+  });
+
+  it('says whether the computer is ready, and never sends the key to another address', async () => {
+    await own();
+    await admin('PUT', '/api/phone/agents-local', { address: 'my-pc.tail1.ts.net', key: 'the-key' });
+    let to = '', sent: any;
+    openAi = (url, init) => { to = url; sent = init.headers; return Response.json({ size: 1, in_use: 0 }); };
+    expect((await admin('GET', '/api/phone/agents-local/check')).body).toMatchObject({ calls: 1 });
+    expect(to).toBe('http://my-pc.tail1.ts.net:8765/v1/pool');
+    expect(sent.authorization).toBe('Bearer the-key');
+    openAi = () => new Response('', { status: 401 });
+    expect((await admin('GET', '/api/phone/agents-local/check')).body.error).toMatch(/key is not right/);
+    openAi = () => new Response('', { status: 502 });
+    expect((await admin('GET', '/api/phone/agents-local/check')).body.error).toMatch(/not ready/);
+    await admin('PUT', '/api/phone/agents-local', { address: 'other-pc' });
+    expect((await admin('GET', '/api/phone/agents')).body.local).toEqual({ address: 'ws://other-pc:8765', hasKey: false });
+    // back to OpenAI, with one of its voices
+    const [a] = (await admin('GET', '/api/phone/agents')).body.agents;
+    expect((await admin('PATCH', `/api/phone/agents/${a.id}`, { model: 'gpt-live-1.2' })).body.agent.voice).toBe('marin');
+  });
+
+  it('only takes addresses that keep calls private', () => {
+    expect(localAddress('100.101.102.103')).toBe('ws://100.101.102.103:8765');
+    expect(localAddress('http://192.168.1.5:9000/v1/realtime')).toBe('ws://192.168.1.5:9000');
+    expect(localAddress('https://ai.example.com')).toBe('wss://ai.example.com');
+    for (const bad of ['8.8.8.8', 'ws://ai.example.com', 'ftp://x', 'a b', 'ws://me:pw@10.0.0.1']) expect(() => localAddress(bad)).toThrow();
+  });
+
+  it('changes the kind of sound without clicks between pieces', () => {
+    const level = (b: Buffer) => loudness(linearToUlaw(b));
+    const whole = tone(16000, 1000, 400), one = new Resampler().down(whole), r = new Resampler();
+    const parts = Buffer.concat([0, 1, 2, 3].map((i) => r.down(whole.subarray(i * 3200, (i + 1) * 3200))));
+    expect(parts.equals(one)).toBe(true);
+    expect(one).toHaveLength(whole.length / 2);
+    expect(level(one) / level(whole)).toBeCloseTo(1, 1);
+    // what a phone line cannot carry is taken out, instead of turning into another tone
+    expect(level(new Resampler().down(tone(16000, 6000, 400)))).toBeLessThan(level(whole) / 50);
+    expect(level(new Resampler().up(tone(8000, 1000, 400))) / level(whole)).toBeCloseTo(1, 1);
+  });
 });

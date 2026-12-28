@@ -1,23 +1,26 @@
 import { api } from '../api';
+import micWorklet from './mic.worklet.js?url&no-inline';
 import { stopwatch } from './stopwatch';
 
 export interface Said { id: string; who: 'caller' | 'agent'; text: string }
 export interface TryTalk { stop(): void }
 interface On { said(list: Said[]): void; state(text: string): void; waited(ms: number): void; over(why: string): void }
 type Send = (m: object) => void;
+const TRANSFERRED = 'It put you through to a person. On a real call your team’s phones ring now.';
 
 /** Talks to an AI agent with this computer's microphone. The browser speaks with OpenAI directly, and never gets the real key. */
 export async function tryTalk(agent: { id: string; model: string }, projectId: string, on: On): Promise<TryTalk> {
-  const live = agent.model.startsWith('gpt-live');
+  const live = agent.model.startsWith('gpt-live'), local = agent.model === 'local';
   const mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } })
     .catch(() => { throw new Error('The browser may not use your microphone. Allow it next to the address, then try again.'); });
+  if (local) return lineTalk(mic, agent.id, projectId, on);
   const peer = new RTCPeerConnection(), speaker = new Audio(), watch = stopwatch(mic, on.waited);
   let over = false, leaving = '', bye: ReturnType<typeof setTimeout> | undefined;
   const close = () => { over = true; clearTimeout(bye); mic.getTracks().forEach((t) => t.stop()); watch.stop(); peer.close(); speaker.srcObject = null; };
   const stop = (why = '') => { if (!over) { close(); on.over(why); } };
   /** Its last words are still to be heard. */
   const leave = (name: string, ms: number) => {
-    leaving = name === 'end_call' ? 'It said goodbye and hung up.' : 'It put you through to a person. On a real call your team’s phones ring now.';
+    leaving = name === 'end_call' ? 'It said goodbye and hung up.' : TRANSFERRED;
     clearTimeout(bye);
     bye = setTimeout(() => { if (leaving) stop(leaving); }, ms);
   };
@@ -52,6 +55,58 @@ export async function tryTalk(agent: { id: string; model: string }, projectId: s
     }
     await peer.setRemoteDescription({ type: 'answer', sdp: answer });
   } catch (e) { close(); throw e; }
+  return { stop: () => stop() };
+}
+
+/** Sound the phone system would bring: 8000 samples a second, in pieces of 20 ms behind a head of 3 bytes. */
+const RATE = 8000, PIECE = 160;
+/**
+ * An AI on the dealership's own computer, which only the CRM can reach. The CRM talks to it like on a real call, and this page
+ * is the phone: it sends the microphone and plays what comes back. So it sounds like it will on the phone.
+ */
+async function lineTalk(mic: MediaStream, id: string, projectId: string, on: On): Promise<TryTalk> {
+  const ctx = new AudioContext();
+  let ws: WebSocket | null = null, over = false, next = 0;
+  const close = () => { over = true; mic.getTracks().forEach((t) => t.stop()); void ctx.close(); ws?.close(); };
+  const stop = (why = '') => { if (!over) { close(); on.over(why); } };
+  try {
+    await ctx.audioWorklet.addModule(micWorklet);
+    const { line } = await api<{ line: string }>('POST', `/api/phone/agents/${id}/try`, { projectId });
+    if (over) return { stop };
+    ws = new WebSocket(`${location.origin.replace(/^http/, 'ws')}${line}`);
+    ws.binaryType = 'arraybuffer';
+    ws.onclose = () => stop('The connection was lost');
+    ws.onmessage = (e) => {
+      if (typeof e.data !== 'string') return play(e.data);
+      const m = JSON.parse(e.data);
+      if (m.ready) on.state('Talk now, as if you were a caller');
+      if (m.said) on.said(m.said.map((x: Omit<Said, 'id'>, i: number) => ({ ...x, id: String(i) })));
+      if (m.waited) on.waited(m.waited);
+      if (m.over) stop(m.over === 'hangup' ? 'It said goodbye and hung up.' : m.over === 'transfer' ? TRANSFERRED : m.why || 'The AI stopped');
+    };
+    const ear = new AudioWorkletNode(ctx, 'mic', { numberOfOutputs: 0, processorOptions: { rate: RATE, piece: PIECE } });
+    ear.port.onmessage = (e: MessageEvent<Int16Array>) => {
+      if (ws?.readyState !== WebSocket.OPEN) return;
+      const b = new Uint8Array(3 + e.data.byteLength);
+      b.set([0x10, e.data.byteLength >> 8, e.data.byteLength & 0xff]);
+      b.set(new Uint8Array(e.data.buffer), 3);
+      ws.send(b);
+    };
+    ctx.createMediaStreamSource(mic).connect(ear);
+    await ctx.resume();
+  } catch (e) { close(); throw e; }
+  function play(data: ArrayBuffer) {
+    if (over || data.byteLength <= 3) return;
+    const pcm = new Int16Array(data.slice(3)), sound = ctx.createBuffer(1, pcm.length, RATE), to = sound.getChannelData(0);
+    for (let i = 0; i < pcm.length; i++) to[i] = pcm[i] / 32768;
+    const s = ctx.createBufferSource();
+    s.buffer = sound; s.connect(ctx.destination);
+    // a little in hand, so a late piece is not heard; and not more and more of it when the network was slow for a moment
+    if (next < ctx.currentTime + 0.01) next = ctx.currentTime + 0.06;
+    if (next > ctx.currentTime + 0.3) return;
+    s.start(next);
+    next += sound.duration;
+  }
   return { stop: () => stop() };
 }
 
