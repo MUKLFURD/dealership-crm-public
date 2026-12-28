@@ -9,6 +9,7 @@ import { LeadTodos, LeadComments, type Todo } from '../components/LeadWork';
 import { areaInfo, timeIn } from '../lib/areaCodes';
 import { useServerNow } from '../components/ClockStrip';
 import CopyText, { copyToClipboard } from '../components/CopyText';
+import VehiclePick from '../components/VehiclePick';
 import SaveToContacts from '../components/SaveToContacts';
 import PhoneThread from '../phone/PhoneThread';
 import { usePhone, usePhoneChanges } from '../phone/PhoneProvider';
@@ -144,7 +145,7 @@ export default function LeadDetail() {
                 <label className="f">Last name<input value={edit.last_name ?? ''} onChange={(e) => setEdit({ ...edit, last_name: e.target.value })} /></label>
                 <label className="f">Email<input value={edit.email ?? ''} onChange={(e) => setEdit({ ...edit, email: e.target.value })} /></label>
                 <label className="f">Phone<input placeholder="(123) 456-7890" value={edit.phone ?? ''} onChange={(e) => setEdit({ ...edit, phone: e.target.value })} /></label>
-                <label className="f">Vehicle<input value={edit.vehicle_interest ?? ''} onChange={(e) => setEdit({ ...edit, vehicle_interest: e.target.value })} /></label>
+                <VehiclePick projectId={lead.project_id} value={edit.vehicle_interest ?? ''} onChange={(v) => setEdit((x) => x && { ...x, vehicle_interest: v })} />
                 <label className="f">Destination ZIP<input value={edit.postal_code ?? ''} onChange={(e) => setEdit({ ...edit, postal_code: e.target.value })} /></label>
                 <div className="row">
                   <button className="btn primary" onClick={async () => {
