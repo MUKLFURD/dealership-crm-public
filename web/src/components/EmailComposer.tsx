@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { loadVariables } from './VariableHelp';
 import { workspaceHeader, api, get, type Draft, type Lead } from '../api';
+import { clearAiJob, jobFor, keepEmail, markSeen, startAiJob, useAiJobs, type EditorEmail, type Upload } from '../lib/aiJobs';
 import { thumbUrl, photoUrl } from './CarPhotos';
 
-interface Upload { id: string; file_name: string; size_bytes: number }
 interface TemplateRef { id: string; name: string }
 /** One car's photos that can go on this email. "asked": the car the lead asked about. */
 interface PhotoSet { car_id: string; label: string; available: boolean; asked: boolean; photo_ids: string[] }
@@ -19,6 +19,7 @@ const SIZES = [{ v: '2', label: 'Small' }, { v: '3', label: 'Normal' }, { v: '4'
  * ask the AI to write or change it, the car photos a first email starts with (removable, or swapped for another
  * car's photos when the wrong car was picked), pictures from the computer
  * (paper clip), Send and Discard. The signature is not shown; the server adds it when sending.
+ * The AI goes on when the user leaves this email; opening it again shows its version (lib/aiJobs.ts).
  * Nothing is sent until the user clicks Send.
  */
 export default function EmailComposer({ lead, draft, replyTo, sendLabel = 'Send', lockSubject = false, initial, onSent, onDiscard, onDraft, onScheduled }: {
@@ -40,30 +41,35 @@ export default function EmailComposer({ lead, draft, replyTo, sendLabel = 'Send'
   onDraft?: (d: Draft) => void;
 }) {
   const reSubject = replyTo ? (/^re:/i.test(replyTo.subject) ? replyTo.subject : `Re: ${replyTo.subject}`) : '';
-  const [draftId, setDraftId] = useState<string | null>(draft?.status === 'ready' ? draft.id : null);
+  const jobs = useAiJobs();
+  // an AI change to this email that was started before the user went to another one
+  const [start] = useState(() => (initial ? null : jobFor(jobs, lead.id, replyTo?.id ?? null, draft)));
+  /** The AI change this editor shows. */
+  const jobId = useRef<number | null>(start?.id ?? null);
+  const [draftId, setDraftId] = useState<string | null>(start ? start.email.draftId : draft?.status === 'ready' ? draft.id : null);
   const locked = lockSubject && !!replyTo;
-  const [subjectState, setSubjectState] = useState(initial?.subject || draft?.subject || reSubject);
+  const [subjectState, setSubjectState] = useState(start?.email.subject ?? (initial?.subject || draft?.subject || reSubject));
   const subject = locked ? reSubject : subjectState;
   const setSubject = (v: string) => { if (!locked) setSubjectState(v); };
   const [schedOpen, setSchedOpen] = useState(false);
   const [schedAt, setSchedAt] = useState('');
-  const [photoIds, setPhotoIds] = useState<string[]>(draft?.photo_ids ?? []);
-  const [uploads, setUploads] = useState<Upload[]>([]);
+  const [photoIds, setPhotoIds] = useState<string[]>(start?.email.photoIds ?? draft?.photo_ids ?? []);
+  const [uploads, setUploads] = useState<Upload[]>(start?.email.uploads ?? []);
   const [showAttach, setShowAttach] = useState(false);
   const [photoSets, setPhotoSets] = useState<PhotoSet[]>([]);
   const [templates, setTemplates] = useState<TemplateRef[]>([]);
   const [known, setKnown] = useState<string[]>([]);
-  const [instructions, setInstructions] = useState('');
-  const [busy, setBusy] = useState<'' | 'ai' | 'send' | 'upload' | 'tpl' | 'schedule'>('');
-  const [err, setErr] = useState('');
+  const [instructions, setInstructions] = useState(start?.email.instructions ?? '');
+  const [busy, setBusy] = useState<'' | 'ai' | 'send' | 'upload' | 'tpl' | 'schedule'>(start?.status === 'writing' ? 'ai' : '');
+  const [err, setErr] = useState(start?.error ?? '');
   const [text, setText] = useState(draft?.body ?? '');
   const ed = useRef<HTMLDivElement>(null);
   const range = useRef<Range | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    if (ed.current) ed.current.innerHTML = initial?.html ?? (draft?.body_html ?? '');
-    if (initial || draft) setText(ed.current?.innerText ?? '');
+    if (ed.current) ed.current.innerHTML = initial?.html ?? start?.email.html ?? draft?.body_html ?? '';
+    if (initial || start || draft) setText(ed.current?.innerText ?? '');
     document.execCommand('defaultParagraphSeparator', false, 'div');
   }, []);
   useEffect(() => {
@@ -73,7 +79,7 @@ export default function EmailComposer({ lead, draft, replyTo, sendLabel = 'Send'
       setPhotoSets(r.photo_sets ?? []);
       // a first email typed by hand starts with the car's photos too
       // (also an older first-email draft that was written before its car had photos)
-      const firstEmail = !replyTo && (!draft || (draft.kind === 'first' && !draft.photo_ids?.length));
+      const firstEmail = !replyTo && !start && (!draft || (draft.kind === 'first' && !draft.photo_ids?.length));
       if (firstEmail && r.first_photo_ids?.length) setPhotoIds((cur) => (cur.length ? cur : r.first_photo_ids));
     }).catch(() => {});
   }, [lead.id, lead.project_id]);
@@ -111,24 +117,45 @@ export default function EmailComposer({ lead, draft, replyTo, sendLabel = 'Send'
     } catch (e) { setErr((e as Error).message); } finally { setBusy(''); }
   };
 
-  const askAi = async () => {
+  const askAi = () => {
+    if (busy) return;
     setBusy('ai'); setErr('');
-    try {
-      const current = (ed.current?.innerText ?? '').trim();
-      const r = await api<{ draft: Draft }>('POST', `/api/leads/${lead.id}/drafts`, {
-        instructions: instructions.trim() || undefined,
-        current: current ? { subject, body: current, html: ed.current?.innerHTML } : undefined,
-        // keep the pictures on this email (and tell the AI which car they show)
-        photoIds: draftId || current || photoIds.length ? photoIds : undefined,
-      });
-      if (r.draft.status !== 'ready') throw new Error(r.draft.error ?? 'The AI could not write a draft');
-      setDraftId(r.draft.id);
-      setSubject(r.draft.subject);
-      setHtml(r.draft.body_html);
-      setInstructions('');
-      onDraft?.(r.draft);
-    } catch (e) { setErr((e as Error).message); } finally { setBusy(''); }
+    const html = ed.current?.innerHTML ?? '';
+    const current = (ed.current?.innerText ?? '').trim();
+    jobId.current = startAiJob(lead.id, replyTo?.id ?? null, { subject, html, photoIds, uploads, draftId, instructions }, {
+      instructions: instructions.trim() || undefined,
+      current: current ? { subject, body: current, html } : undefined,
+      // keep the pictures on this email (and tell the AI which car they show)
+      photoIds: draftId || current || photoIds.length ? photoIds : undefined,
+    }).id;
   };
+  const job = jobs.get(lead.id);
+  useEffect(() => {
+    if (!job || job.id !== jobId.current || job.status === 'writing') return;
+    markSeen(job);
+    if (busy !== 'ai') return; // already shown
+    setBusy('');
+    if (job.status === 'failed') return setErr(job.error);
+    setDraftId(job.email.draftId);
+    setSubject(job.email.subject);
+    setHtml(job.email.html);
+    setInstructions('');
+    onDraft?.(job.draft!);
+  }, [job, busy]);
+  // leaving this email: what was typed and attached stays with the AI change, so it is there on return
+  const leave = useRef(() => {});
+  leave.current = () => {
+    // a result that is not in the editor yet must not be replaced by the older text
+    if (!job || job.id !== jobId.current || !ed.current || (busy === 'ai' && job.status !== 'writing')) return;
+    const email: EditorEmail = { subject, html: ed.current.innerHTML, photoIds, uploads, draftId, instructions };
+    keepEmail(job, email);
+  };
+  useLayoutEffect(() => () => leave.current(), []);
+  // the AI's reply to a new email came in while the empty editor was open
+  useEffect(() => {
+    if (draft?.status !== 'ready' || draft.id === draftId || jobId.current !== null || initial || busy || (ed.current?.innerText ?? '').trim()) return;
+    setDraftId(draft.id); setSubject(draft.subject); setHtml(draft.body_html); setPhotoIds(draft.photo_ids);
+  }, [draft?.id]);
 
   const addFiles = async (files: FileList | null) => {
     if (!files?.length) return;
@@ -153,6 +180,7 @@ export default function EmailComposer({ lead, draft, replyTo, sendLabel = 'Send'
       const uploadIds = uploads.map((u) => u.id);
       if (draftId) await api('POST', `/api/drafts/${draftId}/send`, { subject, html, photoIds, uploadIds });
       else await api('POST', `/api/leads/${lead.id}/emails`, { subject, html, photoIds, uploadIds, replyToEmailId: replyTo?.id ?? null });
+      clearAiJob(lead.id);
       onSent();
     } catch (e) { setErr((e as Error).message); setBusy(''); }
   };
@@ -168,6 +196,7 @@ export default function EmailComposer({ lead, draft, replyTo, sendLabel = 'Send'
     try {
       await api('POST', `/api/leads/${lead.id}/scheduled`, { subject, html, photoIds, uploadIds: uploads.map((u) => u.id),
         replyToEmailId: replyTo?.id ?? null, draftId, sendAt: at.toISOString() });
+      clearAiJob(lead.id);
       onScheduled?.();
     } catch (e) { setErr((e as Error).message); setBusy(''); }
   };
@@ -185,6 +214,7 @@ export default function EmailComposer({ lead, draft, replyTo, sendLabel = 'Send'
 
   const discard = async () => {
     if (draftId) await api('DELETE', `/api/drafts/${draftId}`).catch(() => {});
+    clearAiJob(lead.id); jobId.current = null;
     setDraftId(null); setHtml(''); setPhotoIds([]); setUploads([]); setSubjectState(reSubject);
     onDiscard?.();
   };

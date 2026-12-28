@@ -121,7 +121,7 @@ export default function LeadDetail() {
             <LeadPhone lead={lead} />
           ) : (
             <>
-              {tab === 'email' ? <Conversation lead={lead} emails={emails} members={members} onChanged={load} /> : (
+              {tab === 'email' ? <Conversation key={lead.id} lead={lead} emails={emails} members={members} onChanged={load} /> : (
                 <div className="card">
                   <h2>Timeline</h2>
                   <EventList events={events} members={members} />
