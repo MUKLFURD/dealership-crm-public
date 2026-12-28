@@ -94,7 +94,7 @@ function Head({ t, inLead, reload }: { t: Thread; inLead: boolean; reload: () =>
           )}
         </div>
         {!inLead && us && (t.contact ? <Link className="btn with-icon" to="/contacts">✓ In contacts</Link> : <button className="btn" onClick={save}>Save contact</button>)}
-        {!inLead && us && (t.lead_id ? <Link className="btn with-icon" to={`/leads/${t.lead_id}`}>Open lead</Link> : <button className="btn" onClick={addLead}>Add as lead</button>)}
+        {!inLead && us && (t.lead_id ? <Link className="btn primary go-lead" to={`/leads/${t.lead_id}`}>Go to lead</Link> : <button className="btn" onClick={addLead}>Add as lead</button>)}
       </div>
       {err && <div className="err" style={{ padding: '8px 18px' }}>{err}</div>}
       {t.muted && <div className="pt-note"><span>Muted {t.muted_until ? `until ${dayName(t.muted_until) === 'Today' ? '' : `${new Date(t.muted_until).toLocaleDateString([], { month: 'short', day: 'numeric' })}, `}${time(t.muted_until)}` : 'until you unmute'}. Calls go to voicemail and texts make no sound.</span><button className="btn small" onClick={() => mute(null)}>Unmute</button></div>}

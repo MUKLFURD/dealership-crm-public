@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { api } from '../api';
 import { MAX_LINES, usePhone, type Line } from './PhoneProvider';
 import { Icon } from './icons';
@@ -8,6 +9,8 @@ function useTick(on: boolean) {
   const [, set] = useState(0);
   useEffect(() => { if (!on) return; const t = setInterval(() => set((n) => n + 1), 1000); return () => clearInterval(t); }, [on]);
 }
+/** The call goes on while their lead opens behind the window. */
+const GoToLead = ({ id }: { id: string | null }) => (id ? <Link className="ph-btn ph-lead" to={`/leads/${id}`}>Go to lead</Link> : null);
 const talked = (l: Line) => (l.since ? clock((Date.now() - l.since) / 1000) : '');
 
 /** The small phone on top of every page. Drag it by its top bar, or make it a button. */
@@ -66,6 +69,7 @@ export default function CallWindow() {
           <div className="ph-ring" role="alert">
             <div><div className="ph-name">{ring.name} is calling</div><div>{ring.name === showPhone(ring.phone) ? 'On' : `${showPhone(ring.phone)}, on`} {ring.number_label}</div>
               <div>{ring.lead_id ? ring.car || 'In your leads' : 'Not in your leads yet'}</div></div>
+            <GoToLead id={ring.lead_id} />
             <div className="ph-row">
               <button className="ph-btn dark" onClick={() => p.answer(ring.id)}>Answer</button>
               <button className="ph-btn line" onClick={() => p.toVoicemail(ring.id)}>Voicemail</button>
@@ -78,6 +82,7 @@ export default function CallWindow() {
           <div className="ph-live">
             <div className="ph-who"><button title="Open calls and texts" onClick={() => p.openThread(cur.call.thread_id, cur.call.project_id)}>{cur.call.name}</button><span className="ph-clock">{talked(cur)}</span></div>
             <div className="ph-state">{state}</div>
+            <GoToLead id={cur.call.lead_id} />
             <div className="ph-row">
               <button className={`ph-btn${cur.muted ? ' on' : ''}`} aria-pressed={cur.muted} disabled={!cur.leg} onClick={() => p.mute(cur.call.id, !cur.muted)}>{cur.muted ? 'Unmute' : 'Mute'}</button>
               <button className="ph-btn" disabled={!cur.leg || !cur.since} onClick={() => (cur.held ? p.talkTo(cur.call.id) : p.hold(cur.call.id, true))}>{cur.held ? 'Resume' : 'Hold'}</button>
@@ -100,6 +105,7 @@ export default function CallWindow() {
         {!cur && !ring && ended && (
           <div className="ph-live">
             <div><div className="ph-name">{ended.name}</div><div className="ph-state">{ended.answered_at ? `Talked ${clock(ended.seconds)}` : 'Not answered'}</div></div>
+            <GoToLead id={ended.lead_id} />
             <label className="f">What happened<select value={ended.result ?? ''} onChange={(e) => api('PATCH', `/api/phone/calls/${ended.id}`, { result: e.target.value }).catch(() => {})}>
               {!ended.result && <option value="">Working it out...</option>}{RESULT_CHOICES[ended.direction].map((r) => <option key={r} value={r}>{RESULTS[r].t}</option>)}</select></label>
             <Note key={ended.id} id={ended.id} start={ended.note} />

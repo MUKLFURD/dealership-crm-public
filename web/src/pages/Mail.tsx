@@ -312,7 +312,7 @@ export default function Mail() {
             <PersonMail key={thread.key} projectId={projectId} thread={thread} onChanged={loadThreads} onGone={close} />
           ) : shown ? (
             <>
-              <div className="row">
+              <div className="row mail-who">
                 <div>
                   <h2 style={{ margin: 0 }}>{fullName(shown)} <span className="muted" style={{ fontWeight: 400, fontSize: 14 }}>{shown.email}</span></h2>
                   <div className="muted" style={{ fontSize: 13 }}>
@@ -321,7 +321,7 @@ export default function Mail() {
                 </div>
                 <div style={{ flex: 1 }} />
                 {cur && <span className="muted">{i + 1} of {items!.length}</span>}
-                <Link className="btn small" to={`/leads/${shown.id}`}>Open lead</Link>
+                <Link className="btn primary go-lead" to={`/leads/${shown.id}`}>Go to lead</Link>
               </div>
               {cur?.section === 'first' && message && <div className="queue-msg"><div className="muted" style={{ fontSize: 12, marginBottom: 2 }}>Their inquiry</div>{message}</div>}
               {extra && extra.messages.length > 0 && (
