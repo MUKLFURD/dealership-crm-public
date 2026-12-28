@@ -52,12 +52,23 @@ export function coreRoutes(app: FastifyInstance, core: CoreService, opts: { secu
     const user = requireUser(req);
     const projects = await core.projectsFor(user);
     const workspace = await core.getWorkspace(workspaceOf(user));
+    const last = await core.lastProject(user);
     return {
       user, projects: projects.map((p) => ({ id: p.id, name: p.name })),
+      // the project they were in last, unless they are no longer in it
+      lastProjectId: projects.find((p) => p.id === last)?.id ?? null,
       workspace: { id: workspace!.id, name: workspace!.name },
       // only the general admin can switch, and only they learn which other workspaces exist
       workspaces: user.general ? await core.workspacesWithProjects() : [],
     };
+  });
+
+  app.put('/api/me/last-project', async (req) => {
+    const user = requireUser(req);
+    const { projectId } = parse(z.object({ projectId: z.uuid() }), req.body);
+    await core.assertProjectAccess(user, projectId);
+    await core.rememberPlace(user.id, workspaceOf(user), projectId);
+    return { ok: true };
   });
 
   // ---- workspaces (general admin) ----
@@ -91,9 +102,13 @@ export function coreRoutes(app: FastifyInstance, core: CoreService, opts: { secu
     return { ok: true };
   });
   app.post('/api/workspaces/:id/open', async (req) => {
-    requireGeneral(req);
+    const user = requireGeneral(req);
     const { id } = parse(idParam, req.params);
-    return { workspace: await core.openWorkspace(req.cookies[SESSION_COOKIE]!, id) };
+    const { projectId } = parse(z.object({ projectId: z.uuid().optional() }), req.body ?? {});
+    if (projectId) await core.assertProjectAccess({ ...user, workspace_id: id }, projectId);
+    const workspace = await core.openWorkspace(req.cookies[SESSION_COOKIE]!, id);
+    await core.rememberPlace(user.id, id, projectId ?? null);
+    return { workspace };
   });
 
   // ---- users (admin) ----

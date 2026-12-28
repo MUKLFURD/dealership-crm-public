@@ -85,6 +85,45 @@ describe('who can manage workspaces', () => {
   });
 });
 
+describe('the project each person was in last', () => {
+  const password = 'some-password-1';
+  const last = async (auth: Auth) => (await s.call(auth, 'GET', '/api/me')).body.lastProjectId;
+  const project = async (auth: Auth, name: string) => (await s.call(auth, 'POST', '/api/projects', { name })).body.project.id as string;
+
+  it('is kept for each user, and is there after the next login', async () => {
+    const a = await project(s.adminAuth, 'A'), b = await project(s.adminAuth, 'B'), c = await project(s.adminAuth, 'C');
+    for (const n of ['ann', 'ben']) await s.call(s.adminAuth, 'POST', '/api/users', { email: `${n}@test.com`, name: n, password, role: 'user', projectIds: [a, b] });
+    const ann = await s.login('ann@test.com', password), ben = await s.login('ben@test.com', password);
+    expect(await last(ann)).toBeNull();
+    expect((await s.call(ann, 'PUT', '/api/me/last-project', { projectId: b })).status).toBe(200);
+    expect((await s.call(ben, 'PUT', '/api/me/last-project', { projectId: a })).status).toBe(200);
+    expect((await s.call(ann, 'PUT', '/api/me/last-project', { projectId: c })).status).toBe(403);
+    await s.call(ann, 'POST', '/api/auth/logout');
+    const again = await s.login('ann@test.com', password);
+    expect(await last(again)).toBe(b);
+    expect(await last(ben)).toBe(a);
+    // taken out of the project, or the project deleted: nothing to go back to
+    await s.call(s.adminAuth, 'DELETE', `/api/projects/${b}/members/${(await s.call(again, 'GET', '/api/me')).body.user.id}`);
+    expect(await last(again)).toBeNull();
+    await s.call(s.adminAuth, 'DELETE', `/api/projects/${a}`);
+    expect(await last(ben)).toBeNull();
+  });
+
+  it('takes the general admin back to the workspace too', async () => {
+    const { workspace, nora } = await north();
+    const main = await project(s.adminAuth, 'Main one'), n = await project(nora, 'North one');
+    await s.call(s.adminAuth, 'PUT', '/api/me/last-project', { projectId: main });
+    expect((await s.call(s.adminAuth, 'POST', `/api/workspaces/${workspace.id}/open`, { projectId: main })).status).toBe(403);
+    expect((await s.call(s.adminAuth, 'POST', `/api/workspaces/${workspace.id}/open`, { projectId: n })).status).toBe(200);
+    const again = await s.login('admin@test.com', 'admin-password-1');
+    const me = (await s.call(again, 'GET', '/api/me')).body;
+    expect(me).toMatchObject({ workspace: { name: 'North' }, lastProjectId: n });
+    // opening a workspace without picking a project goes to the one remembered there
+    await s.call(again, 'POST', `/api/workspaces/${(await s.services.core.workspaces())[0].id}/open`);
+    expect(await last(again)).toBe(main);
+  });
+});
+
 describe('switching', () => {
   it('shows the general admin one workspace at a time, and new things go into the open one', async () => {
     const { workspace } = await north();
@@ -97,10 +136,14 @@ describe('switching', () => {
     await s.call(s.adminAuth, 'POST', '/api/projects', { name: 'North project' });
     me = (await s.call(s.adminAuth, 'GET', '/api/me')).body;
     expect(me.workspaces.map((w: any) => [w.name, w.projects.map((p: any) => p.name)])).toEqual([['Main', ['Main project']], ['North', ['North project']]]);
-    // another login (a phone, say) keeps its own open workspace
+    // another login (a phone, say) starts in the workspace used last, and from then on has its own open one
     const phone = await s.login('admin@test.com', 'admin-password-1');
     me = (await s.call(phone, 'GET', '/api/me')).body;
+    expect([me.workspace.name, me.projects.map((p: any) => p.name)]).toEqual(['North', ['North project']]);
+    await s.call(phone, 'POST', `/api/workspaces/${me.workspaces[0].id}/open`);
+    me = (await s.call(phone, 'GET', '/api/me')).body;
     expect([me.workspace.name, me.projects.map((p: any) => p.name)]).toEqual(['Main', ['Main project']]);
+    expect((await s.call(s.adminAuth, 'GET', '/api/me')).body.workspace.name).toBe('North');
   });
 
   it('stops a tab that still shows another workspace from working in the wrong one', async () => {

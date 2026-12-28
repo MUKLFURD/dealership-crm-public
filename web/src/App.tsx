@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { NavLink, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import { api, ApiError, get, setShownWorkspace, syncClock, type ProjectRef, type User, type WorkspaceRef } from './api';
 import { SessionContext } from './session';
@@ -24,9 +24,10 @@ import Calls, { callsWaiting } from './pages/Calls';
 import { PhoneProvider } from './phone/PhoneProvider';
 import { pageName } from './lib/pageName';
 
-interface Me { user: User; projects: ProjectRef[]; workspace: WorkspaceRef; workspaces: WorkspaceRef[] }
-/** Each workspace remembers its own last project in this browser. */
-const projectKey = (workspaceId: string) => `crm_project_${workspaceId}`;
+interface Me { user: User; projects: ProjectRef[]; workspace: WorkspaceRef; workspaces: WorkspaceRef[];
+  /** The project this person was in last, kept on the server. */
+  lastProjectId: string | null;
+}
 
 /** Links to the old addresses (such as "Add from library" in Project settings) land on the Admin tab. */
 function ToAdminTab({ tab }: { tab: string }) {
@@ -38,24 +39,25 @@ export default function App() {
   const [state, setState] = useState<Me | null | 'loading'>('loading');
 
   const [chosen, setChosen] = useState<string | null>(null);
+  /** The project the server remembers for this person. */
+  const remembered = useRef<string | null>(null);
   const reload = useCallback(async () => {
     try {
       const me = await get<Me>('/api/me');
       setShownWorkspace(me.workspace.id);
-      setChosen(localStorage.getItem(projectKey(me.workspace.id)) ?? localStorage.getItem('crm_project'));
+      remembered.current ??= me.lastProjectId;
+      // loading again (after a project was renamed, say) stays in the project on screen
+      setChosen((c) => (me.projects.some((p) => p.id === c) ? c : me.lastProjectId));
       setState(me);
     } catch (e) {
-      if (e instanceof ApiError && e.status === 401) { setShownWorkspace(null); setState(null); }
+      if (e instanceof ApiError && e.status === 401) { setShownWorkspace(null); setChosen(null); remembered.current = null; setState(null); }
       else if (e instanceof ApiError && e.status === 409) return; // the "opened in another tab" message is showing
       else throw e;
     }
   }, []);
   useEffect(() => { reload(); }, [reload]);
   useEffect(() => { syncClock(); const t = setInterval(syncClock, 10 * 60_000); return () => clearInterval(t); }, []);
-  const setProjectId = (id: string) => {
-    if (state && state !== 'loading') localStorage.setItem(projectKey(state.workspace.id), id);
-    setChosen(id);
-  };
+  const setProjectId = setChosen;
   const [movedAway, setMovedAway] = useState(false);
   useEffect(() => {
     const on = () => setMovedAway(true);
@@ -74,6 +76,12 @@ export default function App() {
   // the browser tab says which page is open; signed out, it says the app's name
   useEffect(() => { document.title = pageName(signedIn ? location.pathname : ''); }, [signedIn, location.pathname]);
   const pid = state && state !== 'loading' ? state.projects.find((p) => p.id === chosen)?.id ?? state.projects[0]?.id ?? null : null;
+  // the server remembers the project on screen, so the next login opens it, on any computer
+  useEffect(() => {
+    if (!pid || pid === remembered.current) return;
+    remembered.current = pid;
+    api('PUT', '/api/me/last-project', { projectId: pid }).catch(() => { if (remembered.current === pid) remembered.current = null; });
+  }, [pid]);
   useEffect(() => {
     if (!signedIn) return;
     const q = () => (pid ? get(`/api/drafts/queue?projectId=${pid}`).then((r) => setQueued(r.total)).catch(() => {}) : setQueued(0));
@@ -120,11 +128,10 @@ export default function App() {
   const isAdmin = user.role === 'admin';
   const projectId = projects.find((p) => p.id === chosen)?.id ?? projects[0]?.id ?? null;
 
-  const logout = async () => { await api('POST', '/api/auth/logout'); setShownWorkspace(null); clearAiJobs(); setState(null); };
+  const logout = async () => { await api('POST', '/api/auth/logout'); setShownWorkspace(null); clearAiJobs(); setChosen(null); remembered.current = null; setState(null); };
   /** Starts the app fresh in the other workspace, so nothing from this one stays on screen. */
   const openWorkspace = async (id: string, withProject?: string) => {
-    await api('POST', `/api/workspaces/${id}/open`);
-    if (withProject) localStorage.setItem(projectKey(id), withProject);
+    await api('POST', `/api/workspaces/${id}/open`, { projectId: withProject });
     window.location.assign('/leads');
   };
   const stayHere = async () => { await api('POST', `/api/workspaces/${workspace.id}/open`); setMovedAway(false); };
