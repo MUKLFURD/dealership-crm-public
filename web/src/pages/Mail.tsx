@@ -131,9 +131,16 @@ export default function Mail() {
     return !j || (j.seen && j.status !== 'writing') ? '' : j.status === 'writing' ? 'AI is writing…' : j.status === 'ready' ? 'AI version ready' : 'AI could not write it';
   };
   const refresh = () => { load(true); loadThreads(); };
+  // a check can take seconds: afterwards, reload the list that is on screen by then
+  const refreshRef = useRef(refresh);
+  refreshRef.current = refresh;
   const checkMail = async () => {
     setCheckingMail(true); setErr('');
-    try { await api('POST', `/api/projects/${projectId}/mail/check`); refresh(); }
+    try {
+      await api('POST', `/api/projects/${projectId}/mail/check`);
+      refreshRef.current();
+      if (leadRef.current) loadLead(leadRef.current).catch(() => {});
+    }
     catch (e) { setErr((e as Error).message); } finally { setCheckingMail(false); }
   };
   /** The quick buttons on a row of the list. The same marks as in the open conversation. */
@@ -271,7 +278,6 @@ export default function Mail() {
           title="Find new leads that have no first email in the queue and have the AI write one">
           {checking ? 'Checking…' : 'Check for missing first emails'}
         </button>
-        <button className="btn small" onClick={checkMail} disabled={checkingMail || !projectId} title="New mail also comes in by itself every minute">{checkingMail ? 'Checking…' : 'Check mail'}</button>
         <button className="btn small primary" onClick={() => { setSel(''); setOpen('new'); setErr(''); }} disabled={!projectId}>New email</button>
       </div>
       <div className="mail-panes">
@@ -289,6 +295,10 @@ export default function Mail() {
                   {label}{v === 'replies' && replies.length > 0 ? ` ${replies.length}` : ''}
                 </button>
               ))}
+              <button className={`mail-reload${checkingMail ? ' busy' : ''}`} onClick={checkMail} disabled={checkingMail || !projectId}
+                aria-label="Check for new mail" title={checkingMail ? 'Checking for new mail…' : 'Check for new mail. It also comes in by itself every minute'}>
+                <Icon d={ICONS.reload} />
+              </button>
             </div>
           </div>
           <div className="mail-rows">
