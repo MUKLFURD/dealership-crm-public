@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { get, type Draft, type Lead } from '../api';
+import { jobFor, useAiJobs } from '../lib/aiJobs';
 import EmailComposer from './EmailComposer';
 
 /**
@@ -22,6 +23,8 @@ export default function DraftPanel({ lead, replyTo, initial, onSent, onScheduled
   const [showPrompt, setShowPrompt] = useState(false);
 
   const draft = drafts.find((d) => d.status === 'ready' || d.status === 'generating' || d.status === 'failed') ?? null;
+  // the user asked the AI for a change here: the editor shows how that goes
+  const job = jobFor(useAiJobs(), lead.id, replyTo?.id ?? null, draft?.status === 'ready' ? draft : null);
   const load = useCallback(async () => {
     const r = await get<{ drafts: Draft[] }>(`/api/leads/${lead.id}/drafts`);
     setDrafts(r.drafts); setLoaded(true);
@@ -39,7 +42,8 @@ export default function DraftPanel({ lead, replyTo, initial, onSent, onScheduled
   if (!loaded) return null;
 
   // an email coming back from the schedule is edited as typed, not as the AI draft
-  const ready = draft?.status === 'ready' && !initial ? draft : null;
+  // (when the AI could not write a new version, the one before it is still there)
+  const ready = !initial && draft?.status !== 'generating' ? drafts.find((d) => d.status === 'ready') ?? null : null;
 
   return (
     <div className="draft" id="reply-box">
@@ -48,9 +52,9 @@ export default function DraftPanel({ lead, replyTo, initial, onSent, onScheduled
           : <strong>{replyTo ? 'Reply to' : 'Email'} {lead.first_name || 'this lead'}</strong>}
         <span className="muted">to {lead.email}</span>
       </div>
-      {draft?.status === 'generating' && !initial ? <div className="muted">The AI is writing a draft…</div> : (
+      {draft?.status === 'generating' && !initial && !job ? <div className="muted">The AI is writing a draft…</div> : (
         <>
-          {draft?.status === 'failed' && !initial && <div className="err">The AI could not write a draft: {draft.error}</div>}
+          {draft?.status === 'failed' && !initial && !job && <div className="err">The AI could not write a draft: {draft.error}</div>}
           <EmailComposer key={round} lead={lead} draft={ready} replyTo={replyTo} lockSubject initial={initial}
             onSent={() => { setNote('Sent'); setRound((n) => n + 1); load(); onSent(); }}
             onScheduled={() => { setNote('Scheduled'); setRound((n) => n + 1); load(); onScheduled(); }}

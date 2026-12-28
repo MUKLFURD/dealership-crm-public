@@ -410,7 +410,10 @@ export class AiService {
     return { drafting: ids.length };
   }
 
-  /** A user asks for a draft (or a new version). Waits for the AI and returns the finished draft. */
+  /**
+   * A user asks for a draft (or a new version). Waits for the AI and returns the finished draft.
+   * The version before it stays until the new one is ready, so nothing is lost when the AI fails or the user goes to another email.
+   */
   async requestDraft(user: User, leadId: string, opts: { kind?: 'first' | 'reply'; instructions?: string;
     /** html: the email as it is in the editor, so the AI sees its formatting too. */
     current?: { subject: string; body: string; html?: string }; photoIds?: string[] }) {
@@ -421,21 +424,31 @@ export class AiService {
     const lastIn = [...emails].reverse().find((e) => e.direction === 'in') ?? null;
     const kind = opts.kind ?? (lastIn ? 'reply' : 'first');
     const replyTo = kind === 'reply' ? lastIn?.id ?? null : null;
-    const draft = await this.createRow(lead, kind, replyTo, opts.instructions ?? '', user.id, opts.photoIds);
+    const draft = await this.createRow(lead, kind, replyTo, opts.instructions ?? '', user.id, opts.photoIds, true);
     await this.fill(draft.id, lead, kind, replyTo, opts.instructions ?? '', user,
       opts.current ? { subject: opts.current.subject, body: opts.current.html?.trim() ? htmlToDraft(opts.current.html) : opts.current.body } : null);
-    return (await this.get(draft.id))!;
+    const done = (await this.get(draft.id))!;
+    if (done.status === 'ready') await this.replaceOlder(lead.id, draft.id);
+    return done;
   }
 
-  /** photoIds: the pictures already on the email the user is working on (kept as they are); otherwise picked here. */
-  private async createRow(lead: Lead, kind: 'first' | 'reply', replyTo: string | null, instructions: string, userId: string | null,
-    chosen?: string[]) {
-    // A new draft replaces older unedited ones for the same lead.
+  /** A new draft replaces older unedited ones for the same lead. */
+  private async replaceOlder(leadId: string, newId: string) {
     await this.sql`update ai_drafts set status = 'discarded', updated_at = now()
-      where lead_id = ${lead.id} and status in ('ready', 'failed') and not edited`;
+      where lead_id = ${leadId} and status in ('ready', 'failed') and not edited
+        and created_at < (select created_at from ai_drafts where id = ${newId})`;
+  }
+
+  /**
+   * chosen: the pictures already on the email the user is working on (kept as they are); otherwise picked here.
+   * keepOlder: leave the draft before it in place for now.
+   */
+  private async createRow(lead: Lead, kind: 'first' | 'reply', replyTo: string | null, instructions: string, userId: string | null,
+    chosen?: string[], keepOlder = false) {
     const photoIds = chosen ? await this.projectPhotos(lead, chosen) : kind === 'first' ? await this.photosFor(lead) : [];
     const [d] = await this.sql<Draft[]>`insert into ai_drafts (project_id, lead_id, kind, reply_to_email_id, instructions, created_by, photo_ids)
       values (${lead.project_id}, ${lead.id}, ${kind}, ${replyTo}, ${instructions}, ${userId}, ${photoIds}::uuid[]) returning *`;
+    if (!keepOlder) await this.replaceOlder(lead.id, d.id);
     return d;
   }
 

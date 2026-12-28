@@ -10,6 +10,7 @@ import ProjectSettings from './pages/ProjectSettings';
 import Admin from './pages/Admin';
 import ProjectBar from './components/ProjectBar';
 import ProjectPicker from './components/ProjectPicker';
+import { clearAiJobs } from './lib/aiJobs';
 import ClockStrip from './components/ClockStrip';
 import WeatherWidget from './components/WeatherWidget';
 import MiniCalendar from './components/MiniCalendar';
@@ -119,7 +120,7 @@ export default function App() {
   const isAdmin = user.role === 'admin';
   const projectId = projects.find((p) => p.id === chosen)?.id ?? projects[0]?.id ?? null;
 
-  const logout = async () => { await api('POST', '/api/auth/logout'); setShownWorkspace(null); setState(null); };
+  const logout = async () => { await api('POST', '/api/auth/logout'); setShownWorkspace(null); clearAiJobs(); setState(null); };
   /** Starts the app fresh in the other workspace, so nothing from this one stays on screen. */
   const openWorkspace = async (id: string, withProject?: string) => {
     await api('POST', `/api/workspaces/${id}/open`);

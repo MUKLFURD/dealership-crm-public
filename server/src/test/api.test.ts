@@ -290,6 +290,35 @@ describe('AI email drafts (gate 1)', () => {
     expect((await s.call(u.auth, 'POST', '/api/drafts/queue/refresh', { projectId: p.id })).status).toBe(404);
   });
 
+  it('a change with AI keeps the version before it until the new one is ready', async () => {
+    const p = await ready();
+    const id = (await s.app.inject({ method: 'POST', url: `/api/intake/${p.intake_token}`, payload: { name: 'Kim', email: 'kim@x.com' } })).json().leadId;
+    await settle(s);
+    const queue = async () => (await s.call(s.adminAuth, 'GET', `/api/drafts/queue?projectId=${p.id}`)).body.queue;
+    const [before] = await queue();
+    const change = () => s.call(s.adminAuth, 'POST', `/api/leads/${id}/drafts`, { instructions: 'shorter', current: { subject: 'Hi', body: 'Long text' } });
+    const usual = s.provider.draft;
+    try {
+      // still being written: the lead stays in the queue with its email
+      let finish = () => {}, began = () => {};
+      const started = new Promise<void>((r) => { began = r; });
+      s.provider.draft = async () => { began(); await new Promise<void>((r) => { finish = r; }); return { subject: 'Hi', body: 'Short text' }; };
+      const run = change();
+      await started;
+      expect((await queue()).map((x: any) => x.draft.id)).toEqual([before.draft.id]);
+      finish();
+      const { draft } = (await run).body;
+      expect(draft).toMatchObject({ status: 'ready', body: 'Short text' });
+      expect((await queue()).map((x: any) => x.draft.id)).toEqual([draft.id]);
+      expect((await s.call(s.adminAuth, 'GET', `/api/leads/${id}/drafts`)).body.drafts).toHaveLength(1);
+
+      // the AI fails: the last good version is still there to send
+      s.provider.draft = async () => { throw new Error('AI is down'); };
+      expect((await change()).body.draft).toMatchObject({ status: 'failed', error: 'AI is down' });
+      expect((await queue()).map((x: any) => x.draft.id)).toEqual([draft.id]);
+    } finally { s.provider.draft = usual; }
+  });
+
   it('send queue replies: whole thread waiting, formatted text, uploaded pictures, templates', async () => {
     const p = await ready();
     const id = (await s.app.inject({ method: 'POST', url: `/api/intake/${p.intake_token}`, payload: { name: 'Rita', email: 'rita@x.com' } })).json().leadId;

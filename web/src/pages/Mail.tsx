@@ -8,6 +8,7 @@ import EmailComposer from '../components/EmailComposer';
 import Conversation, { Icon, ICONS } from '../components/Conversation';
 import MailMessages, { MailFiles } from '../components/MailMessages';
 import MailComposer from '../components/MailComposer';
+import { jobFor, useAiJobs } from '../lib/aiJobs';
 import { snippetOf } from '../lib/quoted';
 import PersonMail from '../components/PersonMail';
 import ListSplit, { useListSplit } from '../components/ListSplit';
@@ -17,8 +18,9 @@ interface Item {
   lastIn: { id: string; subject: string; created_at: string } | null; since: string;
 }
 
-/** Which queue entry this is. The selection follows this, not the position in the list, so it stays put when entries above it are sent and leave. */
-const keyOf = (x: Item) => `${x.lead.id}:${x.draft?.id ?? ''}:${x.lastIn?.id ?? ''}`;
+/** Which queue entry this is. The selection follows this, not the position in the list, so it stays put when entries above it are sent and leave.
+ * A new version of the AI's draft is still the same entry. */
+const keyOf = (x: Item) => `${x.lead.id}:${x.lastIn?.id ?? ''}`;
 
 type View = 'inbox' | 'replies' | 'sent' | 'starred' | 'archived';
 const VIEWS: [View, string][] = [['inbox', 'Inbox'], ['replies', 'Replies'], ['sent', 'Sent'], ['starred', 'Starred'], ['archived', 'Archived']];
@@ -108,6 +110,23 @@ export default function Mail() {
     const t = setInterval(() => { loadThreads(); if (!curRef.current) load(true); }, 60_000);
     return () => clearInterval(t);
   }, [loadThreads, load]);
+  // the AI finished a change the user asked for, on this email or one they left: the list has its new draft too
+  const jobs = useAiJobs();
+  useEffect(() => {
+    setItems((r) => {
+      const next = r?.map((x) => {
+        const d = jobFor(jobs, x.lead.id, x.lastIn?.id ?? null, x.draft)?.draft;
+        return d && d.id !== x.draft?.id ? { ...x, draft: d } : x;
+      });
+      return next?.some((x, k) => x !== r![k]) ? next : r;
+    });
+  }, [jobs, items]);
+  /** How the AI change on this lead's email is going, for the lists. */
+  const aiState = (leadId: string, x?: Item) => {
+    // (a change to an answer the customer has written after is out of date)
+    const j = x ? jobFor(jobs, leadId, x.lastIn?.id ?? null, x.draft) : jobs.get(leadId);
+    return !j || (j.seen && j.status !== 'writing') ? '' : j.status === 'writing' ? 'AI is writing…' : j.status === 'ready' ? 'AI version ready' : 'AI could not write it';
+  };
   const refresh = () => { load(true); loadThreads(); };
   const checkMail = async () => {
     setCheckingMail(true); setErr('');
@@ -194,7 +213,7 @@ export default function Mail() {
       <div style={{ fontWeight: 600 }}>{fullName(r.lead)}</div>
       <div className="muted" style={{ fontSize: 12 }}>{r.section === 'reply' ? r.lastIn?.subject : r.lead.vehicle_interest || r.draft?.subject}</div>
       <div className="muted" style={{ fontSize: 11 }}>
-        {r.section === 'reply' ? (r.draft ? 'AI reply ready' : 'Needs a reply') : 'First email'} · {when(r.since)}
+        {aiState(r.lead.id, r) || (r.section === 'reply' ? (r.draft ? 'AI reply ready' : 'Needs a reply') : 'First email')} · {when(r.since)}
       </div>
     </button>
   );
@@ -219,13 +238,14 @@ export default function Mail() {
   const waitingFor = new Map((items ?? []).map((x) => [x.lead.id, x]));
   const row = (t: MailThread) => {
     const w = t.lead_id ? waitingFor.get(t.lead_id) : undefined;
+    const ai = t.lead_id ? aiState(t.lead_id, w) : '';
     const on = t.lead_id ? t.lead_id === leadId : thread?.key === t.key;
     return (
       <div key={t.key} className="mail-row"><button className={`queue-item${on ? ' on' : ''}${t.unread ? ' unread' : ''}`} onClick={() => openThread(t)}>
         <div className="ml"><span className="t">{t.starred && <span className="lead-flag star">★</span>}{t.pinned && <span className="mail-pin" title="Pinned"><Icon d={ICONS.pin} /></span>}{t.name}{t.count > 1 && <span className="muted"> {t.count}</span>}</span>
           {t.has_files && <span className="d">📎</span>}<span className="d">{when(t.last_at)}</span></div>
         <div className="ml sub"><span className="t">{t.subject || '(no subject)'}</span>
-          {w?.section === 'reply' && <span className="mail-tag">{w.draft ? 'AI reply ready' : 'Needs a reply'}</span>}</div>
+          {(ai || w?.section === 'reply') && <span className="mail-tag">{ai || (w!.draft ? 'AI reply ready' : 'Needs a reply')}</span>}</div>
         <div className="ml snip"><span className="t">{t.direction === 'out' ? 'You: ' : ''}{snippetOf(t.snippet, t.subject)}</span></div>
       </button>{quick(t)}</div>
     );
@@ -319,7 +339,7 @@ export default function Mail() {
                         sendLabel="Send & next"
                         onSent={() => { setSentCount((c) => c + 1); drop(curKey); }}
                         onScheduled={() => { onScheduled(); drop(curKey); }}
-                        onDiscard={() => { if (cur.section === 'first') drop(curKey); }} />
+                        onDiscard={() => { if (cur.section === 'first') drop(curKey); else setItems((r) => r && r.map((x) => (keyOf(x) === curKey ? { ...x, draft: null } : x))); }} />
                     </div>
                   ))} />
               )}
