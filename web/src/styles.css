@@ -250,6 +250,8 @@ body.row-resizing { cursor: row-resize; user-select: none; }
 .mail-rows { flex: 1; min-height: 0; overflow: auto; }
 .mail-main { overflow: auto; min-height: 0; padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; }
 .mail-main > * { flex: none; }
+/* who it is and "Go to lead" stay on top while a long conversation scrolls */
+.mail-who { position: sticky; top: -16px; z-index: 5; background: #fff; margin: -16px -18px 0; padding: 12px 18px; border-bottom: 1px solid var(--line); }
 .ml { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
 .ml > .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ml > .d { flex: none; font-size: 11px; color: var(--muted2); }
@@ -507,6 +509,7 @@ tr.click:hover td.cell-ed { background: #fdf8ea; }
 
 /* ---- Phone ---- */
 .btn.with-icon { display: inline-flex; align-items: center; gap: 8px; }
+.btn.go-lead { display: inline-flex; align-items: center; flex: none; white-space: nowrap; }
 .btn.ph-call { display: inline-flex; align-items: center; gap: 8px; background: #dcfce7; border-color: #16a34a; color: #14532d; font-weight: 600; }
 .btn.ph-call:hover { background: #bbf7d0; }
 input.tick { width: 18px; height: 18px; margin: 0; flex: none; }
@@ -570,6 +573,7 @@ input.tick { width: 18px; height: 18px; margin: 0; flex: none; }
 .ph-live { padding: 4px 14px 12px; display: flex; flex-direction: column; gap: 10px; } .ph-live label.f { color: #d1d5db; }
 .ph-who { display: flex; align-items: baseline; gap: 8px; } .ph-who button { border: 0; background: none; color: #fff; font: inherit; font-size: 16px; font-weight: 700; padding: 0; cursor: pointer; flex: 1; text-align: left; overflow-wrap: anywhere; } .ph-clock { font-size: 18px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .ph-state { color: #d1d5db; } .ph-who + .ph-state { margin-top: -8px; }
+.ph-lead { flex: none; height: 34px; background: var(--blue); border-color: var(--blue); } .ph-lead:hover { background: #1e40af; text-decoration: none; }
 .ph-pad { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 5px; } .ph-pad button { height: 36px; border: 1px solid #4b5563; border-radius: 7px; background: #1f2937; color: #fff; font: inherit; font-size: 15px; cursor: pointer; } .ph-digits { min-height: 20px; font-size: 16px; letter-spacing: .08em; overflow-wrap: anywhere; }
 .ph-note { height: 36px; width: 100%; border: 1px solid #4b5563; background: #1f2937; color: #fff; } .ph-note::placeholder { color: #9ca3af; }
 .ph-lines { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1px; background: #374151; border-top: 1px solid #374151; } .ph-lines > * { border: 0; font: inherit; font-size: 12px; text-align: left; padding: 8px 10px; min-height: 48px; color: #d1d5db; background: #1f2937; min-width: 0; } .ph-lines button { cursor: pointer; color: #fff; } .ph-lines .on { background: var(--blue); } .ph-lines .held { background: #374151; }
