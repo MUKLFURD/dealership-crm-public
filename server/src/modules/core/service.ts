@@ -120,8 +120,10 @@ export class CoreService {
       select id, email, name, title, role, active, general, ai, workspace_id, password_hash from users where email = ${email}`;
     if (!row || !row.active || row.ai || !(await argon2.verify(row.password_hash, password))) return null;
     const token = randomToken();
-    await this.sql`insert into sessions (token_hash, user_id, expires_at)
-      values (${hashToken(token)}, ${row.id}, now() + ${SESSION_DAYS + ' days'}::interval)`;
+    // the general admin starts in the workspace they were in last
+    await this.sql`insert into sessions (token_hash, user_id, expires_at, workspace_id)
+      values (${hashToken(token)}, ${row.id}, now() + ${SESSION_DAYS + ' days'}::interval,
+        ${row.general ? this.sql`(select workspace_id from user_last_project where user_id = ${row.id} order by used_at desc limit 1)` : null})`;
     const { password_hash: _, ...user } = row;
     return { token, user };
   }
@@ -209,6 +211,21 @@ export class CoreService {
     if (!w) throw notFound('Workspace not found');
     await this.sql`update sessions set workspace_id = ${id} where token_hash = ${hashToken(token)}`;
     return w;
+  }
+
+  // ---- the project each person was in last ----
+  /** Null when nothing is remembered in the workspace they are in, or that project was deleted. */
+  async lastProject(user: User): Promise<string | null> {
+    const [r] = await this.sql<{ project_id: string | null }[]>`
+      select project_id from user_last_project where user_id = ${user.id} and workspace_id = ${workspaceOf(user)}`;
+    return r?.project_id ?? null;
+  }
+
+  /** Without a project it only notes the workspace, and the project remembered there stays. */
+  async rememberPlace(userId: string, workspaceId: string, projectId: string | null): Promise<void> {
+    await this.sql`insert into user_last_project (user_id, workspace_id, project_id) values (${userId}, ${workspaceId}, ${projectId})
+      on conflict (user_id, workspace_id) do update set
+        project_id = coalesce(excluded.project_id, user_last_project.project_id), used_at = now()`;
   }
 
   // ---- projects ----
