@@ -9,11 +9,12 @@ import Contacts from './Contacts';
 import CarLibrary from './CarLibrary';
 import Workspaces from './Workspaces';
 import PhoneAdmin from '../phone/PhoneAdmin';
+import SalesLibrary from './SalesLibrary';
 import AgentAdmin from '../phone/AgentAdmin';
 
 const TABS = [
   ['users', 'Members'], ['phone', 'Phone numbers'], ['agent', 'AI phone agent'], ['contacts', 'Contacts'], ['library', 'Car library'], ['workspaces', 'Workspaces'],
-  ['metrics', 'Metrics'], ['ai', 'AI settings'], ['helper', 'AI helper'], ['templates', 'Default templates'],
+  ['metrics', 'Metrics'], ['ai', 'AI settings'], ['sales', 'Sales library'], ['helper', 'AI helper'], ['templates', 'Default templates'],
 ] as const;
 
 export default function Admin() {
@@ -38,6 +39,7 @@ export default function Admin() {
       {tab === 'workspaces' && <Workspaces />}
       {tab === 'metrics' && <Metrics />}
       {tab === 'ai' && <AiTab />}
+      {tab === 'sales' && <SalesLibrary />}
       {tab === 'helper' && <HelperSettings />}
       {tab === 'templates' && <TemplateEditor listUrl="/api/basic-templates" title="Default templates" help="Every project in this workspace starts with these and can edit its own copy. A change here also updates projects that haven't edited that template, and any project can restore the defaults." />}
     </>

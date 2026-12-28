@@ -51,6 +51,8 @@ export class AiService {
   private waiting: (() => void)[] = [];
   /** Wait before retrying a failed background draft (grows with each try). Tests set it to 0. */
   retryDelayMs = 3000;
+  /** The guides from the workspace's sales library that are on (set when the modules are wired together). */
+  salesGuides: (workspaceId: string) => Promise<string> = async () => '';
 
   constructor(
     private sql: Sql, events: EventBus, private box: SecretBox,
@@ -543,10 +545,10 @@ export class AiService {
     photoIds: string[] = [], current: { subject: string; body: string } | null = null) {
     const project = await this.core.getProject(lead.project_id);
     if (!project) throw notFound('Project not found');
-    const [guide, templates, cars, timeline, emails, global] = await Promise.all([
+    const [guide, templates, cars, timeline, emails, global, sales] = await Promise.all([
       this.guide(lead.project_id), this.templates.list({ projectId: lead.project_id }),
       this.inventory.list(lead.project_id, true), this.leads.timeline(lead.id), this.email.forLead(lead.id),
-      this.globalInstructions(project.workspace_id),
+      this.globalInstructions(project.workspace_id), this.salesGuides(project.workspace_id),
     ]);
     const assigned = user ?? (lead.assigned_to ? await this.core.getUser(lead.assigned_to) : null);
     const vars = await this.valuesFor(project, assigned, lead);
@@ -560,6 +562,7 @@ export class AiService {
       matchedCar: car ? InventoryService.fullDetails(car) : null,
       globalInstructions: fill(global),
       guide: fill(guide.guide),
+      salesGuides: sales,
       templates: templates.map((t) => ({ name: t.name, subject: fill(t.subject), body: fill(t.body) })),
       inventory: cars.map(InventoryService.describe),
       lead: { firstName: lead.first_name, lastName: lead.last_name, email: lead.email, phone: lead.phone,

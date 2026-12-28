@@ -33,6 +33,8 @@ export interface PromptInput {
   matchedCar?: string | null;
   globalInstructions?: string;
   guide: string;
+  /** Guides on how to sell, from the workspace's sales library. */
+  salesGuides?: string;
   templates: { name: string; subject: string; body: string }[];
   inventory: string[];
   lead: { firstName: string; lastName: string; email: string | null; phone: string | null;
@@ -68,6 +70,16 @@ export function buildUserPrompt(p: PromptInput): string {
   const d = p.dealership;
   parts.push(`# Dealership\nProject: ${d.name}\nDealership: ${d.dealership || d.name}${d.address ? `\nAddress: ${d.address}` : ''}${d.website ? `\nWebsite: ${d.website}` : ''}${d.phone ? `\nPhone: ${d.phone}` : ''}${p.salesperson ? `\nSalesperson sending this: ${p.salesperson}` : ''}`);
   parts.push(`# AI email guide (this project)\n${p.guide.trim() || '(No guide written yet. Use the defaults.)'}`);
+  if (p.salesGuides?.trim()) {
+    parts.push(`# How to sell (the dealership's sales library)
+Make this email sell, using these methods. Before you write, work out where this customer stands (just asking, comparing, worried about something, talking price, ready to buy, gone quiet) and pick the one or two techniques that fit best. Do not try to use them all.
+- Use them for the opening, the questions, how you present the car, how you answer worries, and the next step. End with one clear next step.
+- It must still read like a normal, friendly email from a person. Never name a method, a book or its author, and do not copy the example sentences word for word.
+- The company-wide rules, the project's guide and the facts you were given win over these methods. Templates keep their points and length. Never invent urgency, scarcity, other buyers, discounts or offers to make a sale.
+- When you revise a current draft, use these methods only for what the salesperson asks to change.
+
+${p.salesGuides.trim()}`);
+  }
   if (p.templates.length) {
     parts.push(`# Templates\n${p.templates.slice(0, 25).map((t) => `## ${t.name}\nSubject: ${t.subject}\n${clip(t.body, 4000)}`).join('\n\n')}`);
   }

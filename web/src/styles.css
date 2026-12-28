@@ -612,3 +612,8 @@ input.tick { width: 18px; height: 18px; margin: 0; flex: none; }
 .ag-link { font-size: 13px; } .ag-todo { font-size: 14px; background: #fffbeb; border-color: #fcd34d; } .ag-todo ul { margin: 6px 0 0; padding-left: 20px; }
 .ag-talk { display: flex; flex-direction: column; gap: 8px; max-height: 300px; overflow-y: auto; } .ag-talk div { border-radius: 12px; padding: 8px 12px; font-size: 14px; max-width: 88%; align-self: flex-start; background: #eceff3; } .ag-talk .me { align-self: flex-end; background: var(--blue); color: #fff; }
 @media (max-width: 1000px) { .ag-cols { grid-template-columns: minmax(0, 1fr); } }
+/* Admin > Sales library */
+.sl { display: flex; flex-direction: column; gap: 14px; max-width: 860px; } .sl h2 { margin: 0; }
+.sl-list { border: 1px solid var(--line); border-radius: 10px; } .sl-list > * { padding: 12px 14px; border-bottom: 1px solid #f0f1f3; } .sl-list > :last-child { border-bottom: 0; }
+.sl-row { display: flex; gap: 12px; align-items: center; } .sl-row input { width: 18px; height: 18px; flex: none; } .sl-name { flex: 1; min-width: 0; overflow-wrap: anywhere; } .sl-name .muted, .sl-name .err { font-size: 13px; }
+.sl-edit { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }

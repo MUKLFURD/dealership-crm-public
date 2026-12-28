@@ -2,7 +2,7 @@
 AI email drafts. Nothing is ever sent without a person clicking Send.
 - `providers.ts`: `LlmProvider` interface with Claude and OpenAI adapters. The admin picks one and pastes the key (stored encrypted). Each workspace has its own provider, key and instructions.
   Claude uses server-side refusal fallbacks (`fallbacks: "default"`), so a declined request is retried on a fallback model in the same call.
-- `prompt.ts`: fixed system prompt (cached) + per-draft context: project details, AI email guide, templates, available cars, inquiries, email history.
+- `prompt.ts`: fixed system prompt (cached) + per-draft context: project details, AI email guide, the sales library's guides (`sales` module), templates, available cars, inquiries, email history.
 - `service.ts`: drafts. Listens for `lead.created` (first-email draft) and `email.received` (reply draft); both can be switched off per project.
   Background drafts run two at a time and are retried up to 3 times, so a burst of new leads does not hit the AI's rate limits.
   `refreshFirstDrafts()` ("Check for missing first emails" on the Mail page) writes a first email for new leads from the last 30 days that never got an email and have no ready draft (failed, cut off by a restart, or came in before AI was set up).

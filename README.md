@@ -1,6 +1,6 @@
 # Dealership CRM
 
-Phase 1: login with admin and user roles, separate workspaces with their own local admins, projects, lead intake, project mailbox, AI email drafts (first email and replies) that follow each project's AI email guide, and calls and texts through Twilio or a SIP provider, with an AI agent that can answer calls on SIP numbers.
+Phase 1: login with admin and user roles, separate workspaces with their own local admins, projects, lead intake, project mailbox, AI email drafts (first email and replies) that follow each project's AI email guide and use the methods in a sales library, and calls and texts through Twilio or a SIP provider, with an AI agent that can answer calls on SIP numbers.
 
 ## Layout
 - `server/` Node 22 + Fastify + PostgreSQL. Each part of the CRM is its own module in `server/src/modules/<name>/` with its own tables, `service.ts`, `routes.ts` and README. Modules talk through services and events, never each other's tables, so one part can change without touching the rest.
