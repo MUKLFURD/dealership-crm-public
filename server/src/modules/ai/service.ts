@@ -412,11 +412,13 @@ export class AiService {
 
   /**
    * A user asks for a draft (or a new version). Waits for the AI and returns the finished draft.
+   * background: returns the draft at once, still 'generating'; the web app asks for it again until it is done. An AI answer can
+   * take a minute, and a browser that waits on several of them has no connection left to open other emails.
    * The version before it stays until the new one is ready, so nothing is lost when the AI fails or the user goes to another email.
    */
   async requestDraft(user: User, leadId: string, opts: { kind?: 'first' | 'reply'; instructions?: string;
     /** html: the email as it is in the editor, so the AI sees its formatting too. */
-    current?: { subject: string; body: string; html?: string }; photoIds?: string[] }) {
+    current?: { subject: string; body: string; html?: string }; photoIds?: string[]; background?: boolean }) {
     const lead = await this.leads.getForUser(user, leadId);
     if (!lead.email) throw badRequest('This lead has no email address');
     await this.provider(workspaceOf(user)); // fail fast if no key
@@ -425,10 +427,21 @@ export class AiService {
     const kind = opts.kind ?? (lastIn ? 'reply' : 'first');
     const replyTo = kind === 'reply' ? lastIn?.id ?? null : null;
     const draft = await this.createRow(lead, kind, replyTo, opts.instructions ?? '', user.id, opts.photoIds, true);
-    await this.fill(draft.id, lead, kind, replyTo, opts.instructions ?? '', user,
+    const run = this.write(draft.id, lead, kind, replyTo, opts.instructions ?? '', user,
       opts.current ? { subject: opts.current.subject, body: opts.current.html?.trim() ? htmlToDraft(opts.current.html) : opts.current.body } : null);
-    const done = (await this.get(draft.id))!;
-    if (done.status === 'ready') await this.replaceOlder(lead.id, draft.id);
+    if (!opts.background) return run;
+    const kept = run.catch(() => {}); // fill() has saved what went wrong on the draft
+    this.pending.add(kept);
+    kept.finally(() => this.pending.delete(kept));
+    return shown(draft);
+  }
+
+  /** Writes a draft a user asked for; only when it worked does it replace the version before it. */
+  private async write(...args: Parameters<AiService['fill']>): Promise<Draft> {
+    const [id, lead] = args;
+    await this.fill(...args);
+    const done = (await this.get(id))!;
+    if (done.status === 'ready') await this.replaceOlder(lead.id, id);
     return done;
   }
 

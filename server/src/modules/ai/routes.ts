@@ -123,7 +123,7 @@ export function aiRoutes(app: FastifyInstance, ai: AiService, core: CoreService,
     const { id } = parse(idParam, req.params);
     const body = parse(z.object({ kind: z.enum(['first', 'reply']).optional(), instructions: z.string().max(2000).optional(),
       current: z.object({ subject: z.string().max(300), body: z.string().max(50000), html: z.string().max(200000).optional() }).optional(),
-      photoIds: z.array(z.uuid()).max(30).optional() }), req.body ?? {});
+      photoIds: z.array(z.uuid()).max(30).optional(), background: z.boolean().optional() }), req.body ?? {});
     return { draft: await ai.requestDraft(user, id, body) };
   });
   /** A template filled in for this lead, to insert into an email. */
@@ -132,6 +132,12 @@ export function aiRoutes(app: FastifyInstance, ai: AiService, core: CoreService,
     const { id } = parse(idParam, req.params);
     const { templateId } = parse(z.object({ templateId: z.uuid() }), req.body);
     return ai.fillTemplate(user, id, templateId);
+  });
+  /** How a draft is going: the web app asks this while the AI writes. */
+  app.get('/api/drafts/:id', async (req) => {
+    const user = requireUser(req);
+    const { id } = parse(idParam, req.params);
+    return { draft: (await ai.getForUser(user, id)).draft };
   });
   app.patch('/api/drafts/:id', async (req) => {
     const user = requireUser(req);

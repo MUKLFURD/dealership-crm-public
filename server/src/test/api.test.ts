@@ -312,10 +312,23 @@ describe('AI email drafts (gate 1)', () => {
       expect((await queue()).map((x: any) => x.draft.id)).toEqual([draft.id]);
       expect((await s.call(s.adminAuth, 'GET', `/api/leads/${id}/drafts`)).body.drafts).toHaveLength(1);
 
+      // in the background: the answer comes at once, and the draft can be asked for until it is done
+      const bg = await s.call(s.adminAuth, 'POST', `/api/leads/${id}/drafts`, { instructions: 'again', background: true });
+      expect(bg.body.draft.status).toBe('generating');
+      const look = (auth = s.adminAuth) => s.call(auth, 'GET', `/api/drafts/${bg.body.draft.id}`);
+      expect((await look()).body.draft.status).toBe('generating');
+      const other = await user('bg@test.com', (await project('Other bg')).id);
+      expect((await look(other.auth)).status).toBe(404);
+      await new Promise((r) => setTimeout(r, 200));
+      finish();
+      await settle(s);
+      expect((await look()).body.draft).toMatchObject({ status: 'ready', body: 'Short text' });
+      expect((await queue()).map((x: any) => x.draft.id)).toEqual([bg.body.draft.id]);
+
       // the AI fails: the last good version is still there to send
       s.provider.draft = async () => { throw new Error('AI is down'); };
       expect((await change()).body.draft).toMatchObject({ status: 'failed', error: 'AI is down' });
-      expect((await queue()).map((x: any) => x.draft.id)).toEqual([draft.id]);
+      expect((await queue()).map((x: any) => x.draft.id)).toEqual([bg.body.draft.id]);
     } finally { s.provider.draft = usual; }
   });
 

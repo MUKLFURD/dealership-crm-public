@@ -11,9 +11,10 @@ let shownWorkspace: string | null = null;
 export const setShownWorkspace = (id: string | null) => { shownWorkspace = id; };
 export const workspaceHeader = (): Record<string, string> => (shownWorkspace ? { 'x-workspace': shownWorkspace } : {});
 
-export async function api<T = any>(method: string, url: string, body?: unknown): Promise<T> {
+export async function api<T = any>(method: string, url: string, body?: unknown, /** Give up after this many ms. */ timeout?: number): Promise<T> {
   const res = await fetch(url, {
     method,
+    signal: timeout ? AbortSignal.timeout(timeout) : undefined,
     credentials: 'same-origin',
     headers: { ...workspaceHeader(), ...(body !== undefined ? { 'content-type': 'application/json' } : {}) },
     body: body !== undefined ? JSON.stringify(body) : undefined,
@@ -24,7 +25,7 @@ export async function api<T = any>(method: string, url: string, body?: unknown):
   return data as T;
 }
 
-export const get = <T = any>(url: string) => api<T>('GET', url);
+export const get = <T = any>(url: string, timeout?: number) => api<T>('GET', url, undefined, timeout);
 
 export type Role = 'admin' | 'user';
 export interface User { id: string; email: string; name: string; title: string; role: Role; active: boolean;
