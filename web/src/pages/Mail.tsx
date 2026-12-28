@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { api, fullName, get, when, type Draft, type Email, type Lead, type LeadEvent, type MailMessage, type MailThread, type Member } from '../api';
+import { api, ApiError, fullName, get, when, type Draft, type Email, type Lead, type LeadEvent, type MailMessage, type MailThread, type Member } from '../api';
 import { useSession } from '../session';
 import { areaInfo, timeIn } from '../lib/areaCodes';
 import { useServerNow } from '../components/ClockStrip';
@@ -21,6 +21,9 @@ interface Item {
 /** Which queue entry this is. The selection follows this, not the position in the list, so it stays put when entries above it are sent and leave.
  * A new version of the AI's draft is still the same entry. */
 const keyOf = (x: Item) => `${x.lead.id}:${x.lastIn?.id ?? ''}`;
+
+/** An email that has not loaded after this long gets an error and a Try again button. */
+const LOAD_MS = 20_000;
 
 type View = 'inbox' | 'replies' | 'sent' | 'starred' | 'archived';
 const VIEWS: [View, string][] = [['inbox', 'Inbox'], ['replies', 'Replies'], ['sent', 'Sent'], ['starred', 'Starred'], ['archived', 'Archived']];
@@ -176,18 +179,20 @@ export default function Mail() {
   leadRef.current = leadId;
   // the conversation, the lead as it is now (starred, pinned...) and what they wrote in the inquiry
   const loadLead = useCallback(async (leadId: string) => {
-    const [e, r, x] = await Promise.all([get(`/api/leads/${leadId}/emails`), get(`/api/leads/${leadId}`), get(`/api/leads/${leadId}/mail`)]);
+    // what else is in the mailbox may come later; the conversation does not wait for it
+    get(`/api/leads/${leadId}/mail`, LOAD_MS).then((x) => { if (leadRef.current === leadId) setExtra(x); }, () => {});
+    const [e, r] = await Promise.all([get(`/api/leads/${leadId}/emails`, LOAD_MS), get(`/api/leads/${leadId}`, LOAD_MS)])
+      .catch((e) => { throw e instanceof ApiError ? e : new Error('Could not load this email. Check your connection and try again.'); });
     if (leadRef.current !== leadId) return; // someone clicked on already
-    setExtra(x);
     setEmails(e.emails); setLead(r.lead); setMembers(r.members ?? []);
     const m = [...(r.timeline as LeadEvent[])].reverse().find((x) => x.kind === 'inquiry' && String(x.body.message ?? '').trim());
     setMessage(m ? String(m.body.message) : '');
   }, []);
-  useEffect(() => {
-    if (!leadId) return;
+  const openLead = useCallback((id: string) => {
     setEmails([]); setLead(null); setMessage(''); setExtra(null); setErr('');
-    loadLead(leadId).catch((e) => setErr(e.message));
-  }, [curKey, leadId]);
+    loadLead(id).catch((e) => { if (leadRef.current === id) setErr(e.message); });
+  }, [loadLead]);
+  useEffect(() => { if (leadId) openLead(leadId); }, [curKey, leadId, openLead]);
 
   // take one entry out of the list. A send can finish after someone has already clicked on to another lead:
   // only when the one that left is the one open do we move on to the next, otherwise the selection stays where it is.
@@ -345,6 +350,9 @@ export default function Mail() {
               )}
             </>
           ) : !leadId && items && <div className="empty">Pick an email to read it, or write a new one.</div>}
+          {leadId && lead?.id !== leadId && (err
+            ? <div><button className="btn small" onClick={() => openLead(leadId)}>Try again</button></div>
+            : <div className="muted">Loading the email…</div>)}
         </div>
       </div>
     </div>

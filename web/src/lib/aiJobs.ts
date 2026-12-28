@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react';
-import { api, type Draft } from '../api';
+import { api, ApiError, get, type Draft } from '../api';
 
 /**
  * "Write / Change with AI" requests. They are kept here, outside the email editor, so one goes on when the user opens
@@ -47,12 +47,35 @@ const patch = (job: Pick<AiJob, 'id' | 'leadId'>, change: (j: AiJob) => Partial<
 const subscribe = (f: () => void) => { listeners.add(f); return () => { listeners.delete(f); }; };
 export const useAiJobs = () => useSyncExternalStore(subscribe, () => jobs);
 
+const POLL_MS = 1500;
+/** An answer still missing after this long is not coming (e.g. the server restarted). */
+const GIVE_UP_MS = 5 * 60_000;
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * The AI writes on the server. We ask how it is going in short requests: one request held open for each answer would use up
+ * the browser's connections, and then no other email could load.
+ */
+async function written(leadId: string, request: Record<string, unknown>): Promise<Draft> {
+  const started = Date.now();
+  let { draft } = await api<{ draft: Draft }>('POST', `/api/leads/${leadId}/drafts`, { ...request, background: true });
+  while (draft.status === 'generating') {
+    if (Date.now() - started > GIVE_UP_MS) throw new Error('The AI took too long. Try again.');
+    await wait(POLL_MS);
+    try { ({ draft } = await get<{ draft: Draft }>(`/api/drafts/${draft.id}`, 20_000)); } catch (e) {
+      // the connection dropped or the server is restarting: ask again. Anything else is a real answer
+      if (e instanceof ApiError && e.status < 500) throw e;
+    }
+  }
+  if (draft.status !== 'ready') throw new Error(draft.error || 'The AI could not write a draft');
+  return draft;
+}
+
 /** Asks the AI for a new version of this email. Returns at once; the result arrives in the job. */
 export function startAiJob(leadId: string, replyToId: string | null, email: EditorEmail, request: Record<string, unknown>): AiJob {
   const job: AiJob = { id: ++lastId, leadId, replyToId, status: 'writing', email, draft: null, error: '', seen: false };
   set(leadId, job);
-  api<{ draft: Draft }>('POST', `/api/leads/${leadId}/drafts`, request).then(({ draft }) => {
-    if (draft.status !== 'ready') throw new Error(draft.error ?? 'The AI could not write a draft');
+  written(leadId, request).then((draft) => {
     patch(job, (j) => ({ status: 'ready', draft, email: { ...j.email, subject: draft.subject, html: draft.body_html, draftId: draft.id,
       photoIds: request.photoIds ? j.email.photoIds : draft.photo_ids, instructions: '' } }));
   }).catch((e) => patch(job, () => ({ status: 'failed', error: (e as Error).message })));
