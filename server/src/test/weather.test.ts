@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { setup } from './helpers.js';
-import { closestAirport } from '../shared/airports.js';
+import { closestAirport, milesToAirport } from '../shared/airports.js';
 import { describe as describeCode, placesFromAddress } from '../modules/weather/service.js';
 
 let s: Awaited<ReturnType<typeof setup>>;
@@ -46,14 +46,29 @@ describe('weather', () => {
   it('finds the closest airport from the address, and keeps the one typed in the project', async () => {
     const id = await project('One', '100 Glenstone Ave, Springfield, MO 65802');
     const url = `/api/projects/${id}/closest-airport`;
-    expect((await s.call(s.adminAuth, 'GET', url)).body.airport).toMatchObject({ code: 'SGF' });
+    expect((await s.call(s.adminAuth, 'GET', url)).body).toMatchObject({ airport: { code: 'SGF', miles: 6 }, miles: 6 });
     await s.call(s.adminAuth, 'PATCH', `/api/projects/${id}`, { address: '5 Main St, Springfield, IL' });
     expect((await s.call(s.adminAuth, 'GET', url)).body.airport).toMatchObject({ code: 'SPI' });
     const empty = await project('Two', '');
-    expect((await s.call(s.adminAuth, 'GET', `/api/projects/${empty}/closest-airport`)).body).toEqual({ airport: null });
+    expect((await s.call(s.adminAuth, 'GET', `/api/projects/${empty}/closest-airport`)).body).toEqual({ airport: null, miles: null });
 
     await s.call(s.adminAuth, 'PATCH', `/api/projects/${id}`, { airport: "O'Hare (ORD)", ceo_name: 'Carla Ruiz' });
     expect((await s.call(s.adminAuth, 'GET', `/api/projects/${id}`)).body.project).toMatchObject({ airport: "O'Hare (ORD)", ceo_name: 'Carla Ruiz' });
+    // the miles go to the typed airport, not the closest one
+    expect((await s.call(s.adminAuth, 'GET', url)).body).toMatchObject({ airport: { code: 'SPI' }, miles: 176 });
+    await s.call(s.adminAuth, 'PATCH', `/api/projects/${id}`, { airport: 'Somewhere Else' });
+    expect((await s.call(s.adminAuth, 'GET', url)).body.miles).toBeNull();
+  });
+
+  it('knows the airport from what people type', () => {
+    const minneapolis = [44.98, -93.264] as const;
+    for (const typed of ['Minneapolis International', 'MSP', 'msp airport', 'Minneapolis-St. Paul Intl', 'Our airport (MSP)'])
+      expect(milesToAirport(typed, ...minneapolis), typed).toBe(7);
+    // "SAN" here is a word, not San Diego's code
+    expect(milesToAirport('SAN ANTONIO INTERNATIONAL', 29.424, -98.494)).toBeLessThan(10);
+    expect(milesToAirport('Chicago O’Hare', 41.85, -87.65)).toBe(16);
+    expect(milesToAirport('Airport', ...minneapolis)).toBeNull();
+    expect(milesToAirport('Atlantis International', ...minneapolis)).toBeNull();
   });
 
   it("gives the time zone of the project's city", async () => {

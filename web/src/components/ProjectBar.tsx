@@ -7,11 +7,13 @@ interface Project { name: string; dealership: string; phone: string; address: st
 interface Info { project: Project; agent: string; email: string }
 export interface Airport { code: string; name: string; miles: number }
 export const airportLabel = (a: Airport) => `${a.name} (${a.code})`;
+const milesLabel = (n: number) => (n < 1 ? 'under 1 mile' : n === 1 ? '1 mile' : `${n} miles`);
 
 /** The chosen project's details, on top of every page. The agent and email are the ones its emails go out with (Mailbox tab). */
 export default function ProjectBar({ projectId }: { projectId: string }) {
   const [info, setInfo] = useState<Info | null>(null);
   const [closest, setClosest] = useState<Airport | null>(null);
+  const [miles, setMiles] = useState<number | null>(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     let live = true;
@@ -20,7 +22,7 @@ export default function ProjectBar({ projectId }: { projectId: string }) {
         .then(([p, m]) => { if (live) { setInfo({ project: p.project, agent: m.mailbox?.from_name ?? '', email: m.mailbox?.email ?? '' }); setFailed(false); } })
         .catch(() => { if (live) setFailed(true); });
       // on its own: the first time, it looks the address up online
-      get(`/api/projects/${projectId}/closest-airport`).then((r) => { if (live) setClosest(r.airport); }).catch(() => {});
+      get(`/api/projects/${projectId}/closest-airport`).then((r) => { if (live) { setClosest(r.airport); setMiles(r.miles); } }).catch(() => {});
     };
     load();
     window.addEventListener('crm:project-info-changed', load);
@@ -38,9 +40,9 @@ export default function ProjectBar({ projectId }: { projectId: string }) {
 
   const p = info?.project;
   const airport = p?.airport || (closest ? airportLabel(closest) : '');
-  const item = (label: string, value: string, tab: 'general' | 'mailbox', show?: ReactNode) => (
+  const item = (label: string, value: string, tab: 'general' | 'mailbox', show?: ReactNode, note?: string) => (
     <div className="pb-item">
-      <span className="pb-label">{label}</span>
+      <span className="pb-label">{label}{note && <> <b>{note}</b></>}</span>
       {value ? show ?? <span className="pb-value" title={value}>{value}</span>
         : <Link className="pb-add" to={`/projects/${projectId}?tab=${tab}`} aria-label={`Add ${label.toLowerCase()}`}>Add</Link>}
     </div>
@@ -56,7 +58,7 @@ export default function ProjectBar({ projectId }: { projectId: string }) {
           {item('Address', p.address, 'general', copy(p.address))}
           {item('Email', info.email, 'mailbox', copy(info.email))}
           {item('CEO', p.ceo_name, 'general')}
-          {item('Closest airport', airport, 'general')}
+          {item('Closest airport', airport, 'general', undefined, miles === null ? undefined : milesLabel(miles))}
         </>
       )}
     </div>

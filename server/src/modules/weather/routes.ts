@@ -20,11 +20,11 @@ export function weatherRoutes(app: FastifyInstance, weather: WeatherService, cor
     return { place: await weather.localTime(id) };
   });
 
-  /** The closest airport to the project's address, or null. What someone typed in Project settings is on the project itself. */
+  /** The closest airport to the project's address, or null, and the miles to the one the project shows (what someone typed in Project settings comes first). */
   app.get('/api/projects/:id/closest-airport', async (req) => {
     const user = requireUser(req);
     const { id } = parse(idParam, req.params);
     await core.assertProjectAccess(user, id);
-    return { airport: await weather.airport(id) };
+    return weather.airport(id, (await core.getProject(id))?.airport ?? '');
   });
 }
