@@ -480,10 +480,30 @@ const AIRPORTS: [string, string, number, number][] = [
 
 const rad = (d: number) => (d * Math.PI) / 180;
 
+/** Words people add or leave out freely when they type an airport's name. */
+const FILLER = new Set(['airport', 'international', 'intl', 'regional', 'the', 'at', 'of', 'and']);
+const nameWords = (s: string) => s.toLowerCase().replace(/['’.]/g, '').split(/[^a-z0-9]+/)
+  .map((w) => (w === 'st' ? 'saint' : w)).filter((w) => w && !FILLER.has(w));
+
+/** The airports a typed name can mean: by its code ("MSP", "O'Hare (ORD)"), else every one with all the typed words in its name. */
+function airportsNamed(typed: string): typeof AIRPORTS {
+  const words = nameWords(typed);
+  const code = typed.match(/\(\s*([A-Za-z]{3})\s*\)/)?.[1] ?? (words.length === 1 ? words[0] : '');
+  const byCode = AIRPORTS.filter((a) => a[0] === code.toUpperCase());
+  if (byCode.length || !words.length) return byCode;
+  return AIRPORTS.filter((a) => { const name = nameWords(a[1]); return words.every((w) => name.includes(w)); });
+}
+
+/** Miles from a point to the airport someone typed, in a straight line. Null when it isn't one we know. */
+export function milesToAirport(typed: string, lat: number, lon: number): number | null {
+  const among = airportsNamed(typed);
+  return among.length ? closestAirport(lat, lon, among).miles : null;
+}
+
 /** The airport nearest to a point, in a straight line. */
-export function closestAirport(lat: number, lon: number): { code: string; name: string; miles: number } {
+export function closestAirport(lat: number, lon: number, among = AIRPORTS): { code: string; name: string; miles: number } {
   let best = { code: '', name: '', miles: Infinity };
-  for (const [code, name, aLat, aLon] of AIRPORTS) {
+  for (const [code, name, aLat, aLon] of among) {
     const h = Math.sin(rad(aLat - lat) / 2) ** 2 + Math.cos(rad(lat)) * Math.cos(rad(aLat)) * Math.sin(rad(aLon - lon) / 2) ** 2;
     const miles = 2 * 3958.8 * Math.asin(Math.sqrt(h));
     if (miles < best.miles) best = { code, name, miles };

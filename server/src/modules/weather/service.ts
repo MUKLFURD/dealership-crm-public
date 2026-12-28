@@ -1,6 +1,6 @@
 import type { Sql } from '../../db.js';
 import { badRequest } from '../../shared/errors.js';
-import { closestAirport } from '../../shared/airports.js';
+import { closestAirport, milesToAirport } from '../../shared/airports.js';
 
 export type Fetch = (url: string) => Promise<{ ok: boolean; status: number; json(): Promise<any> }>;
 
@@ -106,10 +106,15 @@ export class WeatherService {
     return { query, label: state ? `${hit.name}, ${state}` : hit.name, state, lat: hit.latitude, lon: hit.longitude, time_zone: String(hit.timezone ?? '') };
   }
 
-  /** The airport closest to the project's city. Null when there is no address, or it can't be found. */
-  async airport(projectId: string): Promise<{ code: string; name: string; miles: number } | null> {
+  /**
+   * The airport closest to the project's city, and the miles from the city to the airport the project shows:
+   * the typed one, or the closest when none is typed. Null when there is no address, or a place can't be found.
+   */
+  async airport(projectId: string, typed: string): Promise<{ airport: { code: string; name: string; miles: number } | null; miles: number | null }> {
     const loc = await this.location(projectId);
-    return loc && closestAirport(loc.lat, loc.lon);
+    if (!loc) return { airport: null, miles: null };
+    const airport = closestAirport(loc.lat, loc.lon);
+    return { airport, miles: typed.trim() ? milesToAirport(typed, loc.lat, loc.lon) : airport.miles };
   }
 
   /** The time zone of the project's city. Null when there is no address, or it can't be found. */
