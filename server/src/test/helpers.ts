@@ -242,7 +242,7 @@ export async function setup(o: { pbx?: FakePbx; voice?: FakeVoice; voiceFetch?: 
     const r = await app.inject({ method: method as any, url, payload: payload as any, headers: auth ? { cookie: auth.cookie } : {} });
     return { status: r.statusCode, body: r.body ? JSON.parse(r.body) : null };
   };
-  const close = async () => { await services.ai.idle(); await services.phone.idle(); await app.close(); await sql.end(); };
+  const close = async () => { await services.ai.idle(); await services.phone.idle(); await services.sales.idle(); await app.close(); await sql.end(); };
   return { sql, app, services, transport, provider, weather, twilio, admin, adminAuth, login, call, close };
 }
 
