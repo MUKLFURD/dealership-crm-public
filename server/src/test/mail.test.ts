@@ -60,6 +60,15 @@ describe('mail', () => {
     expect(f.headers['content-disposition']).toContain('rates.pdf');
   });
 
+  it('the reload button brings in mail that arrived since the last check', async () => {
+    const check = () => s.call(s.adminAuth, 'POST', `/api/projects/${p.id}/mail/check`);
+    expect((await check()).body).toEqual({ done: true });
+    expect(await list()).toEqual([]);
+    s.transport.folders.inbox.push(msg(1, 'new@x.com', own, 'Just in'));
+    expect((await check()).body).toEqual({ done: true });
+    expect((await list()).map((t) => t.addr)).toEqual(['new@x.com']);
+  });
+
   it('a long mailbox is copied newest first, over several rounds, and nothing is skipped', async () => {
     s.transport.folders.inbox = Array.from({ length: 450 }, (_, i) => msg(i + 1, `p${i + 1}@x.com`, own, `Mail ${i + 1}`, { date: new Date(Date.now() - (500 - i) * 60_000) }));
     expect(await s.services.mail.sync(p.id)).toBe(200);

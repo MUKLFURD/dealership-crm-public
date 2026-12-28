@@ -17,6 +17,7 @@ export const ICONS = {
   mailOpen: 'M3 10l9-6 9 6v10H3zM3 10l9 6 9-6',
   reply: 'M9 14L4 9l5-5M4 9h10a6 6 0 0 1 6 6v4',
   clock: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7v5l3 2',
+  reload: 'M20 11a8 8 0 1 0-2.3 6.3M20 4v7h-7',
 };
 
 /** The conversation's subject: the first email's, without "Re:". */
