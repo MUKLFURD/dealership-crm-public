@@ -117,7 +117,8 @@ export function emailRoutes(app: FastifyInstance, email: EmailService, core: Cor
     const user = requireUser(req);
     const { id } = parse(idParam, req.params);
     await leads.getForUser(user, id);
-    return { emails: await email.forLead(id) };
+    // tracked: the email has the tracking image, so "not opened yet" can be told from "we cannot know". The token itself stays here.
+    return { emails: (await email.forLead(id)).map(({ open_token, ...e }) => ({ ...e, tracked: !!open_token })) };
   });
 
   /** Send without a draft (user typed it themselves). */

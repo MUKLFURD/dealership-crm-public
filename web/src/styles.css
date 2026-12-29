@@ -428,7 +428,9 @@ tr.click:hover td.cell-ed { background: #fdf8ea; }
 .msg-head .who { flex: 1; min-width: 0; font-size: 14px; overflow-wrap: anywhere; }
 .msg-head .who .muted { font-size: 12px; }
 .msg-meta { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted2); cursor: default; flex-wrap: wrap; justify-content: flex-end; }
-.msg-meta .eye { color: var(--green); }
+.msg-meta .eye { display: inline-flex; align-items: center; gap: 4px; color: #9ca3af; white-space: nowrap; }
+.msg-meta .eye.opened { color: var(--green); font-weight: 600; }
+.msg-meta .eye svg { width: 17px; height: 17px; flex: none; }
 .ib { width: 30px; height: 30px; border: 0; background: none; border-radius: 6px; display: grid; place-items: center; color: #4b5563; cursor: pointer; }
 .ib:hover { background: #eef1f5; }
 .msg-body { white-space: pre-wrap; font: inherit; font-size: 14px; line-height: 1.55; margin: 10px 0 0 42px; overflow-wrap: anywhere; }

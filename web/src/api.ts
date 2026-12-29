@@ -72,7 +72,9 @@ export interface Lead {
 export interface LeadEvent { id: number; kind: string; body: Record<string, any>; user_id: string | null; created_at: string }
 export interface Email {
   id: string; direction: 'in' | 'out'; from_addr: string; to_addrs: string; subject: string; text_body: string;
-  sent_by: string | null; created_at: string; opened_at?: string | null;
+  sent_by: string | null; created_at: string;
+  /** The email can tell us when it is opened (it has the tracking image); opened_at is the first time. */
+  tracked?: boolean; opened_at?: string | null;
   attachments?: { filename: string; size: number; photoId?: string; uploadId?: string }[];
 }
 /** One conversation in the Mail list. key: the lead's id, or the address of someone who is not a lead. */
