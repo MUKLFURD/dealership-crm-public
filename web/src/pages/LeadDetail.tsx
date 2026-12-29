@@ -9,6 +9,7 @@ import { LeadTodos, LeadComments, type Todo } from '../components/LeadWork';
 import { areaInfo, timeIn } from '../lib/areaCodes';
 import { useServerNow } from '../components/ClockStrip';
 import CopyText, { copyToClipboard } from '../components/CopyText';
+import WhyLost from '../components/WhyLost';
 import VehiclePick from '../components/VehiclePick';
 import SaveToContacts from '../components/SaveToContacts';
 import PhoneThread from '../phone/PhoneThread';
@@ -60,6 +61,8 @@ export default function LeadDetail() {
   const [tab, setTab] = useState<Tab>('overview');
   const [error, setError] = useState('');
   const [edit, setEdit] = useState<Partial<Lead> | null>(null);
+  /** True while the popup asks why the lead is lost. */
+  const [losing, setLosing] = useState(false);
 
   const load = useCallback(async () => {
     const [d, e] = await Promise.all([get(`/api/leads/${id}`), get(`/api/leads/${id}/emails`)]);
@@ -92,7 +95,7 @@ export default function LeadDetail() {
           <div className="muted">{lead.vehicle_interest || 'No vehicle yet'}{lead.source ? ` · ${lead.source}` : ''}</div>
         </div>
         <div className="grow" />
-        <select className={`stage-select s-${lead.status}`} value={lead.status} onChange={(e) => patch({ status: e.target.value as LeadStatus })}>
+        <select className={`stage-select s-${lead.status}`} value={lead.status} onChange={(e) => (e.target.value === 'lost' ? setLosing(true) : patch({ status: e.target.value as LeadStatus }))}>
           {STATUSES.map((s) => <option key={s} value={s} className={`opt-${s}`}>{statusLabel(s)}</option>)}
         </select>
         <select value={lead.assigned_to ?? ''} onChange={(e) => patch({ assigned_to: e.target.value || null })}>
@@ -107,6 +110,8 @@ export default function LeadDetail() {
         <button className="btn" onClick={() => patch({ is_spam: !lead.is_spam })}>{lead.is_spam ? 'Not spam' : 'Mark spam'}</button>
       </div>
       {error && <div className="err">{error}</div>}
+      {losing && <WhyLost lead={lead} onClose={() => setLosing(false)}
+        save={async (lost_reason) => { setError(''); await api('PATCH', `/api/leads/${lead.id}`, { status: 'lost', lost_reason }); load().catch((e) => setError(e.message)); }} />}
 
       <div className="tabs">
         {(['overview', 'email', 'phone'] as Tab[]).map((t) => (

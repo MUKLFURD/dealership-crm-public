@@ -7,6 +7,7 @@ import { useServerNow } from '../components/ClockStrip';
 import { areaInfo } from '../lib/areaCodes';
 import LeadBoard from '../components/LeadBoard';
 import AddLead from '../components/AddLead';
+import WhyLost from '../components/WhyLost';
 import { TodoChip } from '../components/LeadWork';
 import NoteCell from '../components/NoteCell';
 import HScroll from '../components/HScroll';
@@ -107,6 +108,8 @@ export default function Leads() {
   const [reload, setReload] = useState(0);
   const [saving, setSaving] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
+  /** The lead being marked as lost, while the popup asks why. */
+  const [losing, setLosing] = useState<Lead | null>(null);
   const cols = useColumnWidths(user.id, projectId);
   // The row you're working on: one click highlights it (kept when you come back from the lead), a double click opens the lead.
   const [selected, setSelected] = useState<string | null>(() => { try { return sessionStorage.getItem('crm_leads_selected'); } catch { return null; } });
@@ -143,18 +146,21 @@ export default function Leads() {
 
   const changeStatus = async (lead: Lead, to: LeadStatus) => {
     if (lead.status === to) return;
+    if (to === 'lost') { setLosing(lead); return; } // asks why first; markLost saves it
     const was = lead.status;
     setError(''); setSaving(lead.id);
     setData((d) => d && { ...d, leads: d.leads.map((l) => (l.id === lead.id ? { ...l, status: to } : l)) });
-    try {
-      await api('PATCH', `/api/leads/${lead.id}`, { status: to });
-      // Lost leads leave the In work list; nothing else moves.
-      if (to === 'lost' && group === 'open' && !lead.returned_at) setData((d) => d && { ...d, total: d.total - 1, leads: d.leads.filter((l) => l.id !== lead.id) });
-    }
+    try { await api('PATCH', `/api/leads/${lead.id}`, { status: to }); }
     catch (e) {
       setData((d) => d && { ...d, leads: d.leads.map((l) => (l.id === lead.id ? { ...l, status: was } : l)) });
       setError((e as Error).message);
     } finally { setSaving(null); }
+  };
+  /** Loads the list again after: a lost lead leaves In work, and its Comment cell shows why it's lost. */
+  const markLost = async (lead: Lead, reason: string) => {
+    setError('');
+    await api('PATCH', `/api/leads/${lead.id}`, { status: 'lost', lost_reason: reason });
+    setReload((n) => n + 1);
   };
 
   const set = (k: string, v: string) => { const p = new URLSearchParams(params); if (v) p.set(k, v); else p.delete(k); setParams(p, { replace: true }); };
@@ -208,6 +214,7 @@ export default function Leads() {
         <label className="row muted"><input type="checkbox" checked={spam} onChange={(e) => set('spam', e.target.checked ? '1' : '')} style={{ height: 'auto' }} /> Spam</label>
       </div>
       {adding && <AddLead projectId={projectId} onClose={() => setAdding(false)} />}
+      {losing && <WhyLost lead={losing} save={(reason) => markLost(losing, reason)} onClose={() => setLosing(null)} />}
       {error && <div className="err">{error}</div>}
       {view === 'board' ? (data && <LeadBoard leads={data.leads} onChanged={() => setReload((n) => n + 1)} />) : (
       <HScroll className="card" style={{ padding: 0 }}>

@@ -260,13 +260,17 @@ export class LeadsService {
 
   async update(by: User, id: string, patch: Partial<Pick<Lead, 'first_name' | 'last_name' | 'email' | 'phone' |
     'status' | 'assigned_to' | 'vehicle_interest' | 'is_spam' | 'pickup_date' | 'delivery_date' | 'postal_code' |
-    'comment' | 'day1_note' | 'day2_note' | 'day3_note' | 'day4_note' | 'day5_note' | 'message_edit'>> & { answered_phone?: boolean; email_sent?: boolean; returning?: boolean }): Promise<Lead> {
+    'comment' | 'day1_note' | 'day2_note' | 'day3_note' | 'day4_note' | 'day5_note' | 'message_edit'>> & { answered_phone?: boolean; email_sent?: boolean; returning?: boolean;
+    /** Why the lead is lost: required when it becomes lost, kept as a comment on the lead. */ lost_reason?: string }): Promise<Lead> {
     const lead = await this.getForUser(by, id);
     const email = patch.email === undefined ? undefined : patch.email === null || patch.email === '' ? null : normalizeEmail(patch.email);
     if (patch.email && !email) throw badRequest('Invalid email');
     const phone = patch.phone === undefined ? undefined : patch.phone === null || patch.phone === '' ? null : normalizePhone(patch.phone);
     if (patch.phone && !phone) throw badRequest('Phone must be a 10 digit US number');
     if (patch.status && !LEAD_STATUSES.includes(patch.status)) throw badRequest('Invalid status');
+    const losing = patch.status === 'lost' && lead.status !== 'lost';
+    const lostReason = patch.lost_reason?.trim();
+    if (losing && !lostReason) throw badRequest("Write a short comment on why it's lost");
     if (patch.assigned_to) {
       const members = await this.core.members(lead.project_id);
       if (!members.some((m) => m.id === patch.assigned_to)) throw badRequest('That user is not in this project');
@@ -310,6 +314,7 @@ export class LeadsService {
       await this.addEvent(id, 'status', { from: lead.status, to: patch.status }, by.id);
       await this.events.emit('lead.status_changed', { leadId: id, projectId: lead.project_id, from: lead.status, to: patch.status });
     }
+    if (losing) await this.addEvent(id, 'note', { text: `Why it's lost: ${lostReason}` }, by.id);
     if (patch.assigned_to !== undefined && patch.assigned_to !== lead.assigned_to) {
       await this.addEvent(id, 'assigned', { userId: patch.assigned_to, by: 'manual' }, by.id);
       if (patch.assigned_to) await this.events.emit('lead.assigned', { leadId: id, projectId: lead.project_id, userId: patch.assigned_to });
