@@ -1,6 +1,6 @@
 import { mkdir, rm } from 'node:fs/promises';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { linearToUlaw, ulawToLinear } from '../modules/phone/agent-line.js';
+import { linearToUlaw, Stopwatch, ulawToLinear } from '../modules/phone/agent-line.js';
 import { FakePbx, FakeVoice, setup } from './helpers.js';
 
 let s: Awaited<ReturnType<typeof setup>>;
@@ -20,7 +20,8 @@ afterEach(async () => { await s.close(); });
 const until = async (what: () => unknown, ms = 3000) => { for (const end = Date.now() + ms; Date.now() < end;) { if (await what()) return; await new Promise((ok) => setTimeout(ok, 10)); } throw new Error(`waited too long for ${what}`); };
 const admin = (method: string, url: string, body?: unknown) => s.call(s.adminAuth, method, url, body);
 
-async function office(agent: object = { mode: 'always' }) {
+async function office(set: object = {}) {
+  const agent = { mode: 'always', model: 'gpt-realtime-2.1', ...set };
   const project = (await admin('POST', '/api/projects', { name: 'Wilson', dealership: 'Wilson Motor Co' })).body.project.id as string;
   await admin('POST', `/api/projects/${project}/cars`, { year: 2019, make: 'Honda', model: 'Civic', price: 18900, mileage: 41000 });
   const u = await s.services.core.createUser({ email: 'rosa@test.com', name: 'Rosa', password: 'person-password-1', role: 'user', workspaceId: (await s.services.core.workspaces())[0].id });
@@ -52,7 +53,8 @@ async function comesIn(o: Office) {
 /** ... and the agent said its first words. */
 async function talks(o: Office) {
   const id = await comesIn(o);
-  await until(() => voice.of('response.create').length);
+  await until(() => pbx.line && voice.of('response.create').length + voice.of('session.instructions.append').length);
+  await until(() => pbx.lineBytes > 0);
   return id;
 }
 
@@ -97,6 +99,12 @@ describe('a call the AI agent takes', () => {
     voice.speaks('Hi, this is Mia. How can I help?');
     await until(() => pbx.lineBytes > 1000);
     voice.hears('Is the Civic still there? This is Ben.');
+    // answering and writing down in one go: it does not start to talk again by itself
+    voice.speaks('Hi Ben.', [{ name: 'save_caller', args: { first_name: 'Ben' } }]);
+    await until(() => voice.of('conversation.item.create').length === 1);
+    await new Promise((ok) => setTimeout(ok, 50));
+    expect(voice.of('response.create')).toHaveLength(1);
+    voice.sent = [voice.of('session.update')[0], voice.of('response.create')[0]];
     voice.speaks('One sec.', [{ name: 'look_up_car', args: { query: 'civic' } }, { name: 'save_caller', args: { first_name: 'Ben', car: '2019 Honda Civic', note: 'Wants to see the Civic on Friday.' } }]);
     await until(() => voice.of('conversation.item.create').length === 2);
     expect(voice.of('conversation.item.create')[0].item.output).toMatch(/2019 Honda Civic, price \$18,900, 41,000 miles/);
@@ -108,7 +116,7 @@ describe('a call the AI agent takes', () => {
     const c = await call(o);
     expect(c).toMatchObject({ status: 'ended', result: 'answered', ai: true, user_name: 'Mia', note: 'Wants to see the Civic on Friday.', thread: { call_back: true, name: 'Ben', car: '2019 Honda Civic' } });
     expect(c.told).toEqual(['Mia (AI) answered', 'Mia hung up']);
-    expect(c.transcript.map((x: { who: string }) => x.who)).toEqual(['agent', 'caller', 'agent', 'agent']);
+    expect(c.transcript.map((x: { who: string }) => x.who)).toEqual(['agent', 'caller', 'agent', 'agent', 'agent']);
     expect((await admin('GET', `/api/leads/${c.thread.lead_id}`)).body.timeline.map((e: { kind: string }) => e.kind).sort()).toEqual(['call', 'inquiry']);
     expect(voice.closed).toBe(true);
   });
@@ -197,6 +205,112 @@ describe('a call the AI agent takes', () => {
   });
 });
 
+describe('GPT-Live, which listens while it speaks', () => {
+  const live = { model: 'gpt-live-1.2' };
+  it('answers from what it knows, lets a second model write things down, and hangs up after its last word', async () => {
+    const o = await office(live);
+    await talks(o);
+    const { session } = voice.of('session.start')[0];
+    expect(session).toMatchObject({ model: 'gpt-live-1.2', speech_eagerness: 'high', audio: { format: { type: 'audio/pcmu', rate: 8000 }, output: { voice: 'marin' } }, delegation: { type: 'responses', responses: { reasoning: { effort: 'none' } } } });
+    expect(session.instructions).toContain('- 2019 Honda Civic, $18,900, 41,000 miles');
+    expect(session.instructions).not.toMatch(/look_up_car|save_caller|end_call/);
+    expect(session.delegation.responses.tools.map((t: { name: string }) => t.name)).toEqual(['look_up_car', 'save_caller', 'transfer_to_person', 'end_call']);
+    expect(voice.of('session.instructions.append')[0].content).toContain('<say>Hi, this is Mia at Wilson Motor Co. How can I help?</say>');
+    // it hears the caller all the time, also silence
+    await until(() => voice.of('session.input_audio.append').length > 3);
+
+    voice.live('agent', 'We still have', 1000, 1500);
+    voice.live('caller', 'Mm-hm.', 1500, 1700);
+    voice.live('agent', ' the Civic.', 1600, 2200);
+    voice.live('caller', 'I am Ben.', 3000, 3500);
+    const id = voice.asks('save_caller', { first_name: 'Ben', car: '2019 Honda Civic', note: 'Wants the Civic.' });
+    await until(() => voice.of('response.create').length === 1);
+    expect(voice.of('response.item.create')).toMatchObject([{ item: { type: 'function_call_output', call_id: id, output: 'Saved.' } }]);
+
+    // still talking when it asks to hang up, and the caller has one more question
+    voice.asks('end_call');
+    voice.live('caller', ' One more thing', 4000, 4500);
+    expect(voice.of('response.item.create')[1].item.output).toContain('Not ended');
+    await new Promise((ok) => setTimeout(ok, 50));
+    expect((await call(o)).status).toBe('active');
+    voice.asks('end_call');
+    voice.sound(1200);
+    await new Promise((ok) => setTimeout(ok, 1500));
+    expect(pbx.requests.some((r) => r.method === 'DELETE' && r.path === '/channels/in-1')).toBe(false);
+    await until(() => pbx.requests.some((r) => r.method === 'DELETE' && r.path === '/channels/in-1'));
+    await over();
+    const c = await call(o);
+    expect(c).toMatchObject({ result: 'answered', ai: true, note: 'Wants the Civic.', thread: { name: 'Ben' } });
+    expect(c.transcript).toEqual([{ who: 'agent', text: 'We still have the Civic.' }, { who: 'caller', text: 'Mm-hm.I am Ben. One more thing' }]);
+    expect(voice.of('session.close')).toHaveLength(1);
+  });
+  it('puts callers through, falls back when it stops, and leaves out settings older versions do not have', async () => {
+    const o = await office({ ...live, pace: 'calm' });
+    await talks(o);
+    expect(voice.of('session.start')[0].session.speech_eagerness).toBe('medium');
+    voice.asks('transfer_to_person', { reason: 'asked for a person' });
+    await until(async () => (await call(o)).status === 'ringing');
+    await over();
+    await s.sql`delete from phone_calls`;
+    voice.sent = [];
+    await admin('PATCH', `/api/phone/agents/${o.agent}`, { model: 'gpt-live-1.1' });
+    await talks(o);
+    expect(voice.of('session.start')[0].session).not.toHaveProperty('speech_eagerness');
+    voice.say({ type: 'session.closed', reason: 'expired' });
+    await until(async () => (await call(o)).told.includes('Rang Rosa'));
+    expect((await call(o)).told[1]).toBe('The AI agent stopped: OpenAI ended the conversation');
+  });
+  it('is tried out through a connection the server makes', async () => {
+    const o = await office(live);
+    let to = '', body: any;
+    openAi = (u, init) => { to = u; body = JSON.parse(init.body); return Response.json({ session: { id: 'x' }, transport: { type: 'webrtc', sdp: 'their answer' } }); };
+    const r = await admin('POST', `/api/phone/agents/${o.agent}/try`, { projectId: o.project, offer: 'our offer' });
+    expect(r.body.answer).toBe('their answer');
+    expect(to).toMatch(/\/v1\/live\/sessions$/);
+    expect(body.transport).toEqual({ type: 'webrtc', sdp: 'our offer' });
+    expect(body.session.audio).toEqual({ output: { voice: 'marin' } });
+    expect((await admin('POST', `/api/phone/agents/${o.agent}/try`, { projectId: o.project })).status).toBe(400);
+  });
+});
+
+describe('how long callers wait', () => {
+  const frame = (level: number) => Buffer.alloc(160, level), LOUD = 0x10, SILENT = 0xff;
+  it('counts from the last word to the first sound of the answer, and nothing else', () => {
+    const w = new Stopwatch();
+    let t = 0;
+    const go = (ms: number, caller: number, agent: number) => { for (const end = t + ms; t < end; t += 20) { w.caller(frame(caller), t); w.agent(frame(agent), t); } };
+    go(1000, SILENT, LOUD); // its first words answer nobody
+    go(600, SILENT, SILENT);
+    go(1000, LOUD, SILENT); go(400, SILENT, SILENT); go(500, LOUD, SILENT); // someone who pauses
+    go(700, SILENT, SILENT);
+    go(500, SILENT, LOUD); go(200, SILENT, SILENT); go(500, SILENT, LOUD); // an answer with a pause in it
+    go(800, SILENT, SILENT); go(20, LOUD, SILENT); go(300, SILENT, SILENT); go(500, SILENT, LOUD); // a click on the line
+    expect(w.waits).toEqual([720]);
+  });
+  it('is kept with the call and summed up for each model', async () => {
+    const o = await office({ model: 'gpt-live-1.2' });
+    await talks(o);
+    const say = async (ms: number, level: number) => { for (let i = 0; i < ms; i += 20) { pbx.line!.write(Buffer.concat([Buffer.from([0x10, 1, 64]), ulawToLinear(frame(level))])); await new Promise((ok) => setTimeout(ok, 20)); } };
+    await say(300, LOUD);
+    await say(300, SILENT);
+    voice.sound(100);
+    await new Promise((ok) => setTimeout(ok, 100));
+    await over();
+    const { waits } = await call(o);
+    expect(waits).toHaveLength(1);
+    expect(waits[0]).toBeGreaterThan(280);
+    expect(waits[0]).toBeLessThan(600);
+    expect((await admin('GET', '/api/phone/agents')).body.agents[0].speeds).toEqual([{ model: 'gpt-live-1.2', calls: 1, typical: waits[0], slow: waits[0] }]);
+  });
+  it('measures the way to OpenAI', async () => {
+    await office();
+    openAi = () => Response.json({}, { headers: { 'openai-processing-ms': '5000' } });
+    expect((await admin('GET', '/api/phone/agents-distance')).body).toEqual({ ms: 0 });
+    openAi = () => Response.json({}, { status: 401 });
+    expect((await admin('GET', '/api/phone/agents-distance')).status).toBe(400);
+  });
+});
+
 describe('learning and trying out', () => {
   it('turns real calls into text and writes a guide from them, which the agent then follows', async () => {
     const o = await office();
@@ -245,6 +359,8 @@ describe('learning and trying out', () => {
     const car = (await tool('look_up_car', { query: 'Honda' })).body.output;
     expect(car).toContain('2019 Honda Civic');
     expect(car).not.toContain('18,900');
+    expect(body.session.instructions).toContain('- 2019 Honda Civic, 41,000 miles');
+    expect(body.session.instructions).not.toContain('18,900');
     await tool('save_caller', { first_name: 'Ben' });
     expect((await admin('GET', `/api/leads?projectId=${o.project}`)).body.leads).toEqual([]);
   });

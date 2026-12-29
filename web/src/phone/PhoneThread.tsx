@@ -5,7 +5,7 @@ import { statusLabel } from '../components/StatusPill';
 import type { LeadStatus } from '../api';
 import { usePhone, usePhoneChanges } from './PhoneProvider';
 import { Icon } from './icons';
-import { clock, fileSize, RESULT_CHOICES, RESULTS, showPhone, type PhoneCall, type PhoneFile, type PhoneText, type PhoneThread as Thread } from './types';
+import { clock, fileSize, RESULT_CHOICES, RESULTS, middle, seconds, showPhone, type PhoneCall, type PhoneFile, type PhoneText, type PhoneThread as Thread } from './types';
 
 const EMOJI: [string, string][] = [['😀', 'Smile'], ['😊', 'Happy'], ['😂', 'Laugh'], ['😉', 'Wink'], ['😍', 'Love it'], ['🤔', 'Thinking'], ['😅', 'Oops'], ['👍', 'Thumbs up'], ['👋', 'Wave'], ['🙏', 'Thank you'], ['👏', 'Clap'], ['🤝', 'Handshake'], ['💪', 'Strong'], ['👌', 'OK'], ['🚗', 'Car'], ['🚙', 'SUV'], ['🛻', 'Pickup truck'], ['🔑', 'Key'], ['🔧', 'Wrench'], ['📍', 'Place'], ['📞', 'Phone'], ['📅', 'Date'], ['⏰', 'Time'], ['💵', 'Money'], ['📄', 'Paper'], ['✅', 'Done'], ['🎉', 'Party'], ['❤️', 'Heart']];
 /** Unsent texts stay while you look at someone else. */
@@ -137,7 +137,7 @@ function CallBubble({ c }: { c: PhoneCall }) {
       {live ? <span className="res r-live">{state}</span> : c.result && !missed && c.result !== 'left_voicemail' && <span className={`res r-${c.ai && c.result === 'answered' ? 'ai' : c.result}`}>{c.ai && c.result === 'answered' ? 'Answered by AI' : RESULTS[c.result].t}</span>}
       {c.has_recording ? <Player c={c} /> : c.recording_coming && <small>The recording is on its way...</small>}
       {c.transcript.length > 0 && <button className="more" aria-expanded={talk} onClick={() => setTalk(!talk)}>{talk ? 'Hide what was said' : 'What was said'}</button>}
-      {talk && <div className="panel pt-said">{c.transcript.map((x, i) => <div key={i}><b>{x.who === 'agent' ? 'AI' : 'Caller'}</b> {x.text}</div>)}</div>}
+      {talk && <div className="panel pt-said">{c.waits.length > 0 && <div className="muted">The AI typically answered after {seconds(middle(c.waits))}. The slowest took {seconds(Math.max(...c.waits))}.</div>}{c.transcript.map((x, i) => <div key={i}><b>{x.who === 'agent' ? 'AI' : 'Caller'}</b> {x.text}</div>)}</div>}
       <button className="more" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? 'Hide what happened' : 'What happened'}</button>
       {open && (
         <div className="panel">
