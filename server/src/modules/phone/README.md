@@ -42,3 +42,5 @@ Calls and texts. A workspace connects one or more phone accounts, each number be
 **Other modules:** asks `leads` and `contacts` who a number belongs to (`byPhones`), and adds `call`, `text_in` and `text_out` to the lead's timeline.
 
 **Deploy:** the browser must be allowed to use the microphone and reach Twilio; see the headers in `deploy/Caddyfile`. Twilio must be able to reach `PUBLIC_URL` over https. SIP needs the `phone` service of `deploy/docker-compose.yml`, and `PHONE_HOST` and `PHONE_DIR` for the CRM. Docker opens UDP ports 10000 to 10039 on the server itself; a firewall at the hosting company has to allow them too. Without `PHONE_HOST`, as on a developer's computer, only Twilio works. To look inside: `docker compose logs phone` and `docker compose exec phone asterisk -rx "pjsip show registrations"`.
+
+Metrics (admin): `GET /api/admin/metrics/phone?days=` counts calls and texts per project (`metrics`) and per user (`users`).

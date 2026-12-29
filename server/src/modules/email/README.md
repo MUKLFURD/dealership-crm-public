@@ -20,6 +20,10 @@ Mail page (`mail.ts`, `mail-routes.ts`): a copy of the project's Inbox and Sent 
 - Files are not stored. `GET /api/mail/:id/files/:n` fetches one from the mailbox, always as a download.
 - `POST /api/projects/:id/mail` writes to anyone. To a lead it goes through `sendToLead()`, like any other email to them.
 
+Metrics (admin): `GET /api/admin/metrics/email?days=` counts the same emails as the Mail page, each once: to and from leads, and
+apart from those the ones with people who are not leads. Mail deleted from the CRM is not counted, and mail from before the 90-day copy is missing.
+`users` has the same per user: who sent it, and for an answer who last wrote to that lead.
+
 "Send queue" below is the New leads and Replies part of the Mail page.
 
 Open tracking: every email to a lead also gets an HTML part with a 1x1 image at `/api/o/<token>.gif` (public).

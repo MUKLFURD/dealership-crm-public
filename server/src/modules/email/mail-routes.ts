@@ -4,7 +4,8 @@ import type { CoreService, User } from '../core/service.js';
 import type { Lead, LeadsService } from '../leads/service.js';
 import type { Attachment, EmailService } from './service.js';
 import type { MailService } from './mail.js';
-import { idParam, parse, requireUser } from '../../shared/http.js';
+import { idParam, parse, requireAdmin, requireUser } from '../../shared/http.js';
+import { periodSchema } from '../../shared/period.js';
 import { badRequest, notFound } from '../../shared/errors.js';
 import { htmlToText } from './html.js';
 
@@ -18,6 +19,13 @@ export function mailRoutes(app: FastifyInstance, mail: MailService, email: Email
     await core.assertProjectAccess(user, id);
     return { user, id };
   };
+
+  app.get('/api/admin/metrics/email', async (req) => {
+    const admin = requireAdmin(req);
+    const { days } = parse(z.object({ days: periodSchema.default('30') }), req.query);
+    const ids = await core.projectIdsFor(admin);
+    return { metrics: await email.metrics(ids, days), users: await email.metrics(ids, days, 'user') };
+  });
 
   app.get('/api/projects/:id/mail', async (req) => {
     const { user, id } = await access(req);
