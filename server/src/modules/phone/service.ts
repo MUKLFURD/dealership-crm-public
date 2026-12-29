@@ -9,6 +9,7 @@ import type { LeadsService } from '../leads/service.js';
 import type { ContactsService } from '../contacts/service.js';
 import { badRequest, forbidden, HttpError, notFound } from '../../shared/errors.js';
 import { normalizePhone } from '../../shared/phone.js';
+import { periodSince, type Period } from '../../shared/period.js';
 import { areaInfo } from '../../shared/areaCodes.js';
 import { identityOf, parsePhone, PhoneAccounts, showPhone, type OpenHours, type PhoneNumber } from './accounts.js';
 import { Greetings } from './greetings.js';
@@ -25,6 +26,10 @@ export type CallResult = 'person' | 'voicemail' | 'robot' | 'hangup' | 'no_answe
 export const OUT_RESULTS = ['person', 'voicemail', 'robot', 'hangup', 'no_answer'] as const;
 export const IN_RESULTS = ['answered', 'missed', 'left_voicemail', 'robot', 'hangup'] as const;
 
+export interface PhoneMetrics {
+  project_id: string; calls_out: number; /** calls out where a person picked up */ reached: number; calls_in: number; missed: number;
+  talk_seconds: number; texts_out: number; texts_in: number;
+}
 export interface CallRow {
   id: string; thread_id: string; number_id: string | null; number_label: string; direction: 'in' | 'out'; user_id: string | null; claimed_at: Date | null;
   status: 'starting' | 'ringing' | 'active' | 'voicemail' | 'ended'; result: CallResult | null; result_by: string | null; machine: string | null;
@@ -900,6 +905,23 @@ export class PhoneService {
   }
 
   /** The project is gone, and so are its recordings and files. */
+  /** Calls and texts in the period, per project. */
+  async metrics(projectIds: string[], period: Period | number): Promise<PhoneMetrics[]> {
+    const since = await periodSince(this.sql, period);
+    return this.sql<PhoneMetrics[]>`
+      select project_id, sum(calls_out)::int as calls_out, sum(reached)::int as reached, sum(calls_in)::int as calls_in, sum(missed)::int as missed,
+        sum(talk_seconds)::int as talk_seconds, sum(texts_out)::int as texts_out, sum(texts_in)::int as texts_in
+      from (
+        select t.project_id, (c.direction = 'out')::int as calls_out, (c.result = 'person')::int as reached, (c.direction = 'in')::int as calls_in,
+          (c.result in ('missed', 'left_voicemail'))::int as missed, case when c.result in ('person', 'answered') then c.seconds else 0 end as talk_seconds,
+          0 as texts_out, 0 as texts_in
+        from phone_calls c join phone_threads t on t.id = c.thread_id where t.project_id = any(${projectIds}::uuid[]) and c.started_at >= ${since}
+        union all
+        select t.project_id, 0, 0, 0, 0, 0, (x.direction = 'out' and x.status <> 'failed')::int, (x.direction = 'in')::int
+        from phone_texts x join phone_threads t on t.id = x.thread_id where t.project_id = any(${projectIds}::uuid[]) and x.created_at >= ${since}
+      ) a group by project_id`;
+  }
+
   async forgetProject(projectId: string) { await rm(this.greetings.dir(projectId), { recursive: true, force: true }); }
 }
 

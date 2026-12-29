@@ -105,7 +105,7 @@ export function leadsRoutes(app: FastifyInstance, leads: LeadsService, core: Cor
   app.get('/api/admin/metrics', async (req) => {
     const admin = requireAdmin(req);
     const { days } = parse(z.object({ days: periodSchema.default('30') }), req.query);
-    return { metrics: await leads.metrics(admin, days) };
+    return { metrics: await leads.metrics(admin, days), deals: await leads.dealMetrics(admin, days) };
   });
   // What needs attention, for everyone: admins get every project in the workspace, users the projects they are in.
   app.get('/api/attention', async (req) => leads.attention(requireUser(req)));

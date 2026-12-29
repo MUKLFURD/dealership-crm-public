@@ -30,8 +30,8 @@ export const CRM_TOOLS: ToolDef[] = [
   },
   {
     name: 'crm_metrics',
-    description: 'Lead numbers per project: received, reached (opened an email), answered the phone, in deal, sold, lost. Also lists projects and their salespeople.',
-    parameters: { type: 'object', properties: { days: { type: 'number', description: 'Leads received in the last N days. Leave out for all time.' } }, additionalProperties: false },
+    description: 'Lead numbers per project: received, reached (opened an email), answered the phone, in deal, sold, lost. Also what happened in the period: deals sold and lost, active deals now, emails sent and received. Also lists projects and their salespeople.',
+    parameters: { type: 'object', properties: { days: { type: 'number', description: 'The last N days. Leave out for all time.' } }, additionalProperties: false },
   },
   {
     name: 'crm_needs_attention',
@@ -126,12 +126,16 @@ export class CrmTools {
     if (name === 'crm_metrics') {
       const days = Number(args.days) > 0 ? Math.min(3650, Math.round(Number(args.days))) : null;
       const rows = await this.leads.metrics(admin, days ?? 'all');
+      const [deals, mail] = await Promise.all([this.leads.dealMetrics(admin, days ?? 'all'), this.email.metrics(n.projects.map((p) => p.id), days ?? 'all')]);
       const members = await Promise.all(n.projects.map((p) => this.core.members(p.id)));
       const head = days ? `Leads received in the last ${days} days` : 'Leads received, all time';
       return `${head} (spam left out):\n` + n.projects.map((p, i) => {
         const r = rows.find((x) => x.project_id === p.id);
         const nums = r ? `received ${r.received}, reached ${r.reached}, answered phone ${r.answered_phone}, deal ${r.deal}, sold ${r.sold}, lost ${r.lost}` : 'no leads';
-        return `- ${p.name}: ${nums}\n  salespeople: ${members[i].map((m) => m.name).join(', ') || 'none'}`;
+        const d = deals.find((x) => x.project_id === p.id);
+        const m = mail.find((x) => x.project_id === p.id);
+        const activity = `sold ${d?.sold ?? 0}, lost ${d?.lost ?? 0} (${d?.lost_deals ?? 0} were ongoing deals), active deals now ${d?.active_deals ?? 0}, emails to leads ${m?.sent ?? 0}, emails from leads ${m?.received ?? 0}`;
+        return `- ${p.name}: ${nums}\n  in this period, whenever the lead came in: ${activity}\n  salespeople: ${members[i].map((m) => m.name).join(', ') || 'none'}`;
       }).join('\n');
     }
     if (name === 'crm_needs_attention') {

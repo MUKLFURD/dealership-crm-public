@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { idParam, parse, requireAdmin, requireUser } from '../../shared/http.js';
 import { badRequest, forbidden, notFound } from '../../shared/errors.js';
+import { periodSchema } from '../../shared/period.js';
 import { workspaceOf, type CoreService } from '../core/service.js';
 import type { Connection, PhoneNumber } from './accounts.js';
 import { GREETING_KINDS, ringTone } from './greetings.js';
@@ -37,6 +38,12 @@ export function phoneRoutes(app: FastifyInstance, phones: PhoneService, core: Co
     id: c.id, kind: c.kind, label: c.label, account: c.account_sid ? `${c.account_sid.slice(0, 6)}…${c.account_sid.slice(-4)}` : null,
     sip: c.kind === 'sip' ? { server: c.sip_server, proxy: c.sip_proxy, username: c.sip_username, domain: c.sip_domain, login: c.sip_login, transport: c.sip_transport, dialAs: c.sip_dial_as, prefix: c.sip_prefix } : null,
     status: c.kind === 'sip' ? sip.status(c) : null,
+  });
+
+  app.get('/api/admin/metrics/phone', async (req) => {
+    const admin = requireAdmin(req);
+    const { days } = parse(z.object({ days: periodSchema.default('30') }), req.query);
+    return { metrics: await phones.metrics(await core.projectIdsFor(admin), days) };
   });
 
   // ---- admin: connections and numbers ----

@@ -333,6 +333,58 @@ describe('manual leads and deleting', () => {
 });
 
 describe('potential stage and mailbox servers', () => {
+  it('counts deals, emails and calls by when they happened, for admins only', async () => {
+    const { p, lead } = await projectWithLead();
+    const other = await projectWithLead('Two', 'c@x.com');
+    const add = async (email: string) => (await s.app.inject({ method: 'POST', url: `/api/intake/${p.intake_token}`, payload: { email } })).json().leadId as string;
+    const [dealLost, lost, active, spam] = [await add('d@x.com'), await add('e@x.com'), await add('f@x.com'), await add('g@x.com')];
+    await settle(s);
+    const stage = (id: string, status: string) => s.call(s.adminAuth, 'PATCH', `/api/leads/${id}`, { status, ...(status === 'lost' ? { lost_reason: 'Price' } : {}) });
+    // an old lead sold today counts today
+    await s.sql`update leads set created_at = now() - interval '40 days' where id = ${lead.id}`;
+    await stage(lead.id, 'deal'); await stage(lead.id, 'sold');
+    await stage(dealLost, 'deal'); await stage(dealLost, 'lost');
+    await stage(lost, 'lost'); await stage(active, 'deal');
+    await stage(spam, 'sold'); await s.call(s.adminAuth, 'PATCH', `/api/leads/${spam}`, { is_spam: true });
+    const deals = async (days: string) => (await s.call(s.adminAuth, 'GET', `/api/admin/metrics?days=${days}`)).body.deals;
+    const d = await deals('7');
+    expect(d.find((x: any) => x.project_id === p.id)).toMatchObject({ sold: 1, active_deals: 1, new_deals: 3, lost: 2, lost_deals: 1 });
+    expect(d.find((x: any) => x.project_id === p.id).seconds_to_sell / 86400).toBeCloseTo(40, 1);
+    expect(d.find((x: any) => x.project_id === null)).toMatchObject({ sold: 1, active_deals: 1, lost: 2 });
+    // sold 10 days ago: not in the last 7 days; an active deal stays active however old it is
+    await s.sql`update lead_events set created_at = now() - interval '10 days' where lead_id in ${s.sql([lead.id, active])}`;
+    expect((await deals('7')).find((x: any) => x.project_id === p.id)).toMatchObject({ sold: 0, active_deals: 1, new_deals: 1 });
+    expect((await deals('30')).find((x: any) => x.project_id === p.id)).toMatchObject({ sold: 1 });
+
+    // emails: one to a lead who answered, one to a lead who did not, one from a stranger, one with a lead from another mail app
+    await s.call(s.adminAuth, 'POST', `/api/leads/${active}/emails`, { subject: 'Hi', text: 'Hello' });
+    await s.call(s.adminAuth, 'POST', `/api/leads/${lost}/emails`, { subject: 'Hi', text: 'Hello' });
+    await s.app.inject({ method: 'GET', url: new URL(s.transport.sent[0].html!.match(/src="([^"]+)"/)![1]).pathname });
+    const reply = { uid: 1, messageId: '<r1@x.com>', inReplyTo: null, references: '', fromAddr: 'f@x.com', toAddrs: 'sales@dealer.test', subject: 'Re: Hi', text: 'Yes', html: null, date: new Date(Date.now() + 1000) };
+    await s.services.email.ingest(p.id, reply);
+    const copied = { fromName: '', seen: true, files: [] };
+    s.transport.folders.inbox = [{ ...reply, ...copied }, { ...reply, ...copied, uid: 2, messageId: '<n1@x.com>', fromAddr: 'news@x.com' }];
+    s.transport.folders.sent = [{ ...reply, ...copied, uid: 1, messageId: '<app@x.com>', fromAddr: 'sales@dealer.test', toAddrs: 'd@x.com' }];
+    await s.services.mail.sync(p.id);
+    const mails = (await s.call(s.adminAuth, 'GET', '/api/admin/metrics/email?days=7')).body.metrics;
+    const expected = { sent: 3, received: 1, other_sent: 0, other_received: 1, tracked: 2, opened: 1, leads_emailed: 3, leads_replied: 1 };
+    expect(mails.find((x: any) => x.project_id === p.id)).toMatchObject(expected);
+    expect(mails.find((x: any) => x.project_id === p.id).seconds_to_first).toBeLessThan(60);
+    expect(mails.find((x: any) => x.project_id === null)).toMatchObject(expected);
+    expect(mails.find((x: any) => x.project_id === other.p.id)).toBeUndefined();
+
+    const [t] = await s.sql`insert into phone_threads (project_id, phone) values (${p.id}, '+12145550101') returning id`;
+    await s.sql`insert into phone_calls (thread_id, direction, status, result, seconds) values
+      (${t.id}, 'out', 'ended', 'person', 90), (${t.id}, 'out', 'ended', 'voicemail', 30), (${t.id}, 'in', 'ended', 'answered', 60), (${t.id}, 'in', 'ended', 'missed', 0)`;
+    await s.sql`insert into phone_texts (thread_id, direction, status) values (${t.id}, 'out', 'sent'), (${t.id}, 'out', 'failed'), (${t.id}, 'in', 'received')`;
+    expect((await s.call(s.adminAuth, 'GET', '/api/admin/metrics/phone?days=7')).body.metrics).toEqual([
+      { project_id: p.id, calls_out: 2, reached: 1, calls_in: 2, missed: 1, talk_seconds: 150, texts_out: 1, texts_in: 1 }]);
+
+    await s.call(s.adminAuth, 'POST', '/api/users', { email: 'u@test.com', name: 'u', password: 'user-password-1', role: 'user', projectIds: [p.id] });
+    const u = await s.login('u@test.com', 'user-password-1');
+    for (const url of ['/api/admin/metrics', '/api/admin/metrics/email', '/api/admin/metrics/phone']) expect((await s.call(u, 'GET', url)).status).toBe(403);
+  });
+
   it('has a Potential stage that lists across projects and counts in metrics', async () => {
     const { p, lead } = await projectWithLead();
     expect((await s.call(s.adminAuth, 'PATCH', `/api/leads/${lead.id}`, { status: 'potential' })).body.lead.status).toBe('potential');

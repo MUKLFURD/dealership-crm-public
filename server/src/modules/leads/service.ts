@@ -52,6 +52,11 @@ export interface InquiryContact {
   source?: string; vehicleInterest?: string; message?: string; postalCode?: string;
 }
 
+export interface DealMetrics {
+  project_id: string | null; sold: number; /** right now, not in the period */ active_deals: number; new_deals: number;
+  lost: number; /** lost after being an ongoing deal */ lost_deals: number; /** median */ seconds_to_sell: number | null;
+}
+
 /** A lead someone adds by hand (from an email or a phone call). */
 export interface ManualLead {
   channel: 'email' | 'call'; first_name?: string; last_name?: string; email?: string | null; phone?: string | null;
@@ -362,6 +367,31 @@ export class LeadsService {
         count(*) filter (where status = 'lost')::int as lost
       from leads where not is_spam and project_id = any(${ids}::uuid[]) and created_at >= ${since}
       group by project_id`;
+  }
+
+  /**
+   * What happened to deals in the period, for each project this person can see, whenever the lead came in.
+   * Sold and lost count leads that are in that stage now, on the day they got there. The row with project_id null is all projects together.
+   */
+  async dealMetrics(user: User, period: Period | number) {
+    const ids = await this.core.projectIdsFor(user);
+    const since = await periodSince(this.sql, period);
+    return this.sql<DealMetrics[]>`
+      with l as (
+        select project_id, status, created_at,
+          coalesce((select max(e.created_at) from lead_events e where e.lead_id = leads.id and e.kind = 'status' and e.body->>'to' = leads.status), created_at) as stage_at,
+          (select max(e.created_at) from lead_events e where e.lead_id = leads.id and e.kind = 'status' and e.body->>'to' in ('deal', 'appointment')) as deal_at
+        from leads where not is_spam and project_id = any(${ids}::uuid[])
+      )
+      select project_id,
+        count(*) filter (where status = 'sold' and stage_at >= ${since})::int as sold,
+        count(*) filter (where status = 'deal')::int as active_deals,
+        count(*) filter (where deal_at >= ${since})::int as new_deals,
+        count(*) filter (where status = 'lost' and stage_at >= ${since})::int as lost,
+        count(*) filter (where status = 'lost' and stage_at >= ${since} and deal_at is not null)::int as lost_deals,
+        percentile_cont(0.5) within group (order by extract(epoch from stage_at - created_at)::float8)
+          filter (where status = 'sold' and stage_at >= ${since}) as seconds_to_sell
+      from l group by grouping sets ((project_id), ())`;
   }
 
   /** "Needs attention" across the projects this person can see: every project in the workspace for admins, their own for users. */
