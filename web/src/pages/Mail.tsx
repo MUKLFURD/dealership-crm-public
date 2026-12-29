@@ -187,7 +187,7 @@ export default function Mail() {
     if (!d.lead_id && !d.thread_addr) return newEmail(d.id);
     // the conversation it belongs to; its reply box has the draft
     openThread({ key: d.lead_id ?? d.thread_addr!, lead_id: d.lead_id, addr: d.thread_addr ?? '', name: d.name, subject: d.subject, snippet: '', direction: 'out',
-      last_at: d.updated_at, count: 0, has_files: false, unread: false, starred: false, pinned: false, archived: false });
+      last_at: d.updated_at, count: 0, has_files: false, tracked: false, opened_at: null, unread: false, starred: false, pinned: false, archived: false });
   };
   const deleteDraft = (d: SavedDraft) => {
     if (!window.confirm('Delete this draft?')) return;
