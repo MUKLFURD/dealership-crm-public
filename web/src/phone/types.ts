@@ -7,6 +7,8 @@ export interface PhoneCall {
   status: 'starting' | 'ringing' | 'active' | 'voicemail' | 'ended'; result: CallResult | null; corrected: boolean; note: string; steps: { at: number; t: string }[];
   /** An AI agent talked to them. transcript: what was said. */
   ai: boolean; transcript: { who: 'caller' | 'agent'; text: string }[];
+  /** How long the caller waited for each answer of the AI, in ms. */
+  waits: number[];
   started_at: string; answered_at: string | null; seconds: number; has_recording: boolean; recording_seconds: number | null; recording_coming: boolean;
 }
 export interface PhoneText {
@@ -55,3 +57,7 @@ export const clock = (seconds: number) => {
   return m >= 60 ? `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}` : `${m}:${String(s % 60).padStart(2, '0')}`;
 };
 export const fileSize = (b: number) => (b > 1e6 ? `${(b / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1e3))} KB`);
+
+export const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
+/** The one in the middle, so a single slow answer does not change the picture. */
+export const middle = (list: number[]) => [...list].sort((a, b) => a - b)[Math.floor((list.length - 1) / 2)];

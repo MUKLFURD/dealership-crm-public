@@ -1,7 +1,7 @@
 import type { Sql } from '../../db.js';
 import type { Agent, AgentService } from './agents.js';
 import { LineServer, type Line } from './agent-line.js';
-import { connectOpenAi, Talk, type VoiceConnect } from './agent-talk.js';
+import { connectVoice, talkWith, type Said, type Talk, type VoiceConnect } from './agent-talk.js';
 import type { CallRow } from './service.js';
 
 /** What the phone side does when a talk ends. */
@@ -14,7 +14,7 @@ export class AgentCalls {
   private saving: Promise<unknown> = Promise.resolve();
   readonly lines: LineServer;
 
-  constructor(private sql: Sql, private agents: AgentService, private over: TalkOver, private log: (msg: string, err: unknown) => void, port: number, private connect: VoiceConnect = connectOpenAi) {
+  constructor(private sql: Sql, private agents: AgentService, private over: TalkOver, private log: (msg: string, err: unknown) => void, port: number, private connect: VoiceConnect = connectVoice) {
     this.lines = new LineServer(port, log);
   }
   async idle() { await this.saving; }
@@ -27,9 +27,9 @@ export class AgentCalls {
     this.running.set(c.id, r);
     r.ready = (async () => {
       const setup = await this.agents.setup(agent, c.project_id, { call: c, ...o });
-      r.talk = new Talk(setup, this.connect, {
+      r.talk = talkWith(setup, this.connect, {
         tool: (name, args) => this.agents.runTool(agent, c.project_id, c, name, args),
-        transcript: (said) => { this.saving = this.saving.then(() => this.sql`update phone_calls set transcript = ${this.sql.json(said as any)} where id = ${c.id}`).catch((e) => this.log('saving what was said failed', e)); },
+        transcript: (said) => this.save(c.id, r, said),
         over: (how, why) => this.over(c.id, how, why),
         log: this.log,
       });
@@ -39,6 +39,10 @@ export class AgentCalls {
     })();
     r.ready.catch(() => { if (this.running.get(c.id) === r) this.running.delete(c.id); });
     return r.ready;
+  }
+  private save(callId: string, r: Running, said: Said[]) {
+    const waits = [...r.line?.watch.waits ?? []];
+    this.saving = this.saving.then(() => this.sql`update phone_calls set transcript = ${this.sql.json(said as any)}, agent_waits = ${waits}, agent_model = ${r.agent.model} where id = ${callId}`).catch((e) => this.log('saving what was said failed', e));
   }
   agentOf(callId: string): Agent | null { return this.running.get(callId)?.agent ?? null; }
 
@@ -66,6 +70,7 @@ export class AgentCalls {
     if (!r) return;
     this.running.delete(callId);
     r.talk?.stop();
+    if (r.line) this.save(callId, r, r.talk.said());
     r.line?.close();
   }
   close() { for (const id of [...this.running.keys()]) this.drop(id); this.lines.close(); }

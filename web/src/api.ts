@@ -57,9 +57,9 @@ export interface Lead {
   /** The customer's message as corrected in the leads list; null shows the latest inquiry. */
   message_edit: string | null;
   /** Notes typed straight into the leads list. */
-  comment: string; day1_note: string; day2_note: string; day3_note: string;
+  comment: string; day1_note: string; day2_note: string; day3_note: string; day4_note: string; day5_note: string;
   /** When each day note was last written; null while the note is empty. */
-  day1_note_at: string | null; day2_note_at: string | null; day3_note_at: string | null;
+  day1_note_at: string | null; day2_note_at: string | null; day3_note_at: string | null; day4_note_at: string | null; day5_note_at: string | null;
   /** Set when an existing lead sent a new request; shown on top of the list, marked, until dismissed or emailed. */
   returned_at?: string | null;
   /** Newest comment from the lead page; only in the leads list. */

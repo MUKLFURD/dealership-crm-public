@@ -1,0 +1,13 @@
+{
+	admin off
+	auto_https off
+}
+:8765 {
+	@key header Authorization "Bearer {$KEY}"
+	handle @key {
+		reverse_proxy voice:8765
+	}
+	handle {
+		respond 401
+	}
+}

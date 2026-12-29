@@ -16,6 +16,7 @@ import { LiveHub } from './live.js';
 import type { Pbx } from './pbx.js';
 import { AgentService, type Agent, type AgentDeps } from './agents.js';
 import type { Said, VoiceConnect } from './agent-talk.js';
+import { AgentTries } from './agent-try.js';
 import { isSip, outgoingSid, SipCalls } from './sip-calls.js';
 import { plainError, tag, text, twiml, TwilioError, type PhoneFetch } from './twilio.js';
 
@@ -29,7 +30,7 @@ export interface CallRow {
   status: 'starting' | 'ringing' | 'active' | 'voicemail' | 'ended'; result: CallResult | null; result_by: string | null; machine: string | null;
   ended_by: 'us' | 'them' | null; note: string; steps: { at: number; t: string }[]; customer_sid: string | null; agent_sid: string | null; conference_sid: string | null;
   started_at: Date; answered_at: Date | null; ended_at: Date | null; seconds: number;
-  agent_id: string | null; transcript: Said[];
+  agent_id: string | null; transcript: Said[]; agent_waits: number[];
   recording_sid: string | null; recording_file: string | null; recording_mime: string | null; recording_seconds: number | null;
   /** joined in */
   project_id: string; phone: string;
@@ -88,6 +89,7 @@ export class PhoneService {
   readonly greetings: Greetings;
   readonly sip: SipCalls;
   readonly agents: AgentService;
+  readonly tries: AgentTries;
   private running = new Set<Promise<unknown>>();
 
   constructor(private sql: Sql, box: SecretBox, private core: CoreService, private leads: LeadsService, private contacts: ContactsService,
@@ -95,6 +97,7 @@ export class PhoneService {
     this.accounts = new PhoneAccounts(sql, box, core, o.fetch, o.publicUrl);
     this.greetings = new Greetings(sql, async (id) => { const p = await core.getProject(id); return p?.dealership || p?.name || 'us'; }, o.uploadDir, o.publicUrl, o.appSecret);
     this.agents = new AgentService(sql, box, core, leads, this.greetings, o.agents, log);
+    this.tries = new AgentTries(this.agents, log, o.voiceConnect);
     this.sip = new SipCalls(sql, this, o.pbx, log, { connect: o.voiceConnect, host: o.audioHost, port: o.audioPort });
   }
 
@@ -251,7 +254,7 @@ export class PhoneService {
       id: c.id, thread_id: c.thread_id, project_id: c.project_id, phone: c.phone, name: p.name || showPhone(c.phone), lead_id: p.lead_id, car: p.car, stage: p.stage,
       number_id: c.number_id, number_label: c.number_label, direction: c.direction, user_id: c.user_id, user_name: c.user_id ? people.get(c.user_id) ?? null : null,
       status: c.status, result: c.result, corrected: !!c.result_by, note: c.note, steps: c.steps, started_at: c.started_at, answered_at: c.answered_at, seconds: c.seconds,
-      ai: !!c.agent_id, transcript: c.transcript,
+      ai: !!c.agent_id, transcript: c.transcript, waits: c.agent_waits,
       has_recording: !!c.recording_file, recording_seconds: c.recording_seconds, recording_coming: !!c.recording_sid && !c.recording_file,
     };
   }

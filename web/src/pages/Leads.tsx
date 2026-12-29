@@ -30,10 +30,18 @@ const COLS = [
   { key: 'day1', label: 'Day 1', w: 120, edit: true },
   { key: 'day2', label: 'Day 2', w: 120, edit: true },
   { key: 'day3', label: 'Day 3', w: 120, edit: true },
+  { key: 'day4', label: 'Day 4', w: 120, edit: true },
+  { key: 'day5', label: 'Day 5', w: 120, edit: true },
 ] as const;
 type ColKey = (typeof COLS)[number]['key'];
 const MIN_COL = 36;
-const DAYS = [['day1', 'day1_note', 'day1_note_at'], ['day2', 'day2_note', 'day2_note_at'], ['day3', 'day3_note', 'day3_note_at']] as const;
+const DAYS = [
+  ['day1', 'day1_note', 'day1_note_at'],
+  ['day2', 'day2_note', 'day2_note_at'],
+  ['day3', 'day3_note', 'day3_note_at'],
+  ['day4', 'day4_note', 'day4_note_at'],
+  ['day5', 'day5_note', 'day5_note_at'],
+] as const;
 
 
 /**
@@ -117,7 +125,8 @@ export default function Leads() {
   const saveField = async (lead: Lead, body: Record<string, unknown>, local: Partial<Lead>) => {
     const { lead: updated } = await api('PATCH', `/api/leads/${lead.id}`, body);
     patchLocal(lead.id, { ...local, email_sent_at: updated.email_sent_at,
-      day1_note_at: updated.day1_note_at, day2_note_at: updated.day2_note_at, day3_note_at: updated.day3_note_at });
+      day1_note_at: updated.day1_note_at, day2_note_at: updated.day2_note_at, day3_note_at: updated.day3_note_at,
+      day4_note_at: updated.day4_note_at, day5_note_at: updated.day5_note_at });
   };
   /** The Comment cell is the lead's newest comment: what you type there is added to the lead's comments. */
   const addComment = async (lead: Lead, text: string) => {
