@@ -23,7 +23,8 @@ export function mailRoutes(app: FastifyInstance, mail: MailService, email: Email
   app.get('/api/admin/metrics/email', async (req) => {
     const admin = requireAdmin(req);
     const { days } = parse(z.object({ days: periodSchema.default('30') }), req.query);
-    return { metrics: await email.metrics(await core.projectIdsFor(admin), days) };
+    const ids = await core.projectIdsFor(admin);
+    return { metrics: await email.metrics(ids, days), users: await email.metrics(ids, days, 'user') };
   });
 
   app.get('/api/projects/:id/mail', async (req) => {

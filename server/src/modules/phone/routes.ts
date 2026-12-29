@@ -43,7 +43,8 @@ export function phoneRoutes(app: FastifyInstance, phones: PhoneService, core: Co
   app.get('/api/admin/metrics/phone', async (req) => {
     const admin = requireAdmin(req);
     const { days } = parse(z.object({ days: periodSchema.default('30') }), req.query);
-    return { metrics: await phones.metrics(await core.projectIdsFor(admin), days) };
+    const ids = await core.projectIdsFor(admin);
+    return { metrics: await phones.metrics(ids, days), users: await phones.metrics(ids, days, 'user') };
   });
 
   // ---- admin: connections and numbers ----

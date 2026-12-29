@@ -13,7 +13,8 @@ Marking a lead as lost needs a short comment: `PATCH { status: 'lost', lost_reas
 `email_sent_at` is the list's Sent tick: the email module sets it on the first email out, and `PATCH {email_sent}` ticks or clears it. `message_edit` overrides the customer's message shown in the list (null = latest inquiry).
 `answered_phone_at` is set by hand; `email_opened_at` is set by the email module's open tracking (`markOpened`).
 Admin only: `GET /api/admin/metrics?days=7|30|90|all` (`metrics`: leads received in the period and where they are now, per project;
-`deals`: what was sold and lost in the period whenever the lead came in, and active deals right now, with a `project_id: null` row for all projects).
+`deals`: what was sold and lost in the period whenever the lead came in, and active deals right now, with a `project_id: null` row for all projects;
+`dealsByUser`: the same per user, by the lead's salesperson or else whoever moved it to its stage).
 The Metrics page also reads `/api/admin/metrics/email` (email module) and `/api/admin/metrics/phone` (phone module).
 Everyone: `GET /api/attention`, for every project (admins) or the projects the user is in
 (due to-dos, pick-ups and deliveries today/tomorrow in US Eastern, sold leads without a pick-up date, ongoing deals, upcoming pick-ups).

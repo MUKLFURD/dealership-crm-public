@@ -657,3 +657,4 @@ input.tick { width: 18px; height: 18px; margin: 0; flex: none; }
 .stat { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
 .stat-label { font-size: 13px; color: var(--muted); }
 .stat-value { font-size: 24px; font-weight: 700; margin: 2px 0; }
+table.metrics th:first-child, table.metrics td:first-child { width: 22%; }

@@ -389,6 +389,44 @@ describe('potential stage and mailbox servers', () => {
     for (const url of ['/api/admin/metrics', '/api/admin/metrics/email', '/api/admin/metrics/phone']) expect((await s.call(u, 'GET', url)).status).toBe(403);
   });
 
+  it('gives the same numbers per user: the salesperson, else who did it', async () => {
+    const { p, lead } = await projectWithLead();
+    const add = async (email: string) => (await s.app.inject({ method: 'POST', url: `/api/intake/${p.intake_token}`, payload: { email } })).json().leadId as string;
+    const [second, third] = [await add('d@x.com'), await add('e@x.com')];
+    await settle(s);
+    const { user: mo } = (await s.call(s.adminAuth, 'POST', '/api/users', { email: 'm@test.com', name: 'Mo', password: 'user-password-1', role: 'user', projectIds: [p.id] })).body;
+    const moAuth = await s.login('m@test.com', 'user-password-1');
+    // the admin marks Mo's lead sold: Mo's sale. Mo loses a lead without a salesperson: Mo's too.
+    await s.call(s.adminAuth, 'PATCH', `/api/leads/${lead.id}`, { status: 'sold', assigned_to: mo.id });
+    await s.call(moAuth, 'PATCH', `/api/leads/${second}`, { status: 'lost', lost_reason: 'Price' });
+    await s.call(s.adminAuth, 'PATCH', `/api/leads/${third}`, { status: 'deal' });
+    const deals = (await s.call(s.adminAuth, 'GET', '/api/admin/metrics?days=7')).body.dealsByUser;
+    const row = (rows: any[], id: string | null) => rows.find((x) => x.user_id === id);
+    expect(row(deals, mo.id)).toMatchObject({ sold: 1, lost: 1, active_deals: 0 });
+    expect(row(deals, s.admin.id)).toMatchObject({ sold: 0, lost: 0, active_deals: 1 });
+
+    // both write to the same lead; the answer is to Mo, who wrote last. A lead who writes first belongs to nobody yet.
+    await s.call(s.adminAuth, 'POST', `/api/leads/${third}/emails`, { subject: 'Hi', text: 'Hello' });
+    await s.call(moAuth, 'POST', `/api/leads/${third}/emails`, { subject: 'Hi', text: 'Hello again' });
+    const mail = (uid: number, fromAddr: string) => ({ uid, messageId: `<r${uid}@x.com>`, inReplyTo: null, references: '', fromAddr, toAddrs: 'sales@dealer.test', subject: 'Re', text: 'Yes', html: null, date: new Date(Date.now() + 1000) });
+    await s.services.email.ingest(p.id, mail(1, 'e@x.com'));
+    await s.services.email.ingest(p.id, mail(2, 'd@x.com'));
+    const mails = (await s.call(s.adminAuth, 'GET', '/api/admin/metrics/email?days=7')).body;
+    expect(row(mails.users, mo.id)).toMatchObject({ sent: 1, received: 1, leads_emailed: 1, leads_replied: 1, seconds_to_first: null });
+    expect(row(mails.users, s.admin.id)).toMatchObject({ sent: 1, received: 0, leads_emailed: 1, leads_replied: 1 });
+    expect(row(mails.users, s.admin.id).seconds_to_first).toBeLessThan(60);
+    expect(row(mails.users, null)).toMatchObject({ sent: 0, received: 1 });
+    // one lead for everyone together, though two people wrote to them
+    expect(mails.metrics.find((x: any) => x.project_id === null)).toMatchObject({ sent: 2, received: 2, leads_emailed: 1, leads_replied: 1 });
+
+    const [t] = await s.sql`insert into phone_threads (project_id, phone) values (${p.id}, '+12145550101') returning id`;
+    await s.sql`insert into phone_calls (thread_id, direction, status, result, seconds, user_id) values (${t.id}, 'out', 'ended', 'person', 90, ${mo.id}), (${t.id}, 'in', 'ended', 'missed', 0, null)`;
+    await s.sql`insert into phone_texts (thread_id, direction, status, user_id, created_at) values (${t.id}, 'out', 'sent', ${mo.id}, now() - interval '1 minute'), (${t.id}, 'in', 'received', null, now())`;
+    const calls = (await s.call(s.adminAuth, 'GET', '/api/admin/metrics/phone?days=7')).body.users;
+    expect(row(calls, mo.id)).toMatchObject({ calls_out: 1, reached: 1, calls_in: 0, talk_seconds: 90, texts_out: 1, texts_in: 1 });
+    expect(row(calls, null)).toMatchObject({ calls_in: 1, missed: 1, texts_in: 0 });
+  });
+
   it('has a Potential stage that lists across projects and counts in metrics', async () => {
     const { p, lead } = await projectWithLead();
     expect((await s.call(s.adminAuth, 'PATCH', `/api/leads/${lead.id}`, { status: 'potential' })).body.lead.status).toBe('potential');
