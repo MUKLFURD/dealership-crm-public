@@ -9,6 +9,7 @@ import type { LeadsService } from '../leads/service.js';
 import type { ContactsService } from '../contacts/service.js';
 import { badRequest, forbidden, HttpError, notFound } from '../../shared/errors.js';
 import { normalizePhone } from '../../shared/phone.js';
+import { periodSince, type MetricsBy, type Period } from '../../shared/period.js';
 import { areaInfo } from '../../shared/areaCodes.js';
 import { identityOf, parsePhone, PhoneAccounts, showPhone, type OpenHours, type PhoneNumber } from './accounts.js';
 import { Greetings } from './greetings.js';
@@ -25,6 +26,10 @@ export type CallResult = 'person' | 'voicemail' | 'robot' | 'hangup' | 'no_answe
 export const OUT_RESULTS = ['person', 'voicemail', 'robot', 'hangup', 'no_answer'] as const;
 export const IN_RESULTS = ['answered', 'missed', 'left_voicemail', 'robot', 'hangup'] as const;
 
+export interface PhoneMetrics {
+  project_id?: string; /** by user; null: nobody */ user_id?: string | null; calls_out: number; /** calls out where a person picked up */ reached: number; calls_in: number; missed: number;
+  talk_seconds: number; texts_out: number; texts_in: number;
+}
 export interface CallRow {
   id: string; thread_id: string; number_id: string | null; number_label: string; direction: 'in' | 'out'; user_id: string | null; claimed_at: Date | null;
   status: 'starting' | 'ringing' | 'active' | 'voicemail' | 'ended'; result: CallResult | null; result_by: string | null; machine: string | null;
@@ -897,6 +902,29 @@ export class PhoneService {
         if (e instanceof HttpError && Date.now() - c.started_at.getTime() > 4 * 3600_000) await this.finish(c.id); else this.log('looking up a call failed', e);
       }
     }
+  }
+
+  /**
+   * Calls and texts in the period, per project or per user. By user, a call counts for who made or answered it (a missed one for nobody),
+   * and a text from a customer for who last texted them.
+   */
+  async metrics(projectIds: string[], period: Period | number, by: MetricsBy = 'project'): Promise<PhoneMetrics[]> {
+    const since = await periodSince(this.sql, period);
+    const sql = this.sql;
+    const user = by === 'user';
+    return sql<PhoneMetrics[]>`
+      select key as ${sql(`${by}_id`)}, sum(calls_out)::int as calls_out, sum(reached)::int as reached, sum(calls_in)::int as calls_in, sum(missed)::int as missed,
+        sum(talk_seconds)::int as talk_seconds, sum(texts_out)::int as texts_out, sum(texts_in)::int as texts_in
+      from (
+        select ${user ? sql`c.user_id` : sql`t.project_id`} as key, (c.direction = 'out')::int as calls_out, (c.result = 'person')::int as reached, (c.direction = 'in')::int as calls_in,
+          (c.result in ('missed', 'left_voicemail'))::int as missed, case when c.result in ('person', 'answered') then c.seconds else 0 end as talk_seconds,
+          0 as texts_out, 0 as texts_in
+        from phone_calls c join phone_threads t on t.id = c.thread_id where t.project_id = any(${projectIds}::uuid[]) and c.started_at >= ${since}
+        union all
+        select ${user ? sql`case when x.direction = 'out' then x.user_id else (select o.user_id from phone_texts o where o.thread_id = x.thread_id
+            and o.direction = 'out' and o.user_id is not null and o.created_at <= x.created_at order by o.created_at desc limit 1) end` : sql`t.project_id`}, 0, 0, 0, 0, 0, (x.direction = 'out' and x.status <> 'failed')::int, (x.direction = 'in')::int
+        from phone_texts x join phone_threads t on t.id = x.thread_id where t.project_id = any(${projectIds}::uuid[]) and x.created_at >= ${since}
+      ) a group by key`;
   }
 
   /** The project is gone, and so are its recordings and files. */

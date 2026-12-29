@@ -3,7 +3,7 @@ import type { EventBus } from '../../shared/events.js';
 import type { CoreService, User } from '../core/service.js';
 import { normalizeEmail, normalizePhone } from '../../shared/phone.js';
 import { badRequest, forbidden, notFound } from '../../shared/errors.js';
-import { BUSINESS_TZ, periodSince, type Period } from '../../shared/period.js';
+import { BUSINESS_TZ, periodSince, type MetricsBy, type Period } from '../../shared/period.js';
 
 export type LeadStatus = 'new' | 'working' | 'potential' | 'deal' | 'sold' | 'lost';
 export const LEAD_STATUSES: LeadStatus[] = ['new', 'working', 'potential', 'deal', 'sold', 'lost'];
@@ -50,6 +50,12 @@ export interface LeadEvent {
 export interface InquiryContact {
   firstName?: string; lastName?: string; email?: string | null; phone?: string | null;
   source?: string; vehicleInterest?: string; message?: string; postalCode?: string;
+}
+
+export interface DealMetrics {
+  /** by project; null: all projects together */ project_id?: string | null; /** by user; null: nobody */ user_id?: string | null;
+  sold: number; /** right now, not in the period */ active_deals: number; new_deals: number;
+  lost: number; /** lost after being an ongoing deal */ lost_deals: number; /** median */ seconds_to_sell: number | null;
 }
 
 /** A lead someone adds by hand (from an email or a phone call). */
@@ -362,6 +368,33 @@ export class LeadsService {
         count(*) filter (where status = 'lost')::int as lost
       from leads where not is_spam and project_id = any(${ids}::uuid[]) and created_at >= ${since}
       group by project_id`;
+  }
+
+  /**
+   * What happened to deals in the period, for each project this person can see, whenever the lead came in.
+   * Sold and lost count leads that are in that stage now, on the day they got there. The row with project_id null is all projects together.
+   * By user, a lead counts for its salesperson, or without one for whoever moved it to its stage.
+   */
+  async dealMetrics(user: User, period: Period | number, by: MetricsBy = 'project') {
+    const ids = await this.core.projectIdsFor(user);
+    const since = await periodSince(this.sql, period);
+    return this.sql<DealMetrics[]>`
+      with l as (
+        select ${by === 'user' ? this.sql`coalesce(assigned_to, (select e.user_id from lead_events e where e.lead_id = leads.id and e.kind = 'status'
+            and e.body->>'to' = leads.status order by e.created_at desc, e.id desc limit 1))` : this.sql`project_id`} as key, status, created_at,
+          coalesce((select max(e.created_at) from lead_events e where e.lead_id = leads.id and e.kind = 'status' and e.body->>'to' = leads.status), created_at) as stage_at,
+          (select max(e.created_at) from lead_events e where e.lead_id = leads.id and e.kind = 'status' and e.body->>'to' in ('deal', 'appointment')) as deal_at
+        from leads where not is_spam and project_id = any(${ids}::uuid[])
+      )
+      select key as ${this.sql(`${by}_id`)},
+        count(*) filter (where status = 'sold' and stage_at >= ${since})::int as sold,
+        count(*) filter (where status = 'deal')::int as active_deals,
+        count(*) filter (where deal_at >= ${since})::int as new_deals,
+        count(*) filter (where status = 'lost' and stage_at >= ${since})::int as lost,
+        count(*) filter (where status = 'lost' and stage_at >= ${since} and deal_at is not null)::int as lost_deals,
+        percentile_cont(0.5) within group (order by extract(epoch from stage_at - created_at)::float8)
+          filter (where status = 'sold' and stage_at >= ${since}) as seconds_to_sell
+      from l group by ${by === 'user' ? this.sql`key` : this.sql`grouping sets ((key), ())`}`;
   }
 
   /** "Needs attention" across the projects this person can see: every project in the workspace for admins, their own for users. */

@@ -9,6 +9,9 @@ export const PERIODS = ['today', '1', '3', '7', '30', '90', 'all'] as const;
 export type Period = (typeof PERIODS)[number];
 export const periodSchema = z.enum(PERIODS);
 
+/** What a metrics query groups by. Per project there is also a row for all projects together, with project_id null. */
+export type MetricsBy = 'project' | 'user';
+
 /** "Today" starts at midnight US Eastern. */
 export const BUSINESS_TZ = 'America/New_York';
 

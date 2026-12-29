@@ -26,6 +26,10 @@ A conversation has one draft per user. Files on an email to someone who is not a
 sent from there. The draft goes away when the email is sent, scheduled or discarded. Drafts are not copied to the mailbox.
 AI drafts are separate (`ai_drafts`); one that the user changes, or asks the AI for, is saved here too.
 
+Metrics (admin): `GET /api/admin/metrics/email?days=` counts the same emails as the Mail page, each once: to and from leads, and
+apart from those the ones with people who are not leads. Mail deleted from the CRM is not counted, and mail from before the 90-day copy is missing.
+`users` has the same per user: who sent it, and for an answer who last wrote to that lead.
+
 "Send queue" below is the New leads and Replies part of the Mail page.
 
 Open tracking: every email to a lead also gets an HTML part with a 1x1 image at `/api/o/<token>.gif` (public).

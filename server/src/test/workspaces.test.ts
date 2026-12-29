@@ -219,7 +219,7 @@ describe('nothing crosses between workspaces', () => {
 
     // the lists and counts hold only their own workspace
     for (const url of ['/api/me', '/api/projects', '/api/leads', `/api/leads?projectId=${x.p.id}`, '/api/attention', '/api/drafts/queue',
-      `/api/drafts/queue?projectId=${x.p.id}`, '/api/library/cars', '/api/users', '/api/admin/metrics?days=all', '/api/basic-templates']) {
+      `/api/drafts/queue?projectId=${x.p.id}`, '/api/library/cars', '/api/users', '/api/admin/metrics?days=all', '/api/admin/metrics/email?days=all', '/api/admin/metrics/phone?days=all', '/api/basic-templates']) {
       const text = JSON.stringify((await s.call(nora, 'GET', url)).body);
       for (const bad of ['Mainco', x.p.id, x.lead.id, uma.id, basic.id, s.admin.email]) expect(text.includes(bad), `${url} has ${bad}`).toBe(false);
     }

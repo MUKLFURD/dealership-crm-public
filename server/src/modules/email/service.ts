@@ -9,6 +9,7 @@ import type { SecretBox } from '../../shared/crypto.js';
 import type { LeadsService, Lead } from '../leads/service.js';
 import type { MailTransport, IncomingMail } from './transport.js';
 import { badRequest, notFound, HttpError } from '../../shared/errors.js';
+import { periodSince, type MetricsBy, type Period } from '../../shared/period.js';
 import { normalizeEmail } from '../../shared/phone.js';
 import { looksLikeAdf, stripNul } from '../intake/parse.js';
 
@@ -52,6 +53,14 @@ export interface ScheduledEmail {
 export interface ConversationFlags { starred?: boolean; pinned?: boolean; unread?: boolean; archived?: boolean }
 
 export const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024;
+
+export interface EmailMetrics {
+  /** by project; null: all projects together */ project_id?: string | null; /** by user; null: nobody */ user_id?: string | null;
+  /** to and from leads */ sent: number; received: number;
+  /** with people who are not leads */ other_sent: number; other_received: number;
+  /** sent with open tracking, and opened */ tracked: number; opened: number;
+  leads_emailed: number; leads_replied: number; /** median, from the lead coming in to our first email */ seconds_to_first: number | null;
+}
 
 /** Email: one mailbox per project, sending through SMTP and reading replies through IMAP. */
 export class EmailService {
@@ -245,6 +254,62 @@ export class EmailService {
         union all select lead_id, created_at from scheduled_emails where status in ('scheduled', 'sending') and lead_id in ${this.sql(leadIds)}
       ) x group by lead_id`;
     return new Map(rows.map((r) => [r.lead_id, r.at]));
+  }
+
+  /**
+   * Emails sent and received in the period, per project (the row with project_id null is all of them together) or per user.
+   * Counts what the Mail page shows: the emails on leads and the rest of the mailbox, each once. Spam leads are left out.
+   * By user, an email counts for who sent it, and an answer for who last wrote to that lead before it, or else the lead's salesperson.
+   * Emails sent from another mail app have no user.
+   */
+  async metrics(projectIds: string[], period: Period | number, by: MetricsBy = 'project'): Promise<EmailMetrics[]> {
+    const since = await periodSince(this.sql, period);
+    const sql = this.sql;
+    const user = by === 'user';
+    const groups = user ? sql`key` : sql`grouping sets ((key), ())`;
+    return sql<EmailMetrics[]>`
+      with msgs as (
+        select e.project_id, e.lead_id, e.direction, e.sent_by, e.created_at, e.open_token is not null as tracked, e.opened_at is not null as opened
+        from emails e where e.lead_id is not null and e.project_id = any(${projectIds}::uuid[])
+        union all
+        select m.project_id, l.id, m.direction, m.sent_by, m.created_at, false, false
+        from mailbox_messages m
+        left join lateral (select id from leads where project_id = m.project_id and email = m.addr order by created_at desc limit 1) l on true
+        where m.project_id = any(${projectIds}::uuid[]) and m.hidden_at is null
+          and not exists (select 1 from emails e where e.project_id = m.project_id and e.message_id = m.message_id and e.lead_id is not null)
+      ), ok as (
+        select msgs.*, ${user ? sql`case when msgs.direction = 'out' then msgs.sent_by else coalesce(
+            (select e.sent_by from emails e where e.lead_id = msgs.lead_id and e.direction = 'out' and e.sent_by is not null and e.created_at <= msgs.created_at
+              order by e.created_at desc limit 1), l.assigned_to) end` : sql`msgs.project_id`} as key
+        from msgs left join leads l on l.id = msgs.lead_id where l.is_spam is not true
+      ), counts as (
+        select key,
+          count(*) filter (where direction = 'out' and lead_id is not null)::int as sent,
+          count(*) filter (where direction = 'in' and lead_id is not null)::int as received,
+          count(*) filter (where direction = 'out' and lead_id is null)::int as other_sent,
+          count(*) filter (where direction = 'in' and lead_id is null)::int as other_received,
+          count(*) filter (where tracked)::int as tracked, count(*) filter (where opened)::int as opened
+        from ok where created_at >= ${since} group by ${groups}
+      ), last_in as (
+        select lead_id, max(created_at) as at from ok where direction = 'in' and lead_id is not null group by lead_id
+      ), written as (
+        -- each lead we emailed in the period (by user: each user who emailed them), and whether they wrote after that
+        select o.key, coalesce(i.at > o.at, false) as replied
+        from (select key, lead_id, min(created_at) as at from ok where direction = 'out' and lead_id is not null and created_at >= ${since} group by 1, 2) o
+        left join last_in i on i.lead_id = o.lead_id
+      ), replies as (
+        select key, count(*)::int as leads_emailed, count(*) filter (where replied)::int as leads_replied from written group by ${groups}
+      ), firsts as (
+        select distinct on (l.id) o.key, extract(epoch from o.created_at - l.created_at)::float8 as wait
+        from leads l join ok o on o.lead_id = l.id and o.direction = 'out' and o.created_at >= l.created_at
+        where l.created_at >= ${since} order by l.id, o.created_at
+      ), speed as (
+        select key, percentile_cont(0.5) within group (order by wait) as seconds_to_first from firsts group by ${groups}
+      )
+      select c.key as ${sql(`${by}_id`)}, c.sent, c.received, c.other_sent, c.other_received, c.tracked, c.opened,
+        coalesce(r.leads_emailed, 0) as leads_emailed, coalesce(r.leads_replied, 0) as leads_replied, s.seconds_to_first
+      from counts c left join replies r on r.key is not distinct from c.key
+      left join speed s on s.key is not distinct from c.key`;
   }
 
   /** Public view of the mailbox settings; passwords are never returned. */
