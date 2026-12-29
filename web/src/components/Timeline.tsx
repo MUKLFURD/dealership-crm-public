@@ -2,7 +2,7 @@ import { when, type Email, type LeadEvent, type Member } from '../api';
 import { statusLabel } from './StatusPill';
 import { clock, RESULTS, type CallResult } from '../phone/types';
 
-function describe(e: LeadEvent, members: Member[]): string {
+function describe(e: LeadEvent, members: Member[], events: LeadEvent[]): string {
   const name = (id: unknown) => members.find((m) => m.id === id)?.name ?? 'someone';
   switch (e.kind) {
     case 'inquiry': return `${e.body.note ?? 'Inquiry'}${e.body.source ? ` Source: ${e.body.source}.` : ''}`;
@@ -17,7 +17,10 @@ function describe(e: LeadEvent, members: Member[]): string {
     case 'email_scheduled': return `Email scheduled: ${e.body.subject ?? ''} (sends ${new Date(e.body.sendAt).toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })})`;
     case 'email_unscheduled': return `Scheduled email cancelled: ${e.body.subject ?? ''}`;
     case 'spam': return e.body.isSpam ? 'Marked as spam' : 'Not spam';
-    case 'email_opened': return 'Opened our email';
+    case 'email_opened': {
+      const subject = events.find((x) => x.kind === 'email_out' && x.body.emailId === e.body.emailId)?.body.subject;
+      return `Opened our email${subject ? `: ${subject}` : ''}`;
+    }
     case 'call': return `${e.body.direction === 'out' ? 'Call to them' : 'Call from them'}: ${RESULTS[e.body.result as CallResult]?.t ?? 'ended'}${e.body.seconds ? `, talked ${clock(e.body.seconds)}` : ''}`;
     case 'text_in': return `Text received: ${e.body.text || 'a file'}`;
     case 'text_out': return `Text sent: ${e.body.text || 'a file'}`;
@@ -36,7 +39,7 @@ export function EventList({ events, members }: { events: LeadEvent[]; members: M
         <div key={e.id} className={`ev ${e.kind}`}>
           <div className="dot" />
           <div style={{ flex: 1 }}>
-            <div style={{ whiteSpace: 'pre-wrap' }}>{describe(e, members)}</div>
+            <div style={{ whiteSpace: 'pre-wrap' }}>{describe(e, members, events)}</div>
             {e.kind === 'inquiry' && e.body.message && <div className="mail in" style={{ marginTop: 6 }}>{e.body.message}</div>}
             <div className="muted" style={{ fontSize: 12 }}>{when(e.created_at)}{byUser(e.user_id) ? ` · ${byUser(e.user_id)}` : ''}</div>
           </div>

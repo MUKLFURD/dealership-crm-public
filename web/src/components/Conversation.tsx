@@ -17,8 +17,17 @@ export const ICONS = {
   mailOpen: 'M3 10l9-6 9 6v10H3zM3 10l9 6 9-6',
   reply: 'M9 14L4 9l5-5M4 9h10a6 6 0 0 1 6 6v4',
   clock: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7v5l3 2',
+  eye: 'M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z',
   reload: 'M20 11a8 8 0 1 0-2.3 6.3M20 4v7h-7',
 };
+
+/** Grey until the customer opens the email, then green with the time. Nothing on emails that cannot tell us. */
+function OpenedEye({ email: m }: { email: Email }) {
+  if (m.direction !== 'out' || !(m.tracked || m.opened_at)) return null;
+  return m.opened_at
+    ? <span className="eye opened" title={`First opened ${new Date(m.opened_at).toLocaleString()}`}><Icon d={ICONS.eye} />Opened {when(m.opened_at)}</span>
+    : <span className="eye" role="img" aria-label="Not opened yet" title="Not opened yet"><Icon d={ICONS.eye} /></span>;
+}
 
 /** The conversation's subject: the first email's, without "Re:". */
 export const threadSubject = (emails: Email[]) => (emails[0]?.subject ?? '').replace(/^(\s*(re|fwd?|aw)\s*:\s*)+/i, '').trim() || '(no subject)';
@@ -113,7 +122,7 @@ export default function Conversation({ lead, emails, members, onChanged, compose
             </div>
             <div className="msg-meta" onClick={(e) => e.stopPropagation()}>
               <span>{when(m.created_at)}</span>
-              {m.opened_at && <span className="eye" title={`Opened ${when(m.opened_at)}`}>👁</span>}
+              <OpenedEye email={m} />
               {pics > 0 && <span title={m.attachments!.map((a) => a.filename).join(', ')}>📎 {pics}</span>}
               <button className="ib" title="Reply" aria-label="Reply" onClick={focusReply}><Icon d={ICONS.reply} /></button>
               <button className="ib" title="Delete this email" aria-label="Delete this email" onClick={() => deleteOne(m)}><Icon d={ICONS.trash} /></button>

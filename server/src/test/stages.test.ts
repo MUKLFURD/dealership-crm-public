@@ -203,6 +203,11 @@ describe('open tracking', () => {
     expect(src).toMatch(/^http:\/\/localhost:3000\/api\/o\/[A-Za-z0-9_-]+\.gif$/);
     expect(second.html ?? '').not.toContain('/api/o/'); // no tracking image after the first email
 
+    // the conversation tells an unopened email from one that is not tracked, and keeps the token to itself
+    const emails = async () => (await s.call(s.adminAuth, 'GET', `/api/leads/${lead.id}/emails`)).body.emails;
+    expect(await emails()).toMatchObject([{ subject: 'Hi', tracked: true, opened_at: null }, { subject: 'Again', tracked: false, opened_at: null }]);
+    expect((await emails())[0]).not.toHaveProperty('open_token');
+
     const path = new URL(src).pathname;
     const img = await s.app.inject({ method: 'GET', url: path });
     expect(img.statusCode).toBe(200);
@@ -211,6 +216,8 @@ describe('open tracking', () => {
     const detail = (await s.call(s.adminAuth, 'GET', `/api/leads/${lead.id}`)).body;
     expect(detail.lead.email_opened_at).toBeTruthy();
     expect(detail.timeline.filter((e: any) => e.kind === 'email_opened')).toHaveLength(1);
+    expect((await emails()).map((e: any) => !!e.opened_at)).toEqual([true, false]);
+    expect(detail.timeline.find((e: any) => e.kind === 'email_opened').body.emailId).toBe((await emails())[0].id);
     // unknown tokens still get the image and change nothing
     expect((await s.app.inject({ method: 'GET', url: '/api/o/notarealtoken123.gif' })).statusCode).toBe(200);
   });

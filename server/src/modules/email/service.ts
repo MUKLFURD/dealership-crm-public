@@ -32,6 +32,8 @@ export interface Email {
   message_id: string | null; in_reply_to: string | null; refs: string;
   from_addr: string; to_addrs: string; subject: string; text_body: string; html_body: string | null;
   sent_by: string | null; created_at: Date;
+  /** Set when the email carries the open-tracking image. */
+  open_token: string | null; opened_at: Date | null;
   attachments: { filename: string; size: number; photoId?: string }[];
 }
 
