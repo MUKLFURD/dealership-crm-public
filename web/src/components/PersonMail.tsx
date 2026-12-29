@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { api, get, type MailMessage, type MailThread } from '../api';
 import MailMessages from './MailMessages';
 import MailComposer from './MailComposer';
+import SavedDraftGate from './SavedDraftGate';
 
 /** The emails with someone who is not a lead: read, reply, star, archive, delete, or make them a lead. */
 export default function PersonMail({ projectId, thread, onChanged, onGone }: {
@@ -52,11 +53,15 @@ export default function PersonMail({ projectId, thread, onChanged, onGone }: {
         <button className="btn small danger" onClick={remove}>Delete</button>
       </div>
       {err && <div className="err">{err}</div>}
-      {data && last && (
+      {data && (
         <>
-          <MailMessages key={last.id} messages={data.messages} openLast />
-          {thread.addr.includes('@') && <MailComposer key={`c${last.id}`} projectId={projectId} to={thread.addr} subject={subject ? `Re: ${subject}` : ''}
-            replyToId={(lastIn ?? last).id} onSent={() => { load(); onChanged(); }} />}
+          {last && <MailMessages key={last.id} messages={data.messages} openLast />}
+          {thread.addr.includes('@') && (
+            <SavedDraftGate key={`c${last?.id}`} projectId={projectId} match={(d) => d.thread_addr === thread.addr.toLowerCase()}>
+              {(saved) => <MailComposer projectId={projectId} to={thread.addr} subject={subject ? `Re: ${subject}` : ''} saved={saved}
+                replyToId={(lastIn ?? last)?.id} onSent={() => { load(); onChanged(); }} />}
+            </SavedDraftGate>
+          )}
         </>
       )}
     </>

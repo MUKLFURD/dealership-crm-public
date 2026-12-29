@@ -23,6 +23,7 @@ import { inventoryRoutes } from './modules/inventory/routes.js';
 import { EmailService } from './modules/email/service.js';
 import { emailRoutes } from './modules/email/routes.js';
 import { MailService } from './modules/email/mail.js';
+import { SavedDraftsService } from './modules/email/saved-drafts.js';
 import { mailRoutes } from './modules/email/mail-routes.js';
 import { realTransport, type MailTransport } from './modules/email/transport.js';
 import { AiService } from './modules/ai/service.js';
@@ -169,7 +170,7 @@ export async function buildApp(deps: AppDeps): Promise<{ app: FastifyInstance; s
   inventoryRoutes(app, inventory, core);
   emailRoutes(app, email, core, leads, (projectId, ids) => inventory.attachments(projectId, ids),
     (projectId, sender, lead) => ai.signatureFor(projectId, sender, lead));
-  mailRoutes(app, mail, email, core, leads, (projectId, sender, lead) => ai.signatureFor(projectId, sender, lead));
+  mailRoutes(app, mail, new SavedDraftsService(sql), email, core, leads, (projectId, sender, lead) => ai.signatureFor(projectId, sender, lead));
   aiRoutes(app, ai, core, templates, leads);
   weatherRoutes(app, weather, core);
   assistantRoutes(app, assistant, core);

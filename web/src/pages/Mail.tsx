@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { api, ApiError, fullName, get, when, type Draft, type Email, type Lead, type LeadEvent, type MailMessage, type MailThread, type Member } from '../api';
+import { api, ApiError, fullName, get, when, type Draft, type Email, type Lead, type LeadEvent, type MailMessage, type MailThread, type Member, type SavedDraft } from '../api';
 import { useSession } from '../session';
 import { areaInfo, timeIn } from '../lib/areaCodes';
 import { useServerNow } from '../components/ClockStrip';
@@ -8,7 +8,9 @@ import EmailComposer from '../components/EmailComposer';
 import Conversation, { Icon, ICONS, OpenedEye } from '../components/Conversation';
 import MailMessages, { MailFiles } from '../components/MailMessages';
 import MailComposer from '../components/MailComposer';
-import { jobFor, useAiJobs } from '../lib/aiJobs';
+import SavedDraftGate from '../components/SavedDraftGate';
+import { clearAiJob, jobFor, useAiJobs } from '../lib/aiJobs';
+import { loadDrafts, removeDraft } from '../lib/savedDrafts';
 import { snippetOf } from '../lib/quoted';
 import PersonMail from '../components/PersonMail';
 import ListSplit, { useListSplit } from '../components/ListSplit';
@@ -25,8 +27,8 @@ const keyOf = (x: Item) => `${x.lead.id}:${x.lastIn?.id ?? ''}`;
 /** An email that has not loaded after this long gets an error and a Try again button. */
 const LOAD_MS = 20_000;
 
-type View = 'inbox' | 'replies' | 'sent' | 'starred' | 'archived';
-const VIEWS: [View, string][] = [['inbox', 'Inbox'], ['replies', 'Replies'], ['sent', 'Sent'], ['starred', 'Starred'], ['archived', 'Archived']];
+type View = 'inbox' | 'replies' | 'sent' | 'drafts' | 'starred' | 'archived';
+const VIEWS: [View, string][] = [['inbox', 'Inbox'], ['replies', 'Replies'], ['sent', 'Sent'], ['drafts', 'Drafts'], ['starred', 'Starred'], ['archived', 'Archived']];
 
 /** What the quick buttons on a row need to know. */
 type RowTarget = Pick<MailThread, 'lead_id' | 'addr' | 'name' | 'unread' | 'pinned' | 'archived'>;
@@ -61,6 +63,9 @@ export default function Mail() {
   const [more, setMore] = useState(false);
   const [open, setOpen] = useState<MailThread | 'new' | null>(null);
   const [extra, setExtra] = useState<{ messages: MailMessage[]; files: { email_id: string; id: string; files: { name: string; size: number }[] }[] } | null>(null);
+  /** The emails the user started and has not sent, and the one in the "New email" box (fresh: nothing written yet). */
+  const [drafts, setDrafts] = useState<SavedDraft[] | null>(null);
+  const [writing, setWriting] = useState({ id: '', fresh: true });
   const [checkingMail, setCheckingMail] = useState(false);
 
   const i = items && !open ? items.findIndex((x) => keyOf(x) === sel) : -1;
@@ -98,7 +103,7 @@ export default function Mail() {
 
   const seq = useRef(0);
   const loadThreads = useCallback(() => {
-    if (!projectId || view === 'replies') return;
+    if (!projectId || view === 'replies' || view === 'drafts') return;
     const n = ++seq.current;
     const p = new URLSearchParams({ view, limit: String(limit) });
     if (q) p.set('q', q);
@@ -107,6 +112,17 @@ export default function Mail() {
       .then((r) => { if (n === seq.current) { setThreads(r.threads); setMore(r.more); } }, (e) => setErr(e.message));
   }, [projectId, view, q, mine, limit]);
   useEffect(() => { loadThreads(); }, [loadThreads]);
+  const draftSeq = useRef(0);
+  useEffect(() => {
+    if (!projectId) return;
+    const load = () => {
+      const n = ++draftSeq.current;
+      loadDrafts(projectId).then((d) => { if (n === draftSeq.current) setDrafts(d); }, (e) => { if (n === draftSeq.current) setErr(e.message); });
+    };
+    load();
+    window.addEventListener('crm:drafts-changed', load);
+    return () => { draftSeq.current++; window.removeEventListener('crm:drafts-changed', load); };
+  }, [projectId]);
   useEffect(() => { const t = setTimeout(() => setQ(search.trim()), 300); return () => clearTimeout(t); }, [search]);
   // new mail shows by itself; the queue is left alone while one of its emails is open, so nothing moves under someone typing
   useEffect(() => {
@@ -163,6 +179,22 @@ export default function Mail() {
     // waiting for an answer or a first email: open it with the AI's draft
     const waiting = t.lead_id && items?.find((x) => x.lead.id === t.lead_id);
     if (waiting) openQueue(waiting); else { setSel(''); setErr(''); setOpen(t); }
+  };
+  const newEmail = (id?: string) => { setSel(''); setErr(''); setWriting({ id: id ?? crypto.randomUUID(), fresh: !id }); setOpen('new'); };
+  const isOpenDraft = (d: SavedDraft) => (d.lead_id ? d.lead_id === leadId : d.thread_addr ? thread?.key === d.thread_addr : open === 'new' && writing.id === d.id);
+  const openDraft = (d: SavedDraft) => {
+    if (isOpenDraft(d)) return;
+    if (!d.lead_id && !d.thread_addr) return newEmail(d.id);
+    // the conversation it belongs to; its reply box has the draft
+    openThread({ key: d.lead_id ?? d.thread_addr!, lead_id: d.lead_id, addr: d.thread_addr ?? '', name: d.name, subject: d.subject, snippet: '', direction: 'out',
+      last_at: d.updated_at, count: 0, has_files: false, tracked: false, opened_at: null, unread: false, starred: false, pinned: false, archived: false });
+  };
+  const deleteDraft = (d: SavedDraft) => {
+    if (!window.confirm('Delete this draft?')) return;
+    if (d.lead_id) clearAiJob(d.lead_id);
+    setDrafts((l) => l && l.filter((x) => x.id !== d.id));
+    removeDraft(projectId!, d.id).catch((e) => setErr(e.message));
+    if (isOpenDraft(d)) close();
   };
   const close = () => { setOpen(null); setSel(''); refresh(); };
 
@@ -225,7 +257,7 @@ export default function Mail() {
       <div style={{ fontWeight: 600 }}>{fullName(r.lead)}</div>
       <div className="muted" style={{ fontSize: 12 }}>{r.section === 'reply' ? r.lastIn?.subject : r.lead.vehicle_interest || r.draft?.subject}</div>
       <div className="muted" style={{ fontSize: 11 }}>
-        {aiState(r.lead.id, r) || (r.section === 'reply' ? (r.draft ? 'AI reply ready' : 'Needs a reply') : 'First email')} · {when(r.since)}
+        {aiState(r.lead.id, r) || (drafts?.some((d) => d.lead_id === r.lead.id) ? 'Your draft' : r.section === 'reply' ? (r.draft ? 'AI reply ready' : 'Needs a reply') : 'First email')} · {when(r.since)}
       </div>
     </button>
   );
@@ -257,11 +289,24 @@ export default function Mail() {
         <div className="ml"><span className="t">{t.starred && <span className="lead-flag star">★</span>}{t.pinned && <span className="mail-pin" title="Pinned"><Icon d={ICONS.pin} /></span>}{t.name}{t.count > 1 && <span className="muted"> {t.count}</span>}</span>
           <OpenedEye email={t} iconOnly />{t.has_files && <span className="d">📎</span>}<span className="d">{when(t.last_at)}</span></div>
         <div className="ml sub"><span className="t">{t.subject || '(no subject)'}</span>
+          {draftOf(t) && <span className="mail-tag draft-tag">Draft</span>}
           {(ai || w?.section === 'reply') && <span className="mail-tag">{ai || (w!.draft ? 'AI reply ready' : 'Needs a reply')}</span>}</div>
         <div className="ml snip"><span className="t">{t.direction === 'out' ? 'You: ' : ''}{snippetOf(t.snippet, t.subject)}</span></div>
       </button>{quick(t)}</div>
     );
   };
+  const draftOf = (t: MailThread) => drafts?.some((d) => (t.lead_id ? d.lead_id === t.lead_id : d.thread_addr === t.key));
+  const shownDrafts = (drafts ?? []).filter((d) => !q || [d.name, d.to_addrs, d.subject, d.snippet].some((x) => x.toLowerCase().includes(q.toLowerCase())));
+  const draftRow = (d: SavedDraft) => (
+    <div key={d.id} className="mail-row"><button className={`queue-item${isOpenDraft(d) ? ' on' : ''}`} onClick={() => openDraft(d)}>
+      <div className="ml"><span className="t">{d.name || '(no one yet)'}</span>
+        {d.files.length + d.uploads.length > 0 && <span className="d">📎</span>}<span className="d">{when(d.updated_at)}</span></div>
+      <div className="ml sub"><span className="t">{d.subject || '(no subject)'}</span></div>
+      <div className="ml snip"><span className="t">{d.snippet || '(empty)'}</span></div>
+    </button>
+      <div className="mail-quick"><button aria-label={`Delete draft: ${d.name || 'no one yet'}`} data-tip="Delete draft" onClick={() => deleteDraft(d)}><Icon d={ICONS.trash} /></button></div>
+    </div>
+  );
   const files = Object.fromEntries((extra?.files ?? []).map((f) => [f.email_id, <MailFiles key={f.id} id={f.id} files={f.files} />]));
 
   return (
@@ -278,7 +323,7 @@ export default function Mail() {
           title="Find new leads that have no first email in the queue and have the AI write one">
           {checking ? 'Checking…' : 'Check for missing first emails'}
         </button>
-        <button className="btn small primary" onClick={() => { setSel(''); setOpen('new'); setErr(''); }} disabled={!projectId}>New email</button>
+        <button className="btn small primary" onClick={() => newEmail()} disabled={!projectId}>New email</button>
       </div>
       <div className="mail-panes">
         <div className="mail-list">
@@ -292,7 +337,7 @@ export default function Mail() {
             <div className="mail-views">
               {VIEWS.map(([v, label]) => (
                 <button key={v} className={view === v ? 'on' : ''} onClick={() => { if (v !== view) { setView(v); setThreads(null); setLimit(50); } }}>
-                  {label}{v === 'replies' && replies.length > 0 ? ` ${replies.length}` : ''}
+                  {label}{v === 'replies' && replies.length > 0 ? ` ${replies.length}` : ''}{v === 'drafts' && drafts?.length ? ` ${drafts.length}` : ''}
                 </button>
               ))}
               <button className={`mail-reload${checkingMail ? ' busy' : ''}`} onClick={checkMail} disabled={checkingMail || !projectId}
@@ -302,7 +347,9 @@ export default function Mail() {
             </div>
           </div>
           <div className="mail-rows">
-            {view === 'replies' ? (replies.length ? replies.map(replyRow) : <div className="empty">No one is waiting for a reply.</div>) : (
+            {view === 'replies' ? (replies.length ? replies.map(replyRow) : <div className="empty">No one is waiting for a reply.</div>) : view === 'drafts' ? (
+              shownDrafts.length ? shownDrafts.map(draftRow) : drafts && <div className="empty">{q ? 'Nothing found.' : 'No drafts. An email you start and do not send is saved here.'}</div>
+            ) : (
               <>
                 {threads?.map(row)}
                 {threads?.length === 0 && <div className="empty">{q ? 'Nothing found.' : 'No emails here.'}</div>}
@@ -316,7 +363,9 @@ export default function Mail() {
           {open === 'new' && projectId ? (
             <>
               <h2 style={{ margin: 0 }}>New email</h2>
-              <MailComposer projectId={projectId} onSent={() => { setView('sent'); setLimit(50); close(); }} />
+              <SavedDraftGate key={writing.id} projectId={projectId} match={(d) => d.id === writing.id} skip={writing.fresh}>
+                {(saved) => <MailComposer projectId={projectId} saved={saved} draftId={writing.id} onDiscard={close} onSent={() => { if (view !== 'sent') setThreads(null); setView('sent'); setLimit(50); close(); }} />}
+              </SavedDraftGate>
             </>
           ) : thread && !thread.lead_id && projectId ? (
             <PersonMail key={thread.key} projectId={projectId} thread={thread} onChanged={loadThreads} onGone={close} />
