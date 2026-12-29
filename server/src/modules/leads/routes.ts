@@ -89,7 +89,7 @@ export function leadsRoutes(app: FastifyInstance, leads: LeadsService, core: Cor
     const body = parse(z.object({
       first_name: z.string().max(100).optional(), last_name: z.string().max(100).optional(),
       email: z.string().max(200).nullable().optional(), phone: z.string().max(30).nullable().optional(),
-      status: statusEnum.optional(), assigned_to: z.uuid().nullable().optional(),
+      status: statusEnum.optional(), lost_reason: z.string().max(500).optional(), assigned_to: z.uuid().nullable().optional(),
       vehicle_interest: z.string().max(300).optional(), is_spam: z.boolean().optional(),
       pickup_date: dateStr.nullable().optional(), delivery_date: dateStr.nullable().optional(),
       answered_phone: z.boolean().optional(), postal_code: z.string().max(20).optional(),

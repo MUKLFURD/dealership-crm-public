@@ -53,6 +53,19 @@ describe('notes typed in the leads list', () => {
     expect(again.body.lead.day2_note_at).toBe(dated.day2_note_at); // unchanged text keeps its date
   });
 
+  it('asks why before a lead is marked as lost, and keeps the answer as a comment', async () => {
+    const { lead } = await projectWithLead('Why lost', 'why@x.com');
+    const patch = (body: object) => s.call(s.adminAuth, 'PATCH', `/api/leads/${lead.id}`, body);
+    const read = async () => (await s.call(s.adminAuth, 'GET', `/api/leads/${lead.id}`)).body;
+    for (const body of [{ status: 'lost' }, { status: 'lost', lost_reason: '  ' }]) expect((await patch(body)).status).toBe(400);
+    expect((await read()).lead.status).toBe(lead.status);
+    expect((await patch({ status: 'lost', lost_reason: ' Bought from another dealer ' })).body.lead.status).toBe('lost');
+    // a lead that is already lost isn't asked again
+    expect((await patch({ status: 'lost', first_name: 'Ann' })).status).toBe(200);
+    const notes = (await read()).timeline.filter((e: any) => e.kind === 'note');
+    expect(notes.map((e: any) => e.body.text)).toEqual(["Why it's lost: Bought from another dealer"]);
+  });
+
   it('lists only leads still in work when asked, and lets the name be changed', async () => {
     const { p, lead } = await projectWithLead('One', 'a@x.com');
     await s.app.inject({ method: 'POST', url: `/api/intake/${p.intake_token}`, payload: { email: 'b@x.com', first_name: 'Bo' } });
@@ -61,7 +74,7 @@ describe('notes typed in the leads list', () => {
     const all = (await s.call(s.adminAuth, 'GET', `/api/leads?projectId=${p.id}`)).body.leads;
     const byEmail = (e: string) => all.find((l: any) => l.email === e).id;
     await s.call(s.adminAuth, 'PATCH', `/api/leads/${byEmail('b@x.com')}`, { status: 'sold' });
-    await s.call(s.adminAuth, 'PATCH', `/api/leads/${byEmail('c@x.com')}`, { status: 'lost' });
+    await s.call(s.adminAuth, 'PATCH', `/api/leads/${byEmail('c@x.com')}`, { status: 'lost', lost_reason: 'Bought elsewhere' });
     // In work: everything but lost, in a fixed order (newest lead first) that edits don't change
     const open = (await s.call(s.adminAuth, 'GET', `/api/leads?projectId=${p.id}&open=true&order=created`)).body;
     expect(open.leads.map((l: any) => l.email)).toEqual(['b@x.com', 'a@x.com']);

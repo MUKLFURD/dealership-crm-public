@@ -119,7 +119,7 @@ describe('intake and leads', () => {
     const send = (payload: object) => s.app.inject({ method: 'POST', url: `/api/intake/${p.intake_token}`, payload });
     const lost = (await send({ name: 'L', email: 'l@x.com' })).json().leadId;
     const sold = (await send({ name: 'S', email: 's@x.com' })).json().leadId;
-    await s.call(s.adminAuth, 'PATCH', `/api/leads/${lost}`, { status: 'lost' });
+    await s.call(s.adminAuth, 'PATCH', `/api/leads/${lost}`, { status: 'lost', lost_reason: 'Bought elsewhere' });
     await s.call(s.adminAuth, 'PATCH', `/api/leads/${sold}`, { status: 'sold' });
     await send({ email: 'l@x.com' });
     await send({ email: 's@x.com' });
@@ -494,7 +494,7 @@ describe('AI email drafts (gate 1)', () => {
     expect(await queue()).toEqual(['bob:first', 'cat:first', 'maria:first']);
     // typed by hand instead of using the draft, then a follow-up planned
     await s.call(s.adminAuth, 'POST', `/api/leads/${maria}/emails`, { subject: 'Hello', text: 'Hi Maria' });
-    await s.call(s.adminAuth, 'PATCH', `/api/leads/${bob}`, { status: 'lost' });
+    await s.call(s.adminAuth, 'PATCH', `/api/leads/${bob}`, { status: 'lost', lost_reason: 'Bought elsewhere' });
     expect(await queue()).toEqual(['cat:first']);
     const at = new Date(Date.now() + 86400_000).toISOString();
     await s.call(s.adminAuth, 'POST', `/api/leads/${maria}/scheduled`, { subject: 'Still interested?', text: 'Hi', sendAt: at });

@@ -630,3 +630,10 @@ input.tick { width: 18px; height: 18px; margin: 0; flex: none; }
 .sl-list { border: 1px solid var(--line); border-radius: 10px; } .sl-list > * { padding: 12px 14px; border-bottom: 1px solid #f0f1f3; } .sl-list > :last-child { border-bottom: 0; }
 .sl-row { display: flex; gap: 12px; align-items: center; } .sl-row input { width: 18px; height: 18px; flex: none; } .sl-name { flex: 1; min-width: 0; overflow-wrap: anywhere; } .sl-name .muted, .sl-name .err { font-size: 13px; }
 .sl-edit { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
+
+/* Popup window over the page (native dialog). */
+.popup { width: min(440px, calc(100vw - 32px)); padding: 20px; border: 1px solid var(--line); border-radius: 12px; color: var(--text); box-shadow: 0 20px 50px rgba(17, 24, 39, .25); }
+.popup::backdrop { background: rgba(17, 24, 39, .4); }
+.popup form { display: flex; flex-direction: column; gap: 12px; }
+.popup h2 { margin: 0; font-size: 18px; }
+.popup-foot { justify-content: flex-end; }
