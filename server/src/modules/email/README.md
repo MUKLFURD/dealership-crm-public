@@ -20,6 +20,12 @@ Mail page (`mail.ts`, `mail-routes.ts`): a copy of the project's Inbox and Sent 
 - Files are not stored. `GET /api/mail/:id/files/:n` fetches one from the mailbox, always as a download.
 - `POST /api/projects/:id/mail` writes to anyone. To a lead it goes through `sendToLead()`, like any other email to them.
 
+Drafts (`saved-drafts.ts`, `web/src/lib/savedDrafts.ts`): an email someone starts is saved in `mail_drafts` while they type, and listed under
+Drafts on the Mail page, for that user only. The browser picks the id, so saving is a plain `PUT /api/projects/:id/mail/drafts/:draftId`.
+A conversation has one draft per user. Files on an email to someone who is not a lead are kept with the draft (`mail_draft_files`) and
+sent from there. The draft goes away when the email is sent, scheduled or discarded. Drafts are not copied to the mailbox.
+AI drafts are separate (`ai_drafts`); one that the user changes, or asks the AI for, is saved here too.
+
 "Send queue" below is the New leads and Replies part of the Mail page.
 
 Open tracking: every email to a lead also gets an HTML part with a 1x1 image at `/api/o/<token>.gif` (public).

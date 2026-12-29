@@ -160,6 +160,47 @@ describe('mail', () => {
     expect(s.transport.sent).toHaveLength(2);
   });
 
+  it('keeps emails someone started: only theirs, one per conversation, files included, gone once sent', async () => {
+    const id = await lead('maria@x.com');
+    const url = `/api/projects/${p.id}/mail/drafts`;
+    const uid = (n: number) => `00000000-0000-4000-8000-00000000000${n}`;
+    const put = (n: number, b: object, auth = s.adminAuth) => s.call(auth, 'PUT', `${url}/${uid(n)}`, b);
+    const mine = async (auth = s.adminAuth) => (await s.call(auth, 'GET', url)).body.drafts as any[];
+    const multipart = (parts: string) => ({ payload: `--xxB\r\n${parts}\r\n--xxB--\r\n`, headers: { ...s.adminAuth, 'content-type': 'multipart/form-data; boundary=xxB' } });
+
+    expect((await put(1, { to: 'bank@', subject: '', html: '<b>Half</b> an email<script>x()</script>' })).status).toBe(200);
+    await put(2, { leadId: id, html: 'Hi Maria' });
+    await put(3, { leadId: id, html: 'Hi Maria, again' }); // the same reply box in another tab
+    await put(4, { threadAddr: 'Vendor@parts.com', to: 'vendor@parts.com', subject: 'Re: Parts', html: 'Ok' });
+    await put(1, { to: 'bank@lender.com', subject: 'Rates', html: '<b>Half</b> an email<script>x()</script>' });
+    expect((await mine()).map((d) => [d.id, d.name, d.snippet])).toEqual([
+      [uid(1), 'bank@lender.com', 'Half an email'], [uid(4), 'vendor@parts.com', 'Ok'], [uid(3), 'Maria Lopez', 'Hi Maria, again']]);
+    expect((await mine())[0].html).toBe('<b>Half</b> an email');
+
+    // a colleague in the same project neither sees nor changes them
+    await s.call(s.adminAuth, 'POST', '/api/users', { email: 'in@test.com', name: 'In', password: 'user-password-1', role: 'user', projectIds: [p.id] });
+    const other = await s.login('in@test.com', 'user-password-1');
+    expect(await mine(other)).toEqual([]);
+    expect((await put(1, { html: 'mine now' }, other)).status).toBe(404);
+    await s.call(other, 'DELETE', `${url}/${uid(1)}`);
+    expect(await mine()).toHaveLength(3);
+
+    // files are kept with it, and go out with it
+    const up = await s.app.inject({ method: 'POST', url: `${url}/${uid(1)}/files`,
+      ...multipart('Content-Disposition: form-data; name="file"; filename="deal.pdf"\r\nContent-Type: application/pdf\r\n\r\nPDF') });
+    expect(up.json().files).toMatchObject([{ name: 'deal.pdf', size: 3 }]);
+    const send = (fileIds: string) => s.app.inject({ method: 'POST', url: `/api/projects/${p.id}/mail`, ...multipart(
+      Object.entries({ to: 'bank@lender.com', subject: 'Rates', html: 'Done', draftId: uid(1), fileIds })
+        .map(([k, v]) => `Content-Disposition: form-data; name="${k}"\r\n\r\n${v}`).join('\r\n--xxB\r\n')) });
+    // a file that is missing stops the email instead of going out without it
+    expect((await send(uid(9))).statusCode).toBe(400);
+    expect(s.transport.sent).toHaveLength(0);
+    expect((await send((await mine())[0].files[0].id)).statusCode).toBe(200);
+    expect(s.transport.sent[0].attachments!.map((a) => [a.filename, a.content.toString()])).toEqual([['deal.pdf', 'PDF']]);
+    expect((await mine()).map((d) => d.id)).toEqual([uid(4), uid(3)]);
+    expect((await s.call(s.adminAuth, 'DELETE', `${url}/${uid(1)}`)).status).toBe(200); // already gone
+  });
+
   it('people outside the project cannot read or send its mail', async () => {
     s.transport.folders.inbox = [msg(1, 'bank@lender.com', own, 'Rates', { files: [{ name: 'a.pdf', size: 1 }] })];
     await s.services.mail.sync(p.id);
@@ -168,6 +209,7 @@ describe('mail', () => {
     const auth = await s.login('out@test.com', 'user-password-1');
     for (const [m, u, b] of [['GET', `/api/projects/${p.id}/mail`], ['GET', `/api/projects/${p.id}/mail/thread?addr=bank@lender.com`],
       ['PATCH', `/api/projects/${p.id}/mail/thread`, { addr: 'bank@lender.com', starred: true }], ['DELETE', `/api/projects/${p.id}/mail/thread?addr=bank@lender.com`],
+      ['GET', `/api/projects/${p.id}/mail/drafts`], ['PUT', `/api/projects/${p.id}/mail/drafts/${mid}`, {}],
       ['POST', `/api/projects/${p.id}/mail/check`], ['POST', `/api/projects/${p.id}/mail`]] as const) {
       expect((await s.call(auth, m, u, b)).status, `${m} ${u}`).toBe(403);
     }

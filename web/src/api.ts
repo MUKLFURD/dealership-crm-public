@@ -11,9 +11,10 @@ let shownWorkspace: string | null = null;
 export const setShownWorkspace = (id: string | null) => { shownWorkspace = id; };
 export const workspaceHeader = (): Record<string, string> => (shownWorkspace ? { 'x-workspace': shownWorkspace } : {});
 
-export async function api<T = any>(method: string, url: string, body?: unknown, /** Give up after this many ms. */ timeout?: number): Promise<T> {
+export async function api<T = any>(method: string, url: string, body?: unknown, /** Give up after this many ms. */ timeout?: number,
+  /** Finish the request even if the page is closed. */ keepalive = false): Promise<T> {
   const res = await fetch(url, {
-    method,
+    method, keepalive,
     signal: timeout ? AbortSignal.timeout(timeout) : undefined,
     credentials: 'same-origin',
     headers: { ...workspaceHeader(), ...(body !== undefined ? { 'content-type': 'application/json' } : {}) },
@@ -92,6 +93,12 @@ export interface Draft {
   photo_ids: string[]; prompt?: string;
   /** The body with its bold, headings and lists, for the editor. */
   body_html: string;
+}
+/** An email the user started and has not sent. The AI's own drafts are Draft. */
+export interface SavedDraft {
+  id: string; lead_id: string | null; thread_addr: string | null; ai_draft_id: string | null;
+  name: string; to_addrs: string; subject: string; html: string; snippet: string; photo_ids: string[];
+  uploads: { id: string; file_name: string; size_bytes: number }[]; files: { id: string; name: string; size: number }[]; updated_at: string;
 }
 export interface ScheduledEmail {
   id: string; subject: string; text_body: string; html_body: string | null; send_at: string;

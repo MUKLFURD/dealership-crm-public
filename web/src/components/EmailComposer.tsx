@@ -1,7 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { loadVariables } from './VariableHelp';
-import { workspaceHeader, api, get, type Draft, type Lead } from '../api';
+import { workspaceHeader, api, get, type Draft, type Lead, type SavedDraft } from '../api';
 import { clearAiJob, jobFor, keepEmail, markSeen, startAiJob, useAiJobs, type EditorEmail, type Upload } from '../lib/aiJobs';
+import { useDraftSaving } from '../lib/savedDrafts';
+import SavedDraftGate, { DraftStatus } from './SavedDraftGate';
 import { thumbUrl, photoUrl } from './CarPhotos';
 
 interface TemplateRef { id: string; name: string }
@@ -20,9 +22,15 @@ const SIZES = [{ v: '2', label: 'Small' }, { v: '3', label: 'Normal' }, { v: '4'
  * car's photos when the wrong car was picked), pictures from the computer
  * (paper clip), Send and Discard. The signature is not shown; the server adds it when sending.
  * The AI goes on when the user leaves this email; opening it again shows its version (lib/aiJobs.ts).
+ * What the user writes is saved as they type (Mail > Drafts) and is here again when they come back.
  * Nothing is sent until the user clicks Send.
  */
-export default function EmailComposer({ lead, draft, replyTo, sendLabel = 'Send', lockSubject = false, initial, onSent, onDiscard, onDraft, onScheduled }: {
+export default function EmailComposer(p: ComposerProps) {
+  // a cancelled scheduled email takes the place of a saved draft
+  return <SavedDraftGate projectId={p.lead.project_id} match={(d) => d.lead_id === p.lead.id} skip={!!p.initial}>{(saved) => <Editor {...p} saved={saved} />}</SavedDraftGate>;
+}
+
+interface ComposerProps {
   lead: Lead;
   /** The AI draft being edited, or null for an email typed from scratch. */
   draft: Draft | null;
@@ -39,22 +47,26 @@ export default function EmailComposer({ lead, draft, replyTo, sendLabel = 'Send'
   onDiscard?: () => void;
   /** The AI wrote a new version (a new draft). */
   onDraft?: (d: Draft) => void;
-}) {
+}
+
+function Editor({ lead, draft, replyTo, sendLabel = 'Send', lockSubject = false, initial, saved, onSent, onDiscard, onDraft, onScheduled }: ComposerProps & { saved: SavedDraft | null }) {
   const reSubject = replyTo ? (/^re:/i.test(replyTo.subject) ? replyTo.subject : `Re: ${replyTo.subject}`) : '';
   const jobs = useAiJobs();
   // an AI change to this email that was started before the user went to another one
   const [start] = useState(() => (initial ? null : jobFor(jobs, lead.id, replyTo?.id ?? null, draft)));
   /** The AI change this editor shows. */
   const jobId = useRef<number | null>(start?.id ?? null);
-  const [draftId, setDraftId] = useState<string | null>(start ? start.email.draftId : draft?.status === 'ready' ? draft.id : null);
+  const [draftId, setDraftId] = useState<string | null>(start ? start.email.draftId
+    // the AI draft it was started from may be used up or replaced by now
+    : saved && saved.ai_draft_id !== draft?.id ? null : draft?.status === 'ready' ? draft.id : null);
   const locked = lockSubject && !!replyTo;
-  const [subjectState, setSubjectState] = useState(start?.email.subject ?? (initial?.subject || draft?.subject || reSubject));
+  const [subjectState, setSubjectState] = useState(start?.email.subject ?? (initial?.subject || saved?.subject || draft?.subject || reSubject));
   const subject = locked ? reSubject : subjectState;
   const setSubject = (v: string) => { if (!locked) setSubjectState(v); };
   const [schedOpen, setSchedOpen] = useState(false);
   const [schedAt, setSchedAt] = useState('');
-  const [photoIds, setPhotoIds] = useState<string[]>(start?.email.photoIds ?? draft?.photo_ids ?? []);
-  const [uploads, setUploads] = useState<Upload[]>(start?.email.uploads ?? []);
+  const [photoIds, setPhotoIds] = useState<string[]>(start?.email.photoIds ?? saved?.photo_ids ?? draft?.photo_ids ?? []);
+  const [uploads, setUploads] = useState<Upload[]>(start?.email.uploads ?? saved?.uploads ?? []);
   const [showAttach, setShowAttach] = useState(false);
   const [photoSets, setPhotoSets] = useState<PhotoSet[]>([]);
   const [templates, setTemplates] = useState<TemplateRef[]>([]);
@@ -66,10 +78,17 @@ export default function EmailComposer({ lead, draft, replyTo, sendLabel = 'Send'
   const ed = useRef<HTMLDivElement>(null);
   const range = useRef<Range | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
+  // keeps what the user writes (an AI draft nobody changed is not theirs, and is on the lead already)
+  const saving = useDraftSaving(lead.project_id, start?.saved.id ?? saved?.id ?? null, !!saved, () => {
+    if (!(ed.current?.innerText ?? '').trim() && !uploads.length) return null;
+    return { leadId: lead.id, aiDraftId: draftId, subject, html: ed.current?.innerHTML ?? '', photoIds, uploads };
+  });
+  const { touch } = saving;
 
   useEffect(() => {
-    if (ed.current) ed.current.innerHTML = initial?.html ?? start?.email.html ?? draft?.body_html ?? '';
-    if (initial || start || draft) setText(ed.current?.innerText ?? '');
+    if (ed.current) ed.current.innerHTML = initial?.html ?? start?.email.html ?? saved?.html ?? draft?.body_html ?? '';
+    if (initial || start || saved || draft) setText(ed.current?.innerText ?? '');
+    if (initial) touch(); // it is no longer scheduled: keep it
     document.execCommand('defaultParagraphSeparator', false, 'div');
   }, []);
   useEffect(() => {
@@ -79,7 +98,7 @@ export default function EmailComposer({ lead, draft, replyTo, sendLabel = 'Send'
       setPhotoSets(r.photo_sets ?? []);
       // a first email typed by hand starts with the car's photos too
       // (also an older first-email draft that was written before its car had photos)
-      const firstEmail = !replyTo && !start && (!draft || (draft.kind === 'first' && !draft.photo_ids?.length));
+      const firstEmail = !replyTo && !start && !saved && (!draft || (draft.kind === 'first' && !draft.photo_ids?.length));
       if (firstEmail && r.first_photo_ids?.length) setPhotoIds((cur) => (cur.length ? cur : r.first_photo_ids));
     }).catch(() => {});
   }, [lead.id, lead.project_id]);
@@ -127,7 +146,7 @@ export default function EmailComposer({ lead, draft, replyTo, sendLabel = 'Send'
       current: current ? { subject, body: current, html } : undefined,
       // keep the pictures on this email (and tell the AI which car they show)
       photoIds: draftId || current || photoIds.length ? photoIds : undefined,
-    }).id;
+    }, { projectId: lead.project_id, id: saving.id.current }).id;
   };
   const job = jobs.get(lead.id);
   useEffect(() => {
@@ -166,7 +185,7 @@ export default function EmailComposer({ lead, draft, replyTo, sendLabel = 'Send'
       const res = await fetch(`/api/leads/${lead.id}/uploads`, { method: 'POST', body: form, credentials: 'same-origin', headers: workspaceHeader() });
       const data = await res.json().catch(() => null);
       if (!res.ok) throw new Error(data?.error ?? 'Upload failed');
-      setUploads((u) => [...u, ...data.uploads]);
+      setUploads((u) => [...u, ...data.uploads]); touch();
     } catch (e) { setErr((e as Error).message); } finally { setBusy(''); if (fileInput.current) fileInput.current.value = ''; }
   };
 
@@ -180,7 +199,7 @@ export default function EmailComposer({ lead, draft, replyTo, sendLabel = 'Send'
       const uploadIds = uploads.map((u) => u.id);
       if (draftId) await api('POST', `/api/drafts/${draftId}/send`, { subject, html, photoIds, uploadIds });
       else await api('POST', `/api/leads/${lead.id}/emails`, { subject, html, photoIds, uploadIds, replyToEmailId: replyTo?.id ?? null });
-      clearAiJob(lead.id);
+      clearAiJob(lead.id); saving.remove();
       onSent();
     } catch (e) { setErr((e as Error).message); setBusy(''); }
   };
@@ -196,7 +215,7 @@ export default function EmailComposer({ lead, draft, replyTo, sendLabel = 'Send'
     try {
       await api('POST', `/api/leads/${lead.id}/scheduled`, { subject, html, photoIds, uploadIds: uploads.map((u) => u.id),
         replyToEmailId: replyTo?.id ?? null, draftId, sendAt: at.toISOString() });
-      clearAiJob(lead.id);
+      clearAiJob(lead.id); saving.remove();
       onScheduled?.();
     } catch (e) { setErr((e as Error).message); setBusy(''); }
   };
@@ -205,7 +224,7 @@ export default function EmailComposer({ lead, draft, replyTo, sendLabel = 'Send'
   // Swap the car photos on this email for another car's (or none). Pictures from the computer stay.
   const pickCar = (carId: string) => {
     const ids = photoSets.find((x) => x.car_id === carId)?.photo_ids ?? [];
-    setPhotoIds(ids);
+    setPhotoIds(ids); touch();
     if (ids.length) setShowAttach(true);
     if (draftId) api('PATCH', `/api/drafts/${draftId}`, { photo_ids: ids }).catch(() => {});
   };
@@ -214,7 +233,7 @@ export default function EmailComposer({ lead, draft, replyTo, sendLabel = 'Send'
 
   const discard = async () => {
     if (draftId) await api('DELETE', `/api/drafts/${draftId}`).catch(() => {});
-    clearAiJob(lead.id); jobId.current = null;
+    clearAiJob(lead.id); saving.remove(); jobId.current = null;
     setDraftId(null); setHtml(''); setPhotoIds([]); setUploads([]); setSubjectState(reSubject);
     onDiscard?.();
   };
@@ -235,7 +254,7 @@ export default function EmailComposer({ lead, draft, replyTo, sendLabel = 'Send'
   const uploadThumbs = uploads.map((u) => (
     <div key={u.id} className="photo" title={u.file_name}>
       <a href={`/api/uploads/${u.id}`} target="_blank" rel="noreferrer"><img src={`/api/uploads/${u.id}`} alt={u.file_name} /></a>
-      <button className="photo-x" onClick={() => setUploads((x) => x.filter((y) => y.id !== u.id))} aria-label="Remove picture" title="Remove from this email">×</button>
+      <button className="photo-x" onClick={() => { setUploads((x) => x.filter((y) => y.id !== u.id)); touch(); }} aria-label="Remove picture" title="Remove from this email">×</button>
     </div>
   ));
 
@@ -243,7 +262,7 @@ export default function EmailComposer({ lead, draft, replyTo, sendLabel = 'Send'
     <div className="composer">
       {locked
         ? <div className="subject-locked" title="Replies keep the conversation's subject"><span className="muted">Subject</span> {subject}</div>
-        : <label className="f">Subject<input value={subject} onChange={(e) => setSubject(e.target.value)} placeholder="Subject" /></label>}
+        : <label className="f">Subject<input value={subject} onChange={(e) => { setSubject(e.target.value); touch(); }} placeholder="Subject" /></label>}
       <div className="editor-wrap">
         <div className="toolbar">
           {tb(<b>B</b>, 'Bold', () => cmd('bold'))}
@@ -268,7 +287,7 @@ export default function EmailComposer({ lead, draft, replyTo, sendLabel = 'Send'
           </select>
         </div>
         <div ref={ed} className="editor" contentEditable suppressContentEditableWarning
-          onKeyUp={keep} onMouseUp={keep} onInput={keep} onBlur={keep} data-placeholder="Write your email, or ask the AI below" />
+          onKeyUp={keep} onMouseUp={keep} onInput={() => { keep(); touch(); }} onBlur={keep} data-placeholder="Write your email, or ask the AI below" />
       </div>
       {leftovers.length > 0 && <div className="err">Still has {leftovers.map((x) => `[${x}]`).join(', ')}. Fill it in or rewrite that part before sending.</div>}
 
@@ -308,7 +327,7 @@ export default function EmailComposer({ lead, draft, replyTo, sendLabel = 'Send'
               {photoIds.map((id) => (
                 <div key={id} className="photo" title="Car photo">
                   <a href={photoUrl(id)} target="_blank" rel="noreferrer"><img src={thumbUrl(id)} alt="Car photo" /></a>
-                  <button className="photo-x" onClick={() => setPhotoIds((x) => x.filter((y) => y !== id))} aria-label="Remove photo" title="Remove from this email">×</button>
+                  <button className="photo-x" onClick={() => { setPhotoIds((x) => x.filter((y) => y !== id)); touch(); }} aria-label="Remove photo" title="Remove from this email">×</button>
                 </div>
               ))}
               {uploadThumbs}
@@ -344,7 +363,8 @@ export default function EmailComposer({ lead, draft, replyTo, sendLabel = 'Send'
             )}
           </div>
         ) : <button className="btn primary" onClick={send} disabled={!!busy} title="Ctrl+Enter">{busy === 'send' ? 'Sending…' : sendLabel}</button>}
-        {(draftId || hasText) && <button className="btn danger" onClick={discard} disabled={!!busy}>{draftId ? 'Discard draft' : 'Clear'}</button>}
+        {(draftId || hasText) && <button className="btn danger" onClick={discard} disabled={!!busy}>{draftId || saving.status ? 'Discard draft' : 'Clear'}</button>}
+        <DraftStatus status={saving.status} />
       </div>
     </div>
   );

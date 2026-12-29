@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import { api, ApiError, get, type Draft } from '../api';
+import { saveDraft } from './savedDrafts';
 
 /**
  * "Write / Change with AI" requests. They are kept here, outside the email editor, so one goes on when the user opens
@@ -24,6 +25,8 @@ export interface AiJob {
   /** The AI's new draft, once it is ready. */
   draft: Draft | null;
   error: string;
+  /** Where the email is saved (Mail > Drafts), so the AI's version is there too once it is ready. */
+  saved: { projectId: string; id: string };
   /** The user has had the result in front of them. */
   seen: boolean;
 }
@@ -72,12 +75,16 @@ async function written(leadId: string, request: Record<string, unknown>): Promis
 }
 
 /** Asks the AI for a new version of this email. Returns at once; the result arrives in the job. */
-export function startAiJob(leadId: string, replyToId: string | null, email: EditorEmail, request: Record<string, unknown>): AiJob {
-  const job: AiJob = { id: ++lastId, leadId, replyToId, status: 'writing', email, draft: null, error: '', seen: false };
+export function startAiJob(leadId: string, replyToId: string | null, email: EditorEmail, request: Record<string, unknown>, saved: AiJob['saved']): AiJob {
+  const job: AiJob = { id: ++lastId, leadId, replyToId, status: 'writing', email, draft: null, error: '', saved, seen: false };
   set(leadId, job);
   written(leadId, request).then((draft) => {
     patch(job, (j) => ({ status: 'ready', draft, email: { ...j.email, subject: draft.subject, html: draft.body_html, draftId: draft.id,
       photoIds: request.photoIds ? j.email.photoIds : draft.photo_ids, instructions: '' } }));
+    const now = jobs.get(leadId);
+    if (now?.id !== job.id) return; // sent or discarded meanwhile
+    const { subject, html, photoIds, uploads, draftId } = now.email;
+    saveDraft(saved.projectId, saved.id, { leadId, aiDraftId: draftId, subject, html, photoIds, uploads }).catch(() => {}); // it is an AI draft on the lead anyway
   }).catch((e) => patch(job, () => ({ status: 'failed', error: (e as Error).message })));
   return job;
 }
