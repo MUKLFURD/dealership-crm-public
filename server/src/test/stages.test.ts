@@ -36,9 +36,9 @@ describe('stages, sold dates and phone', () => {
 });
 
 describe('notes typed in the leads list', () => {
-  it('saves the comment and the three follow-up day notes, and lists them', async () => {
+  it('saves the comment and the five follow-up day notes, and lists them', async () => {
     const { p, lead } = await projectWithLead();
-    expect(lead).toMatchObject({ comment: '', day1_note: '', day2_note: '', day3_note: '' });
+    expect(lead).toMatchObject({ comment: '', day1_note: '', day2_note: '', day3_note: '', day4_note: '', day5_note: '' });
     const r = await s.call(s.adminAuth, 'PATCH', `/api/leads/${lead.id}`, { comment: 'Trade-in Civic', day1_note: 'Left VM' });
     expect(r.body.lead).toMatchObject({ comment: 'Trade-in Civic', day1_note: 'Left VM', day2_note: '' });
     await s.call(s.adminAuth, 'PATCH', `/api/leads/${lead.id}`, { day2_note: 'Texted', day1_note: '' });
@@ -51,6 +51,10 @@ describe('notes typed in the leads list', () => {
     expect(dated.day3_note_at).toBeNull(); // never written
     const again = await s.call(s.adminAuth, 'PATCH', `/api/leads/${lead.id}`, { day2_note: 'Texted', comment: 'x' });
     expect(again.body.lead.day2_note_at).toBe(dated.day2_note_at); // unchanged text keeps its date
+    await s.call(s.adminAuth, 'PATCH', `/api/leads/${lead.id}`, { day4_note: 'Called again', day5_note: 'Sent offer' });
+    const later = (await s.call(s.adminAuth, 'PATCH', `/api/leads/${lead.id}`, { day5_note: '' })).body.lead;
+    expect(later).toMatchObject({ day2_note: 'Texted', day4_note: 'Called again', day5_note: '', day5_note_at: null });
+    expect(later.day4_note_at).toBeTruthy();
   });
 
   it('lists only leads still in work when asked, and lets the name be changed', async () => {
