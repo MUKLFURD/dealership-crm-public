@@ -217,7 +217,7 @@ describe('AI email drafts (gate 1)', () => {
     expect((await s.sql`select edited from ai_drafts where id = ${next.id}`)[0].edited).toBe(false);
   });
 
-  it('send queue: ready drafts across leads, oldest first, gone once sent or discarded', async () => {
+  it('send queue: ready drafts across leads, newest first, gone once sent or discarded', async () => {
     const p = await ready();
     const send = (email: string, first_name: string) => s.app.inject({ method: 'POST', url: `/api/intake/${p.intake_token}`, payload: { first_name, email } });
     const a = (await send('a@x.com', 'Ann')).json().leadId;
@@ -226,10 +226,10 @@ describe('AI email drafts (gate 1)', () => {
     await send('', 'NoEmail'); // no email address: never in the queue
     await settle(s);
     let q = (await s.call(s.adminAuth, 'GET', `/api/drafts/queue?projectId=${p.id}`)).body;
-    expect(q.queue.map((r: any) => r.lead.id)).toEqual([a, b]);
+    expect(q.queue.map((r: any) => r.lead.id)).toEqual([b, a]);
     expect(q.queue[0].draft).toMatchObject({ status: 'ready', subject: 'About your inquiry' });
 
-    expect((await s.call(s.adminAuth, 'POST', `/api/drafts/${q.queue[0].draft.id}/send`, { body: 'Hi Ann' })).status).toBe(200);
+    expect((await s.call(s.adminAuth, 'POST', `/api/drafts/${q.queue[1].draft.id}/send`, { body: 'Hi Ann' })).status).toBe(200);
     q = (await s.call(s.adminAuth, 'GET', '/api/drafts/queue')).body;
     expect(q.queue.map((r: any) => r.lead.id)).toEqual([b]);
     expect((await s.call(s.adminAuth, 'GET', '/api/drafts/queue?mine=1')).body.queue.every((r: any) => r.lead.assigned_to === s.admin.id)).toBe(true);
