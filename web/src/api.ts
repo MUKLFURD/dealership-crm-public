@@ -80,6 +80,8 @@ export interface Email {
 /** One conversation in the Mail list. key: the lead's id, or the address of someone who is not a lead. */
 export interface MailThread {
   key: string; lead_id: string | null; addr: string; name: string; subject: string; snippet: string; direction: 'in' | 'out';
+  /** Whether the email shown in the list (the latest, or the latest sent one under Sent) was opened, as on Email. */
+  tracked: boolean; opened_at: string | null;
   last_at: string; count: number; has_files: boolean; unread: boolean; starred: boolean; pinned: boolean; archived: boolean;
 }
 export interface MailMessage {

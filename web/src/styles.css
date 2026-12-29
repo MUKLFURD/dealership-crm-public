@@ -283,7 +283,7 @@ body.row-resizing { cursor: row-resize; user-select: none; }
 .mail-quick svg { width: 15px; height: 15px; }
 .mail-quick button:hover::after, .mail-quick button:focus-visible::after { content: attr(data-tip); position: absolute; top: calc(100% + 4px); right: 0; z-index: 5; background: #111827; color: #fff; font-size: 11px; padding: 3px 7px; border-radius: 5px; white-space: nowrap; pointer-events: none; }
 .mail-pin svg { width: 13px; height: 13px; margin-right: 3px; vertical-align: -2px; color: var(--blue); }
-@media (hover: hover) { .mail-row:hover .ml > .d { visibility: hidden; } }
+@media (hover: hover) { .mail-row:hover .ml > .d, .mail-row:hover .ml > .eye { visibility: hidden; } }
 /* touch screens have no hover: the buttons get their own line */
 @media (hover: none) { .mail-quick { position: static; opacity: 1; pointer-events: auto; padding: 6px 12px; border-bottom: 1px solid #f0f1f3; } .mail-quick button { width: 44px; height: 34px; } .mail-list .mail-row .queue-item { border-bottom: 0; padding-bottom: 0; } }
 .mail-page a.btn { display: inline-flex; align-items: center; }
@@ -428,9 +428,11 @@ tr.click:hover td.cell-ed { background: #fdf8ea; }
 .msg-head .who { flex: 1; min-width: 0; font-size: 14px; overflow-wrap: anywhere; }
 .msg-head .who .muted { font-size: 12px; }
 .msg-meta { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted2); cursor: default; flex-wrap: wrap; justify-content: flex-end; }
-.msg-meta .eye { display: inline-flex; align-items: center; gap: 4px; color: #9ca3af; white-space: nowrap; }
-.msg-meta .eye.opened { color: var(--green); font-weight: 600; }
-.msg-meta .eye svg { width: 17px; height: 17px; flex: none; }
+.eye { display: inline-flex; align-items: center; gap: 4px; color: #9ca3af; white-space: nowrap; }
+.eye.opened { color: var(--green); font-weight: 600; }
+.eye svg { width: 17px; height: 17px; flex: none; }
+.msg-row .eye { flex: none; font-size: 12px; }
+.ml > .eye { flex: none; align-self: center; } .ml > .eye svg { width: 15px; height: 15px; }
 .ib { width: 30px; height: 30px; border: 0; background: none; border-radius: 6px; display: grid; place-items: center; color: #4b5563; cursor: pointer; }
 .ib:hover { background: #eef1f5; }
 .msg-body { white-space: pre-wrap; font: inherit; font-size: 14px; line-height: 1.55; margin: 10px 0 0 42px; overflow-wrap: anywhere; }
