@@ -26,7 +26,7 @@ export default function Metrics() {
     <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
       <div className="row" style={{ justifyContent: 'space-between' }}>
         <div><h2 style={{ margin: 0 }}>Metrics</h2>
-          <div className="muted">Leads received in the period, per project. Reached means they opened our first email. Spam is not counted.</div></div>
+          <div className="muted">Leads received in the period, per project. Reached means they opened one of our emails. Spam is not counted.</div></div>
         <PeriodSelect />
       </div>
       <div style={{ overflow: 'auto' }}>

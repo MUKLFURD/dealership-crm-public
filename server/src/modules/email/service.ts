@@ -337,9 +337,9 @@ export class EmailService {
       }
     }
     const from = r.from_name ? `"${r.from_name.replace(/"/g, '')}" <${r.email}>` : r.email;
-    // Only the first email to a lead is tracked.
     const isFirst = (await this.sql`select 1 from emails where lead_id = ${lead.id} and direction = 'out' limit 1`).length === 0;
-    const openToken = isFirst && this.publicUrl ? randomBytes(18).toString('base64url') : null;
+    // every email is tracked, each with its own image
+    const openToken = this.publicUrl ? randomBytes(18).toString('base64url') : null;
     const sig = msg.signature;
     const text = sig?.text.trim() ? `${msg.text.trim()}\n\n${sig.text.trim()}` : msg.text;
     const pixel = openToken

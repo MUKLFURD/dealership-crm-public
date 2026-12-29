@@ -186,26 +186,29 @@ describe('notes typed in the leads list', () => {
 });
 
 describe('open tracking', () => {
-  it('puts a tracking image in the first email only, and records the first open', async () => {
+  it('puts its own tracking image in every email, and records the first open of each', async () => {
     const { lead } = await projectWithLead();
     await s.call(s.adminAuth, 'POST', `/api/leads/${lead.id}/emails`, { subject: 'Hi', text: 'Hello <Ann>\nSee you' });
     await s.call(s.adminAuth, 'POST', `/api/leads/${lead.id}/emails`, { subject: 'Again', text: 'Second' });
     const [first, second] = s.transport.sent;
     // a copy in the project's own mailbox, without the tracking image: staff opening it is not the customer opening it
     expect(first.bcc).toBeUndefined();
-    expect(s.transport.copies).toMatchObject([{ to: 'sales@dealer.test', messageId: '<out-1@crm.test>', mail: { to: first.to, subject: 'Hi' } }]);
+    expect(s.transport.copies).toMatchObject([{ to: 'sales@dealer.test', messageId: '<out-1@crm.test>', mail: { to: first.to, subject: 'Hi' } },
+      { to: 'sales@dealer.test', messageId: '<out-2@crm.test>', mail: { subject: 'Again' } }]);
+    expect(s.transport.copies[1].mail.html).not.toContain('/api/o/');
     expect(s.transport.copies[0].mail.html).toContain('Hello &lt;Ann&gt;<br>See you');
     expect(s.transport.copies[0].mail.html).not.toContain('/api/o/');
-    expect(second.bcc).toBe('sales@dealer.test');
+    expect(second.bcc).toBeUndefined();
     expect(first.text.startsWith('Hello <Ann>\nSee you\n\n')).toBe(true); // then the signature
     expect(first.html).toContain('Hello &lt;Ann&gt;<br>See you');
     const src = first.html!.match(/src="([^"]+)"/)![1];
     expect(src).toMatch(/^http:\/\/localhost:3000\/api\/o\/[A-Za-z0-9_-]+\.gif$/);
-    expect(second.html ?? '').not.toContain('/api/o/'); // no tracking image after the first email
+    const src2 = second.html!.match(/src="([^"]+\/api\/o\/[^"]+)"/)![1];
+    expect(src2).not.toBe(src);
 
     // the conversation tells an unopened email from one that is not tracked, and keeps the token to itself
     const emails = async () => (await s.call(s.adminAuth, 'GET', `/api/leads/${lead.id}/emails`)).body.emails;
-    expect(await emails()).toMatchObject([{ subject: 'Hi', tracked: true, opened_at: null }, { subject: 'Again', tracked: false, opened_at: null }]);
+    expect(await emails()).toMatchObject([{ subject: 'Hi', tracked: true, opened_at: null }, { subject: 'Again', tracked: true, opened_at: null }]);
     expect((await emails())[0]).not.toHaveProperty('open_token');
 
     const path = new URL(src).pathname;
@@ -218,6 +221,15 @@ describe('open tracking', () => {
     expect(detail.timeline.filter((e: any) => e.kind === 'email_opened')).toHaveLength(1);
     expect((await emails()).map((e: any) => !!e.opened_at)).toEqual([true, false]);
     expect(detail.timeline.find((e: any) => e.kind === 'email_opened').body.emailId).toBe((await emails())[0].id);
+    // opening the second one is its own entry; the lead keeps its first open
+    await s.app.inject({ method: 'GET', url: new URL(src2).pathname });
+    expect((await emails()).map((e: any) => !!e.opened_at)).toEqual([true, true]);
+    const later = (await s.call(s.adminAuth, 'GET', `/api/leads/${lead.id}`)).body;
+    expect(later.lead.email_opened_at).toBe(detail.lead.email_opened_at);
+    expect(later.timeline.filter((e: any) => e.kind === 'email_opened').map((e: any) => e.body.emailId)).toEqual((await emails()).map((e: any) => e.id));
+    // an email without the image is told apart from an unopened one
+    await s.sql`update emails set open_token = null, opened_at = null where subject = 'Again'`;
+    expect((await emails())[1]).toMatchObject({ tracked: false, opened_at: null });
     // unknown tokens still get the image and change nothing
     expect((await s.app.inject({ method: 'GET', url: '/api/o/notarealtoken123.gif' })).statusCode).toBe(200);
   });
