@@ -25,7 +25,8 @@ Mail page (`mail.ts`, `mail-routes.ts`): a copy of the project's Inbox and Sent 
 Open tracking: every email to a lead also gets an HTML part with a 1x1 image at `/api/o/<token>.gif` (public).
 Loading it sets `emails.opened_at` and tells the leads module. Apple Mail and some others load images by themselves, and some
 people block images, so opens are a good sign, not proof. The conversation shows a grey eye on a tracked
-email until then, and a green one with the time after (`tracked` and `opened_at` in `GET /api/leads/:id/emails`); emails
+email until then, and a green one with the time after (`tracked` and `opened_at` in `GET /api/leads/:id/emails`); in the Mail list it is
+about the email the row shows. Emails
 without the image (sent before every email was tracked, or from another mail app) show no eye. The copy for the project's own mailbox has no tracking image.
 
 Formatted emails: the editor sends HTML; `html.ts` keeps only basic formatting (bold, italic, underline, lists, links,

@@ -221,12 +221,16 @@ describe('open tracking', () => {
     expect(detail.timeline.filter((e: any) => e.kind === 'email_opened')).toHaveLength(1);
     expect((await emails()).map((e: any) => !!e.opened_at)).toEqual([true, false]);
     expect(detail.timeline.find((e: any) => e.kind === 'email_opened').body.emailId).toBe((await emails())[0].id);
+    // the Mail list shows it for the email in the row: the latest one, not opened yet
+    const inMail = async () => (await s.call(s.adminAuth, 'GET', `/api/projects/${lead.project_id}/mail?view=sent`)).body.threads[0];
+    expect(await inMail()).toMatchObject({ subject: 'Again', direction: 'out', tracked: true, opened_at: null });
     // opening the second one is its own entry; the lead keeps its first open
     await s.app.inject({ method: 'GET', url: new URL(src2).pathname });
     expect((await emails()).map((e: any) => !!e.opened_at)).toEqual([true, true]);
     const later = (await s.call(s.adminAuth, 'GET', `/api/leads/${lead.id}`)).body;
     expect(later.lead.email_opened_at).toBe(detail.lead.email_opened_at);
     expect(later.timeline.filter((e: any) => e.kind === 'email_opened').map((e: any) => e.body.emailId)).toEqual((await emails()).map((e: any) => e.id));
+    expect((await inMail()).opened_at).toBe((await emails())[1].opened_at);
     // an email without the image is told apart from an unopened one
     await s.sql`update emails set open_token = null, opened_at = null where subject = 'Again'`;
     expect((await emails())[1]).toMatchObject({ tracked: false, opened_at: null });
