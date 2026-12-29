@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { api, get, when } from '../api';
+import { useFileDrop } from '../lib/fileDrop';
 import { useSession } from '../session';
 
 type Step = { type: 'search'; query: string } | { type: 'open'; url: string } | { type: 'note'; text: string } | { type: 'crm'; text: string };
@@ -56,7 +57,6 @@ export default function Helper() {
   const [msgs, setMsgs] = useState<Msg[] | null>(null);
   const [text, setText] = useState('');
   const [pics, setPics] = useState<Pic[]>([]);
-  const [dragging, setDragging] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   /** The chat waiting for an answer, if any. */
   const [busyChat, setBusyChat] = useState<string | null>(null);
@@ -107,6 +107,8 @@ export default function Helper() {
     setPics((p) => [...p, ...added].slice(0, MAX_PICS));
     inputRef.current?.focus();
   };
+
+  const drop = useFileDrop({ className: 'chat card', label: 'Drop pictures to add them', accept: 'image/*', onFiles: addFiles, onError: (m) => { if (m) setErr(m); } });
 
   const send = async (content = text) => {
     content = content.trim();
@@ -203,10 +205,7 @@ export default function Helper() {
         ))}
         {chats && !chats.length && <div className="muted" style={{ padding: 6 }}>Your chats show up here. Keep one per task, like trade-ins or a tricky customer.</div>}
       </aside>
-      <div className={`chat card${dragging ? ' dragging' : ''}`}
-        onDragOver={(e) => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setDragging(true); } }}
-        onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragging(false); }}
-        onDrop={(e) => { e.preventDefault(); setDragging(false); addFiles(e.dataTransfer.files); }}>
+      <div {...drop}>
         <div className="chat-head">
           <div className="t">{chat ? chat.title || 'New chat' : 'New chat'}</div>
           <button className={`btn small${chat?.instructions ? ' on' : ''}`} onClick={() => setNotesOpen((o) => !o)}

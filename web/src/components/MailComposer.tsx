@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { api, workspaceHeader, type SavedDraft } from '../api';
 import { useDraftSaving } from '../lib/savedDrafts';
+import { useFileDrop } from '../lib/fileDrop';
 import { DraftStatus } from './SavedDraftGate';
 
 /**
@@ -48,6 +49,7 @@ export default function MailComposer({ projectId, to: toFixed, subject: subjectS
       setFiles((x) => [...x, ...data.files]);
     } catch (e) { setErr((e as Error).message); touch(); } finally { attaching.current = false; setBusy(''); }
   };
+  const drop = useFileDrop({ className: 'draft composer', label: 'Drop files to attach them', disabled: !!busy, onFiles: attach, onError: (m) => { if (m) setErr(m); } });
   const detach = async (id: string) => {
     setErr('');
     try { await api('DELETE', `${filesUrl()}/${id}`); setFiles((x) => x.filter((f) => f.id !== id)); touch(); } catch (e) { setErr((e as Error).message); }
@@ -88,7 +90,7 @@ export default function MailComposer({ projectId, to: toFixed, subject: subjectS
   };
 
   return (
-    <div className="draft composer" id="reply-box" onKeyDown={(e) => { if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); send(); } }}>
+    <div {...drop} id="reply-box" onKeyDown={(e) => { if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); send(); } }}>
       {toFixed ? <div className="row"><strong>Reply</strong><span className="muted">to {toFixed}</span></div>
         : <label className="f">To<input autoFocus value={to} onChange={(e) => { setTo(e.target.value); touch(); }} placeholder="name@example.com" /></label>}
       <label className="f">Subject<input value={subject} onChange={(e) => { setSubject(e.target.value); touch(); }} placeholder="Subject" /></label>
@@ -112,7 +114,7 @@ export default function MailComposer({ projectId, to: toFixed, subject: subjectS
       <input ref={input} type="file" multiple hidden onChange={(e) => { const add = Array.from(e.target.files ?? []); e.target.value = ''; attach(add); }} />
       {err && <div className="err">{err}</div>}
       <div className="row">
-        <button className="btn" onClick={() => input.current?.click()} disabled={!!busy}>{busy === 'upload' ? 'Attaching…' : 'Attach files'}</button>
+        <button className="btn" onClick={() => input.current?.click()} disabled={!!busy} title="Pick files, or drag them onto the email">{busy === 'upload' ? 'Attaching…' : 'Attach files'}</button>
         <button className="btn primary" onClick={send} disabled={!!busy} title="Ctrl+Enter">{busy === 'send' ? 'Sending…' : 'Send'}</button>
         {saving.status && <button className="btn danger" onClick={discard} disabled={!!busy}>Discard draft</button>}
         <DraftStatus status={saving.status} />

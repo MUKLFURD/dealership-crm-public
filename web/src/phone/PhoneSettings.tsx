@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { api, get, when, workspaceHeader } from '../api';
+import { useFileDrop } from '../lib/fileDrop';
 import { useSession } from '../session';
 import { toPhoneWav } from './sound';
 import { showPhone, type Greeting, type GreetingKind, type MyNumber, type OpenHours, type ProjectPhone } from './types';
@@ -122,6 +123,8 @@ function Greetings({ id, list, onChange }: { id: string; list: Greeting[]; onCha
   );
 }
 
+const AUDIO = 'audio/*,.mp3,.wav,.m4a';
+
 function GreetingCard({ id, g, title, about, off, onChange }: { id: string; g: Greeting; title: string; about: string; off: string; onChange: (g: Greeting[]) => void }) {
   const [mode, setMode] = useState(g.mode);
   const [body, setBody] = useState(g.body);
@@ -137,6 +140,7 @@ function GreetingCard({ id, g, title, about, off, onChange }: { id: string; g: G
     if (!r.ok) throw new Error(b?.error ?? 'The upload did not work');
     return b;
   });
+  const drop = useFileDrop({ className: 'ps-file', label: 'Drop the audio file', accept: AUDIO, disabled: !!busy, onFiles: (f) => upload(f[0]), onError: (m) => { if (m) setErr(m); } });
   const modes: [Greeting['mode'], string][] = [...(g.kind === 'hold' ? [['music', 'Ready-made music'] as [Greeting['mode'], string]] : []), ['file', 'My own audio'], ['text', 'Type a message']];
   // your own audio is chosen by uploading it, unless there is one already
   const pick = (m: Greeting['mode']) => { setMode(m); setErr(''); if (m !== g.mode && (m !== 'file' || g.file_name)) save({ mode: m, ...(m === 'text' ? { body } : {}) }); };
@@ -147,10 +151,10 @@ function GreetingCard({ id, g, title, about, off, onChange }: { id: string; g: G
         <>
           <div className="row" style={{ gap: 8 }}>{modes.map(([m, l]) => <button key={m} type="button" className={`btn small ps-mode${mode === m ? ' on' : ''}`} aria-pressed={mode === m} onClick={() => pick(m)}>{l}</button>)}</div>
           {mode === 'file' && (
-            <div className="ps-file">
-              <span><b>{g.file_name ?? 'No audio yet'}</b><span className="muted">{g.file_name ? 'This is how it sounds on the phone.' : 'MP3, WAV or a voice memo from your phone. The change happens once it is uploaded.'}</span></span>
+            <div {...drop}>
+              <span><b>{g.file_name ?? 'No audio yet'}</b><span className="muted">{g.file_name ? 'This is how it sounds on the phone.' : 'MP3, WAV or a voice memo from your phone. You can drag it here. The change happens once it is uploaded.'}</span></span>
               {g.file_name && <audio controls preload="none" src={`${url}/audio?v=${encodeURIComponent(g.updated_at ?? '')}`} />}
-              <label className="btn">{g.file_name ? 'Replace' : 'Upload audio'}<input type="file" accept="audio/*,.mp3,.wav,.m4a" aria-label={`Upload audio for ${title}`} disabled={!!busy} onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) upload(f); }} /></label>
+              <label className="btn">{g.file_name ? 'Replace' : 'Upload audio'}<input type="file" accept={AUDIO} aria-label={`Upload audio for ${title}`} disabled={!!busy} onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) upload(f); }} /></label>
             </div>
           )}
           {mode === 'text' && <label className="f">A computer voice reads this<textarea rows={3} maxLength={1000} value={body} onChange={(e) => setBody(e.target.value)} onBlur={() => { if (body.trim() !== g.body) save({ mode: 'text', body }); }} /></label>}
