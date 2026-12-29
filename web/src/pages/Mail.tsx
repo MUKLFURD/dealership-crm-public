@@ -5,7 +5,7 @@ import { useSession } from '../session';
 import { areaInfo, timeIn } from '../lib/areaCodes';
 import { useServerNow } from '../components/ClockStrip';
 import EmailComposer from '../components/EmailComposer';
-import Conversation, { Icon, ICONS } from '../components/Conversation';
+import Conversation, { Icon, ICONS, OpenedEye } from '../components/Conversation';
 import MailMessages, { MailFiles } from '../components/MailMessages';
 import MailComposer from '../components/MailComposer';
 import SavedDraftGate from '../components/SavedDraftGate';
@@ -287,7 +287,7 @@ export default function Mail() {
     return (
       <div key={t.key} className="mail-row"><button className={`queue-item${on ? ' on' : ''}${t.unread ? ' unread' : ''}`} onClick={() => openThread(t)}>
         <div className="ml"><span className="t">{t.starred && <span className="lead-flag star">★</span>}{t.pinned && <span className="mail-pin" title="Pinned"><Icon d={ICONS.pin} /></span>}{t.name}{t.count > 1 && <span className="muted"> {t.count}</span>}</span>
-          {t.has_files && <span className="d">📎</span>}<span className="d">{when(t.last_at)}</span></div>
+          <OpenedEye email={t} iconOnly />{t.has_files && <span className="d">📎</span>}<span className="d">{when(t.last_at)}</span></div>
         <div className="ml sub"><span className="t">{t.subject || '(no subject)'}</span>
           {draftOf(t) && <span className="mail-tag draft-tag">Draft</span>}
           {(ai || w?.section === 'reply') && <span className="mail-tag">{ai || (w!.draft ? 'AI reply ready' : 'Needs a reply')}</span>}</div>

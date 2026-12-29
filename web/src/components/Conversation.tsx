@@ -22,10 +22,11 @@ export const ICONS = {
 };
 
 /** Grey until the customer opens the email, then green with the time. Nothing on emails that cannot tell us. */
-function OpenedEye({ email: m }: { email: Email }) {
+export function OpenedEye({ email: m, iconOnly = false }: { email: Pick<Email, 'direction' | 'tracked' | 'opened_at'>; iconOnly?: boolean }) {
   if (m.direction !== 'out' || !(m.tracked || m.opened_at)) return null;
   return m.opened_at
-    ? <span className="eye opened" title={`First opened ${new Date(m.opened_at).toLocaleString()}`}><Icon d={ICONS.eye} />Opened {when(m.opened_at)}</span>
+    ? <span className="eye opened" role={iconOnly ? 'img' : undefined} aria-label={iconOnly ? `Opened ${when(m.opened_at)}` : undefined}
+        title={`First opened ${new Date(m.opened_at).toLocaleString()}`}><Icon d={ICONS.eye} />{!iconOnly && <>Opened {when(m.opened_at)}</>}</span>
     : <span className="eye" role="img" aria-label="Not opened yet" title="Not opened yet"><Icon d={ICONS.eye} /></span>;
 }
 
@@ -137,6 +138,7 @@ export default function Conversation({ lead, emails, members, onChanged, compose
       <button key={m.id} className={`msg-row ${m.direction}${i > unreadFrom && m.direction === 'in' ? ' unread' : ''}`} onClick={() => toggle(m.id)}>
         <b>{m.direction === 'out' ? 'me' : lead.first_name || who(m)}</b>
         <span className="snip">{snippetOf(m.text_body, m.subject)}</span>
+        <OpenedEye email={m} />
         <span className="d">{new Date(m.created_at).toLocaleDateString([], { month: 'short', day: 'numeric' })}</span>
       </button>
     );
