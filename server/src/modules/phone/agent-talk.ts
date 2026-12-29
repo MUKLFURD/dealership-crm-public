@@ -1,28 +1,34 @@
 import type { Line } from './agent-line.js';
+import { LOCAL, withPhoneSound } from './agent-local.js';
 
 /** A connection to a voice AI: messages both ways. */
 export interface VoiceSocket { send(message: Record<string, unknown>): void; close(): void }
 export interface VoiceEvents { message(m: any): void; closed(why: string): void }
-export type VoiceConnect = (o: { apiKey: string; model: string }, on: VoiceEvents) => Promise<VoiceSocket>;
+export type VoiceConnect = (o: { apiKey: string; model: string; address?: string }, on: VoiceEvents) => Promise<VoiceSocket>;
 
 /** OpenAI's voice models: GPT-Live, which listens while it speaks, and GPT-Realtime, which takes turns. */
 export const isLive = (model: string) => model.startsWith('gpt-live');
 export const openAiAt = (address: string): VoiceConnect => (o, on) => new Promise((ok, fail) => {
   // Node's WebSocket takes headers, which the browser's (that the types describe) does not
-  const ws = new (WebSocket as any)(`${address}${isLive(o.model) ? '/live/sessions' : `/realtime?model=${encodeURIComponent(o.model)}`}`, { headers: { authorization: `Bearer ${o.apiKey}` } }) as WebSocket;
+  const ws = new (WebSocket as any)(`${address}${isLive(o.model) ? '/live/sessions' : `/realtime?model=${encodeURIComponent(o.model)}`}`, { headers: o.apiKey ? { authorization: `Bearer ${o.apiKey}` } : {} }) as WebSocket;
+  const who = whoIs(o);
   let open = false;
   const over = (why: string) => { if (open) on.closed(why); else fail(new Error(why)); };
-  const late = setTimeout(() => { ws.close(); over('OpenAI did not answer in time'); }, 8000);
+  const late = setTimeout(() => { ws.close(); over(`${cap(who)} did not answer in time`); }, 8000);
   ws.onopen = () => { clearTimeout(late); open = true; ok({ send: (m) => { if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(m)); }, close: () => ws.close() }); };
   ws.onmessage = (m) => on.message(JSON.parse(String(m.data)));
-  ws.onclose = (e) => { clearTimeout(late); over(e.reason || (open ? 'The connection to OpenAI ended' : 'OpenAI refused the connection. Check the API key and the model')); };
+  ws.onclose = (e) => { clearTimeout(late); over(e.reason || (open ? `The connection to ${who} ended` : o.address ? 'The AI computer cannot be reached. Check that it is on, and its address and key' : 'OpenAI refused the connection. Check the API key and the model')); };
   ws.onerror = () => {}; // onclose follows
 });
 export const connectOpenAi = openAiAt('wss://api.openai.com/v1');
+/** address: where the dealership's own computer is, when that runs the AI. */
+const whoIs = (o: { address?: string }) => (o.address ? 'the AI computer' : 'OpenAI');
+const cap = (t: string) => t[0].toUpperCase() + t.slice(1);
+export const connectVoice: VoiceConnect = (o, on) => (o.address ? withPhoneSound(openAiAt(`${o.address}/v1`)) : connectOpenAi)(o, on);
 
 export interface TalkTool { name: string; description: string; parameters: Record<string, unknown> }
 /** backend: what the model that uses the tools is told, with GPT-Live, where the voice has none. */
-export interface TalkSetup { apiKey: string; model: string; voice: string; pace: 'fast' | 'calm'; instructions: string; backend: string; opening: string; tools: TalkTool[] }
+export interface TalkSetup { apiKey: string; address?: string; model: string; voice: string; pace: 'fast' | 'calm'; instructions: string; backend: string; opening: string; tools: TalkTool[] }
 export interface Said { who: 'caller' | 'agent'; text: string }
 export interface TalkListener {
   /** Runs a tool and returns what the AI gets to know. */
@@ -41,6 +47,14 @@ const WRAP_UP_MIN = 20, LONGEST_MIN = 23;
 
 /** What both a phone call and trying it out in the browser start with. */
 export function sessionOf(s: Omit<TalkSetup, 'apiKey' | 'opening'>, phone: boolean) {
+  // Our own computer finds the end of a turn by its own means, and knows no other kind of sound than its own.
+  if (s.model === LOCAL) {
+    return {
+      type: 'realtime', instructions: s.instructions, output_modalities: ['audio'],
+      audio: { input: { turn_detection: { type: 'server_vad', create_response: true, interrupt_response: true, ...(s.pace === 'calm' ? { silence_duration_ms: 500 } : {}) } }, output: { voice: s.voice } },
+      tools: s.tools.map((t) => ({ type: 'function', ...t })), tool_choice: 'auto',
+    };
+  }
   const format = phone ? { format: { type: 'audio/pcmu' } } : {};
   return {
     type: 'realtime', model: s.model, instructions: s.instructions, output_modalities: ['audio'],
@@ -93,10 +107,10 @@ export abstract class Talk {
   async prepare() {
     const ready = new Promise<void>((ok, fail) => { this.ready = { ok, fail }; });
     ready.catch(() => {});
-    this.socket = await this.connect({ apiKey: this.s.apiKey, model: this.s.model }, { message: (m) => this.message(m), closed: (why) => { this.ready.fail(new Error(why)); this.fail(why); } });
+    this.socket = await this.connect({ apiKey: this.s.apiKey, model: this.s.model, address: this.s.address }, { message: (m) => this.message(m), closed: (why) => { this.ready.fail(new Error(why)); this.fail(why); } });
     if (this.finished) { this.socket.close(); throw new Error('The call ended'); }
     this.socket.send(this.hello());
-    const late = setTimeout(() => this.ready.fail(new Error('OpenAI did not answer in time')), 8000);
+    const late = setTimeout(() => this.ready.fail(new Error(`${cap(whoIs(this.s))} did not answer in time`)), 8000);
     try { await ready; } catch (e) { this.stop(); throw e; } finally { clearTimeout(late); }
   }
   /** The caller can hear it now. */
@@ -150,6 +164,8 @@ export class RealtimeTalk extends Talk {
   /** An answer is being made right now. */
   protected busy = false;
   private askAgain = false;
+  /** An answer was asked for, and has not begun. */
+  private asking = false;
   private failures = 0;
   /** Its first words, made while the welcome message still plays. */
   private early: { item: string; sound: Buffer }[] = [];
@@ -164,7 +180,7 @@ export class RealtimeTalk extends Talk {
 
   private answer(instructions?: string) {
     if (this.busy) { this.askAgain = true; return; }
-    this.busy = true;
+    this.busy = this.asking = true;
     this.socket?.send({ type: 'response.create', ...(instructions ? { response: { instructions: `${this.s.instructions}\n\n# Right now\n${instructions}` } } : {}) });
   }
   private result(callId: string, output: string) { this.socket?.send({ type: 'conversation.item.create', item: { type: 'function_call_output', call_id: callId, output } }); }
@@ -186,7 +202,7 @@ export class RealtimeTalk extends Talk {
   protected message(m: any) {
     switch (m.type) {
       case 'session.updated': this.ready.ok(); if (!this.finished) this.answer(openingLine(this.s.opening)); break;
-      case 'response.created': this.busy = true; break;
+      case 'response.created': this.busy = true; this.asking = false; break;
       case 'response.output_item.added': if (m.item?.type === 'message') this.item(m.item.id, 'agent'); break;
       case 'response.output_audio.delta': {
         if (this.finished) break;
@@ -204,7 +220,9 @@ export class RealtimeTalk extends Talk {
       case 'error':
         this.l.log('the voice AI reported a problem', new Error(m.error?.message ?? 'unknown'));
         // before the call starts it means the settings are wrong, such as a voice that does not exist
-        this.ready.fail(new Error(m.error?.message ?? 'OpenAI refused the settings'));
+        this.ready.fail(new Error(m.error?.type === 'session_limit_reached' ? 'The AI computer is already on as many calls as it can take' : m.error?.message ?? `${cap(whoIs(this.s))} refused the settings`));
+        // the answer that was asked for will not come, unless it is refused because another one is on its way
+        if (this.asking) { this.asking = false; if (![m.error?.code, m.error?.type].includes('conversation_already_has_active_response')) this.busy = false; }
     }
   }
   private interrupted() {

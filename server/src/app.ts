@@ -177,6 +177,8 @@ export async function buildApp(deps: AppDeps): Promise<{ app: FastifyInstance; s
   salesRoutes(app, sales, core);
   phoneRoutes(app, phone, core, config.publicUrl);
   agentRoutes(app, phone, core);
+  phone.tries.listen(app.server, !pbx);
+  app.addHook('preClose', async () => phone.tries.close());
   if (pbx) {
     // a WebSocket request goes past the checks above, so it has its own: the CRM's own page, and someone logged in
     const tunnel = sipTunnel(app.server, pbx, async (req) => {

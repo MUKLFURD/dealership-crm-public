@@ -16,6 +16,7 @@ import { LiveHub } from './live.js';
 import type { Pbx } from './pbx.js';
 import { AgentService, type Agent, type AgentDeps } from './agents.js';
 import type { Said, VoiceConnect } from './agent-talk.js';
+import { AgentTries } from './agent-try.js';
 import { isSip, outgoingSid, SipCalls } from './sip-calls.js';
 import { plainError, tag, text, twiml, TwilioError, type PhoneFetch } from './twilio.js';
 
@@ -88,6 +89,7 @@ export class PhoneService {
   readonly greetings: Greetings;
   readonly sip: SipCalls;
   readonly agents: AgentService;
+  readonly tries: AgentTries;
   private running = new Set<Promise<unknown>>();
 
   constructor(private sql: Sql, box: SecretBox, private core: CoreService, private leads: LeadsService, private contacts: ContactsService,
@@ -95,6 +97,7 @@ export class PhoneService {
     this.accounts = new PhoneAccounts(sql, box, core, o.fetch, o.publicUrl);
     this.greetings = new Greetings(sql, async (id) => { const p = await core.getProject(id); return p?.dealership || p?.name || 'us'; }, o.uploadDir, o.publicUrl, o.appSecret);
     this.agents = new AgentService(sql, box, core, leads, this.greetings, o.agents, log);
+    this.tries = new AgentTries(this.agents, log, o.voiceConnect);
     this.sip = new SipCalls(sql, this, o.pbx, log, { connect: o.voiceConnect, host: o.audioHost, port: o.audioPort });
   }
 

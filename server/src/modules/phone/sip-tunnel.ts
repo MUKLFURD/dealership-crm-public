@@ -1,5 +1,6 @@
 import type { IncomingMessage, Server } from 'node:http';
 import { connect, type Socket } from 'node:net';
+import { TRY_PATH } from './agent-try.js';
 import type { Pbx } from './pbx.js';
 
 export const SIP_PATH = '/api/phone/sip-ws';
@@ -11,6 +12,7 @@ export const SIP_PATH = '/api/phone/sip-ws';
 export function sipTunnel(server: Server, pbx: Pbx, allowed: (req: IncomingMessage) => Promise<boolean>): { close(): void } {
   const open = new Set<Socket>();
   server.on('upgrade', async (req: IncomingMessage, browser: Socket, head: Buffer) => {
+    if (req.url?.split('?')[0] === TRY_PATH) return; // agent-try.ts answers that
     browser.on('error', () => browser.destroy());
     const no = (status: string) => browser.end(`HTTP/1.1 ${status}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
     if (req.url?.split('?')[0] !== SIP_PATH) return no('404 Not Found');

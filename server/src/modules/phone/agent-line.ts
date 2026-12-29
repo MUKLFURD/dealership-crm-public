@@ -68,6 +68,8 @@ export class Stopwatch {
 /** Quieter than this the AI is not saying anything. */
 const AUDIBLE = 60;
 
+/** What brings the sound: the phone system, or a browser that takes its place. */
+export interface LineSocket { readonly writable: boolean; write(b: Buffer): unknown; destroy(): unknown }
 export interface LineListener { heard(ulaw: Buffer): void; closed(): void }
 
 /** The sound of one call, both ways. What the AI says arrives faster than it is spoken, so it waits here for its turn. */
@@ -87,7 +89,7 @@ export class Line {
   private audibleAt = 0;
   readonly watch = new Stopwatch();
 
-  constructor(private socket: Socket, private l: LineListener) {
+  constructor(private socket: LineSocket, private l: LineListener) {
     this.timer = setInterval(() => this.tick(), FRAME_MS);
   }
   get speaking() { return this.queue.length > 0; }

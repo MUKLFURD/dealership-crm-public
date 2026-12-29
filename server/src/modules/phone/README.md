@@ -26,6 +26,7 @@ Calls and texts. A workspace connects one or more phone accounts, each number be
 - *What stays.* The transcript, one recording from start to end, a lead from what it wrote down (`keepCaller`), and a call back mark unless a person took over.
 - *Learning.* OpenAI's voice models cannot be trained on calls. Instead calls are turned into text (`phone_agent_lessons`), the AI from AI settings writes a guide from them, a person corrects it, and it goes into the agent's instructions. The sound of uploads is not kept.
 - *Trying it out.* The browser talks to OpenAI directly over WebRTC with a key that works once (`web/src/phone/tryTalk.ts`); its tools run through the CRM and save nothing.
+- *Your own computer.* The model `local` is an AI on a computer of the dealership (`deploy/local-voice`), which speaks the language of OpenAI's Realtime API. The CRM connects to the address in the workspace setting `voice_local`, changes the kind of sound (`agent-local.ts`), and otherwise treats it like GPT-Realtime. The browser cannot reach that computer, so trying it out goes through the CRM: a WebSocket takes the place of the phone system (`agent-try.ts`). Learning from calls still uses OpenAI.
 - *The key* is the workspace's own voice key, or the one in AI settings when that is OpenAI.
 
 **Tables:** `phone_agents`, `phone_agent_lessons`, `phone_connections`, `phone_numbers`, `phone_number_users`, `phone_user_settings`, `phone_threads` (one per project and customer number), `phone_calls`, `phone_texts`, `phone_files`, `phone_greetings`. Tokens and SIP passwords are encrypted and never leave the server.
@@ -35,7 +36,7 @@ Calls and texts. A workspace connects one or more phone accounts, each number be
 - `greetings.ts` welcome, recording notice, hold and voicemail, per project. Twilio fetches the audio through signed links.
 - `service.ts` calls, texts and conversations, and everything both kinds of calls share. `tick()` runs every minute: closes calls Twilio forgot to report, and picks up texts that did not arrive by hook.
 - `sip-calls.ts` calls on SIP accounts. `pbx.ts` the connection to Asterisk; `test/helpers.ts` has a stand-in for it.
-- `agents.ts` the AI agents: settings, instructions, tools, learning. `agent-calls.ts` the calls they are on, `agent-talk.ts` the conversation with OpenAI, `agent-line.ts` the sound.
+- `agents.ts` the AI agents: settings, instructions, tools, learning. `agent-calls.ts` the calls they are on, `agent-talk.ts` the conversation with OpenAI, `agent-line.ts` the sound, `agent-local.ts` and `agent-try.ts` an AI on the dealership's own computer.
 - `twilio.ts` the few Twilio requests we use, signatures, browser tokens and TwiML. `live.ts` pushes news to open tabs (`GET /api/phone/events`).
 
 **Other modules:** asks `leads` and `contacts` who a number belongs to (`byPhones`), and adds `call`, `text_in` and `text_out` to the lead's timeline.

@@ -1,7 +1,7 @@
 import type { Sql } from '../../db.js';
 import type { Agent, AgentService } from './agents.js';
 import { LineServer, type Line } from './agent-line.js';
-import { connectOpenAi, talkWith, type Said, type Talk, type VoiceConnect } from './agent-talk.js';
+import { connectVoice, talkWith, type Said, type Talk, type VoiceConnect } from './agent-talk.js';
 import type { CallRow } from './service.js';
 
 /** What the phone side does when a talk ends. */
@@ -14,7 +14,7 @@ export class AgentCalls {
   private saving: Promise<unknown> = Promise.resolve();
   readonly lines: LineServer;
 
-  constructor(private sql: Sql, private agents: AgentService, private over: TalkOver, private log: (msg: string, err: unknown) => void, port: number, private connect: VoiceConnect = connectOpenAi) {
+  constructor(private sql: Sql, private agents: AgentService, private over: TalkOver, private log: (msg: string, err: unknown) => void, port: number, private connect: VoiceConnect = connectVoice) {
     this.lines = new LineServer(port, log);
   }
   async idle() { await this.saving; }

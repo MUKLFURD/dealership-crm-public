@@ -4,6 +4,8 @@ import { idParam, parse, requireAdmin } from '../../shared/http.js';
 import { badRequest } from '../../shared/errors.js';
 import { workspaceOf, type CoreService } from '../core/service.js';
 import { AGENT_MODES, LESSON_BYTES, VOICE_MODELS, VOICES, type Agent } from './agents.js';
+import { LOCAL, LOCAL_VOICES } from './agent-local.js';
+import { TRY_PATH } from './agent-try.js';
 import type { PhoneService } from './service.js';
 
 const project = z.object({ projectId: z.uuid() });
@@ -16,8 +18,8 @@ export function agentRoutes(app: FastifyInstance, phones: PhoneService, core: Co
     return { ...a, projects: p, problems: await agents.problems({ ...a, workspace_id: _, projects: p }), speeds: await agents.speeds(a.id) };
   };
   app.get('/api/phone/agents', async (req) => {
-    const admin = requireAdmin(req), key = await agents.voiceKey(workspaceOf(admin));
-    return { agents: await Promise.all((await agents.list(admin)).map(({ projects, ...a }) => view(a, projects))), key: key ? (key.own ? 'own' : 'settings') : null, models: VOICE_MODELS, voices: VOICES };
+    const admin = requireAdmin(req), key = await agents.voiceKey(workspaceOf(admin)), local = await agents.localAi(workspaceOf(admin));
+    return { agents: await Promise.all((await agents.list(admin)).map(({ projects, ...a }) => view(a, projects))), key: key ? (key.own ? 'own' : 'settings') : null, models: VOICE_MODELS, voices: VOICES, localVoices: LOCAL_VOICES, local: local && { address: local.address, hasKey: !!local.key } };
   });
   app.post('/api/phone/agents', async (req) => {
     const admin = requireAdmin(req);
@@ -30,7 +32,7 @@ export function agentRoutes(app: FastifyInstance, phones: PhoneService, core: Co
     const { id } = parse(idParam, req.params);
     const a = await agents.save(admin, id, parse(z.object({
       instructions: z.string().max(20_000).optional(), opening: z.string().max(500).optional(), guide: z.string().max(30_000).optional(), mode: z.enum(AGENT_MODES).optional(),
-      model: z.string().trim().regex(/^[\w.-]{1,80}$/, 'Type the model name the way OpenAI writes it').optional(), voice: z.enum(VOICES).optional(), pace: z.enum(['fast', 'calm']).optional(), tell_prices: z.boolean().optional(), transfer: z.boolean().optional(),
+      model: z.string().trim().regex(/^[\w.-]{1,80}$/, 'Type the model name the way OpenAI writes it').optional(), voice: z.enum([...VOICES, ...LOCAL_VOICES]).optional(), pace: z.enum(['fast', 'calm']).optional(), tell_prices: z.boolean().optional(), transfer: z.boolean().optional(),
     }), req.body));
     await core.audit(admin.id, 'phone.agent_update', id);
     return { agent: await view(a) };
@@ -43,12 +45,23 @@ export function agentRoutes(app: FastifyInstance, phones: PhoneService, core: Co
     return { ok: true };
   });
 
+  app.put('/api/phone/agents-local', async (req) => {
+    const admin = requireAdmin(req), b = parse(z.object({ address: z.string().trim().max(300), key: z.string().trim().max(300).optional() }), req.body);
+    // empty: there is no such computer any more
+    await agents.saveLocalAi(workspaceOf(admin), b.address, b.key);
+    await core.audit(admin.id, 'phone.agent_local');
+    return { ok: true };
+  });
+  app.get('/api/phone/agents-local/check', async (req) => agents.checkLocal(workspaceOf(requireAdmin(req))));
+
   app.get('/api/phone/agents-distance', async (req) => ({ ms: await agents.distance(workspaceOf(requireAdmin(req))) }));
 
   // ---- talking to it in the browser ----
   app.post('/api/phone/agents/:id/try', async (req) => {
     const admin = requireAdmin(req), b = parse(project.extend({ offer: z.string().max(100_000).optional() }), req.body);
-    return agents.tryOut(admin, parse(idParam, req.params).id, b.projectId, b.offer);
+    const { id } = parse(idParam, req.params);
+    if ((await agents.managed(admin, id)).model === LOCAL) return { line: `${TRY_PATH}?word=${await phones.tries.expect(admin, id, b.projectId)}` };
+    return agents.tryOut(admin, id, b.projectId, b.offer);
   });
   app.post('/api/phone/agents/:id/try/tool', async (req) => {
     const admin = requireAdmin(req);

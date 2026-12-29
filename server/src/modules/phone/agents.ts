@@ -7,13 +7,14 @@ import { fillVariables } from '../ai/variables.js';
 import { workspaceOf, type CoreService, type Project, type User } from '../core/service.js';
 import type { Lead, LeadsService } from '../leads/service.js';
 import type { Car, InventoryService } from '../inventory/service.js';
+import { LOCAL, LOCAL_VOICES, localAddress } from './agent-local.js';
 import { isLive, liveOpening, liveSessionOf, openingLine, SAVED, sessionOf, type TalkSetup, type TalkTool } from './agent-talk.js';
 import { showPhone } from './accounts.js';
 import type { Greetings } from './greetings.js';
 
 export const AGENT_MODES = ['unanswered', 'closed', 'always'] as const;
 export type AgentMode = (typeof AGENT_MODES)[number];
-export const VOICE_MODELS = ['gpt-live-1.2', 'gpt-live-1.1', 'gpt-realtime-2.1', 'gpt-realtime-2.1-mini'] as const;
+export const VOICE_MODELS = ['gpt-live-1.2', 'gpt-live-1.1', 'gpt-realtime-2.1', 'gpt-realtime-2.1-mini', LOCAL] as const;
 export const VOICES = ['marin', 'cedar', 'alloy', 'ash', 'ballad', 'coral', 'echo', 'sage', 'shimmer', 'verse'] as const;
 /** Up to this many characters of cars are told to the agent right away, so it need not look them up while the caller waits. */
 const CARS_CHARS = 12_000;
@@ -59,6 +60,22 @@ export class AgentService {
     const key = await this.d.openAiKey(workspaceId);
     return key ? { key, own: false } : null;
   }
+  /** The dealership's own computer that runs the voice AI, if there is one. */
+  async localAi(workspaceId: string): Promise<{ address: string; key: string } | null> {
+    const l = await this.core.getWorkspaceSetting<{ address: string; keyEnc: string | null }>(workspaceId, 'voice_local');
+    return l?.address ? { address: l.address, key: l.keyEnc ? this.box.decrypt(l.keyEnc) : '' } : null;
+  }
+  /** key: left out keeps the one that is saved, unless the address changes, so it is never sent somewhere new. */
+  async saveLocalAi(workspaceId: string, typed: string, key?: string) {
+    const old = await this.localAi(workspaceId), address = typed.trim() ? localAddress(typed) : '', k = key || (old?.address === address ? old.key : '');
+    await this.core.setWorkspaceSetting(workspaceId, 'voice_local', { address, keyEnc: address && k ? this.box.encrypt(k) : null });
+  }
+  /** What a talk with this agent connects to. */
+  private async voiceOf(a: Agent): Promise<{ apiKey: string; address?: string } | null> {
+    if (a.model === LOCAL) { const l = await this.localAi(a.workspace_id); return l && { apiKey: l.key, address: l.address }; }
+    const k = await this.voiceKey(a.workspace_id);
+    return k && { apiKey: k.key };
+  }
   async saveKey(workspaceId: string, key: string) { await this.core.setWorkspaceSetting(workspaceId, 'voice_ai', { apiKeyEnc: key ? this.box.encrypt(key) : null }); }
   private async openAi(workspaceId: string) {
     const k = await this.voiceKey(workspaceId);
@@ -86,8 +103,11 @@ export class AgentService {
     return this.managed(admin, u.id);
   }
   async save(admin: User, id: string, p: Partial<Pick<Agent, 'instructions' | 'opening' | 'guide' | 'mode' | 'model' | 'voice' | 'pace' | 'tell_prices' | 'transfer'>>) {
-    await this.managed(admin, id);
+    const a = await this.managed(admin, id);
     const row = Object.fromEntries(Object.entries(p).filter(([, v]) => v !== undefined));
+    // each kind of AI has its own voices
+    const voices: readonly string[] = (p.model ?? a.model) === LOCAL ? LOCAL_VOICES : VOICES;
+    if (!voices.includes(p.voice ?? a.voice)) row.voice = voices[0];
     if (Object.keys(row).length) await this.sql`update phone_agents set ${this.sql({ ...row, updated_at: new Date() } as Record<string, any>)} where user_id = ${id}`;
     return this.managed(admin, id);
   }
@@ -96,7 +116,7 @@ export class AgentService {
   /** What still keeps an agent from answering in its projects. */
   async problems(a: Agent & { projects: string[] }): Promise<string[]> {
     const out: string[] = [];
-    if (!await this.voiceKey(a.workspace_id)) out.push('Add an OpenAI API key.');
+    if (!await this.voiceOf(a)) out.push(a.model === LOCAL ? 'Enter the address of the computer that runs the AI.' : 'Add an OpenAI API key.');
     if (!a.projects.length) out.push('Pick at least one project.');
     if (!a.instructions.trim()) out.push('Write what it should know and do.');
     for (const id of a.projects) {
@@ -116,13 +136,13 @@ export class AgentService {
     const [a] = await this.rows('project', projectId);
     if (!a || !a.instructions.trim()) return null;
     if (a.mode !== 'always' && !(when === 'closed') && !(when === 'unanswered' && a.mode === 'unanswered')) return null;
-    return await this.welcomes(projectId) && await this.voiceKey(a.workspace_id) ? a : null;
+    return await this.welcomes(projectId) && await this.voiceOf(a) ? a : null;
   }
 
   // ---- what it knows ----
   async setup(a: Agent, projectId: string, o: { call: CallLike | null; open: boolean; timeZone: string }): Promise<TalkSetup> {
-    const key = await this.voiceKey(a.workspace_id);
-    if (!key) throw badRequest('Add an OpenAI API key first');
+    const voice = await this.voiceOf(a);
+    if (!voice) throw badRequest(a.model === LOCAL ? 'Enter the address of the computer that runs the AI first' : 'Add an OpenAI API key first');
     const project = await this.core.getProject(projectId);
     if (!project) throw notFound('Project not found');
     const lead = o.call ? await this.leadOf(o.call) : null;
@@ -140,7 +160,7 @@ export class AgentService {
     // a very long text of the owner comes before the list of cars and the guide
     if (live && prompt(p).length > LIVE_CHARS) p.cars = '';
     if (live && prompt(p).length > LIVE_CHARS) p.guide = p.guide.slice(0, Math.max(0, p.guide.length - (prompt(p).length - LIVE_CHARS)));
-    return { apiKey: key.key, model: a.model, voice: a.voice, pace: a.pace, opening: fill(a.opening), tools: toolsFor(p.transfer), instructions: prompt(p), backend: live ? helperPrompt(p) : '' };
+    return { ...voice, model: a.model, voice: a.voice, pace: a.pace, opening: fill(a.opening), tools: toolsFor(p.transfer), instructions: prompt(p), backend: live ? helperPrompt(p) : '' };
   }
   private async leadOf(c: CallLike): Promise<Lead | null> {
     const phone = normalizePhone(c.phone);
@@ -179,11 +199,14 @@ export class AgentService {
   }
 
   // ---- trying it out in the browser ----
+  async trySetup(admin: User, id: string, projectId: string) {
+    const agent = await this.managed(admin, id);
+    await this.core.assertProjectAccess(admin, projectId);
+    return { agent, setup: await this.setup(agent, projectId, { call: null, open: true, timeZone: 'America/New_York' }) };
+  }
   /** The browser talks to OpenAI directly: with a one-time key, or for GPT-Live through a connection made here from its offer. The real key stays here. */
   async tryOut(admin: User, id: string, projectId: string, offer?: string): Promise<{ secret?: string; answer?: string; opening: string }> {
-    const a = await this.managed(admin, id);
-    await this.core.assertProjectAccess(admin, projectId);
-    const s = await this.setup(a, projectId, { call: null, open: true, timeZone: 'America/New_York' }), ai = await this.openAi(a.workspace_id);
+    const { agent: a, setup: s } = await this.trySetup(admin, id, projectId), ai = await this.openAi(a.workspace_id);
     if (isLive(a.model) && !offer) throw badRequest('Reload the page and try again');
     try {
       if (isLive(a.model)) return { answer: (await ai.live.create({ session: liveSessionOf(s, false) as any, transport: { type: 'webrtc', sdp: offer! } })).transport.sdp, opening: liveOpening(s.opening) };
@@ -215,6 +238,25 @@ export class AgentService {
       if (i) trips.push(took);
     }
     return Math.max(0, Math.round(trips.sort((x, y) => x - y)[2]));
+  }
+
+  /** Is the AI computer there, how far away is it, and how many calls can it take at once? */
+  async checkLocal(workspaceId: string): Promise<{ ms: number; calls: number }> {
+    const l = await this.localAi(workspaceId);
+    if (!l) throw badRequest('Enter the address of the computer that runs the AI first');
+    const trips: number[] = [];
+    let calls = 0;
+    for (let i = 0; i < 6; i++) {
+      const start = performance.now();
+      const r = await this.d.fetch(`${l.address.replace(/^ws/, 'http')}/v1/pool`, { headers: l.key ? { authorization: `Bearer ${l.key}` } : {}, redirect: 'error', signal: AbortSignal.timeout(8000) })
+        .catch(() => { throw badRequest('The CRM cannot reach that computer. Is it on, is the AI started, and is the address right?'); });
+      const body = await r.json().catch(() => null) as { size?: number } | null;
+      if (r.status === 401) throw badRequest('The computer is there, but the key is not right');
+      if (!r.ok || typeof body?.size !== 'number') throw badRequest('The computer is there, but its AI is not ready. It can take a while after it starts. Try again in a few minutes.');
+      calls = body.size;
+      if (i) trips.push(performance.now() - start);
+    }
+    return { ms: Math.round(trips.sort((x, y) => x - y)[2]), calls };
   }
 
   // ---- learning from real calls ----
