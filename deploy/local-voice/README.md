@@ -10,6 +10,18 @@ Runs the AI phone agent without OpenAI. The CRM stays on its server and sends th
 3. Get this folder onto the computer and run it. Windows, in PowerShell: `powershell -ExecutionPolicy Bypass -File start.ps1`. Linux: `bash start.sh`.
 4. It ends with an address and a key. In the CRM: Admin, AI phone agent, model "Your own computer". Enter both, press Check the connection, then Start talking.
 
+**On a rented machine, to try it**
+
+Rent a Linux machine with **Ubuntu 24.04**, an NVIDIA card with 24 GB (RTX 4090) and SSH as root. Docker and Tailscale are not needed. On the CRM server:
+
+1. `bash /opt/crm/deploy/local-voice/rent.sh` shows a key. Paste it as the SSH key when you rent the machine.
+2. `bash /opt/crm/deploy/local-voice/rent.sh ssh root@1.2.3.4 -p 40022`, with the SSH command the rental shows. It installs everything there and connects the CRM.
+3. In the CRM, the address is `crm-voice` and the key stays empty.
+
+`rent.sh stop` disconnects. **Delete the machine at the rental afterwards:** it costs money every hour, used or not. For the next one, run step 2 again with its address.
+
+`rent.sh` copies `machine.sh` there, which runs the same parts as below without Docker, with Ollama for the part that thinks. The CRM reaches it through an SSH tunnel in a container called `crm-voice`, so nothing on the rented machine is open to the internet. The container reconnects by itself, and starts the AI again after a restart. If something is wrong: `docker logs crm-voice` on the CRM server, `~/crm-voice/log` on the rented machine.
+
 **What runs**
 
 | | |
