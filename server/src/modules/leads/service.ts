@@ -25,9 +25,9 @@ export interface Lead {
   /** How the lead came in. */
   channel: LeadChannel;
   /** Notes typed straight into the leads list: a general comment and one per follow-up day. */
-  comment: string; day1_note: string; day2_note: string; day3_note: string;
+  comment: string; day1_note: string; day2_note: string; day3_note: string; day4_note: string; day5_note: string;
   /** When each day note was last written; null while the note is empty. */
-  day1_note_at: Date | null; day2_note_at: Date | null; day3_note_at: Date | null;
+  day1_note_at: Date | null; day2_note_at: Date | null; day3_note_at: Date | null; day4_note_at: Date | null; day5_note_at: Date | null;
   /** Set when an existing lead sends a new request; the list shows it on top, marked, until dismissed or emailed. */
   returned_at: Date | null;
   /** "Sent" tick in the leads list: set when the first email goes out, or by hand. */
@@ -260,7 +260,7 @@ export class LeadsService {
 
   async update(by: User, id: string, patch: Partial<Pick<Lead, 'first_name' | 'last_name' | 'email' | 'phone' |
     'status' | 'assigned_to' | 'vehicle_interest' | 'is_spam' | 'pickup_date' | 'delivery_date' | 'postal_code' |
-    'comment' | 'day1_note' | 'day2_note' | 'day3_note' | 'message_edit'>> & { answered_phone?: boolean; email_sent?: boolean; returning?: boolean }): Promise<Lead> {
+    'comment' | 'day1_note' | 'day2_note' | 'day3_note' | 'day4_note' | 'day5_note' | 'message_edit'>> & { answered_phone?: boolean; email_sent?: boolean; returning?: boolean }): Promise<Lead> {
     const lead = await this.getForUser(by, id);
     const email = patch.email === undefined ? undefined : patch.email === null || patch.email === '' ? null : normalizeEmail(patch.email);
     if (patch.email && !email) throw badRequest('Invalid email');
@@ -291,9 +291,13 @@ export class LeadsService {
         day1_note = ${patch.day1_note ?? lead.day1_note},
         day2_note = ${patch.day2_note ?? lead.day2_note},
         day3_note = ${patch.day3_note ?? lead.day3_note},
+        day4_note = ${patch.day4_note ?? lead.day4_note},
+        day5_note = ${patch.day5_note ?? lead.day5_note},
         day1_note_at = ${noteAt(patch.day1_note, lead.day1_note, lead.day1_note_at)},
         day2_note_at = ${noteAt(patch.day2_note, lead.day2_note, lead.day2_note_at)},
         day3_note_at = ${noteAt(patch.day3_note, lead.day3_note, lead.day3_note_at)},
+        day4_note_at = ${noteAt(patch.day4_note, lead.day4_note, lead.day4_note_at)},
+        day5_note_at = ${noteAt(patch.day5_note, lead.day5_note, lead.day5_note_at)},
         message_edit = ${patch.message_edit === undefined ? lead.message_edit : patch.message_edit},
         returned_at = ${patch.returning === false ? null : lead.returned_at},
         email_sent_at = ${patch.email_sent === undefined ? lead.email_sent_at : patch.email_sent ? (lead.email_sent_at ?? new Date()) : null},
