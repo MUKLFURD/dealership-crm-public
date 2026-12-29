@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { api, formatPhone, fullName, get, when, type Lead, type LeadStatus } from '../api';
 import { useSession } from '../session';
@@ -99,8 +99,13 @@ export default function Leads() {
   const now = useServerNow();
   const [q, setQ] = useState(params.get('q') ?? '');
   const status = params.get('status') ?? '';
-  /** Which leads the list shows: still in work (default), sold, lost, or all. Search looks through all of them. */
-  const group = (['potential', 'sold', 'lost', 'all'].includes(params.get('show') ?? '') ? params.get('show') : 'open') as 'open' | 'potential' | 'sold' | 'lost' | 'all';
+  /** The search in use (Enter in the search box). The board shows only its matches; the list keeps every row and goes to the match. */
+  const query = params.get('q') ?? '';
+  /** The search only matched leads outside the chosen tab, so the list shows All until the search is cleared. */
+  const [widened, setWidened] = useState(false);
+  /** Which leads the list shows: still in work (default), sold, lost, or all. */
+  const tab = (['potential', 'sold', 'lost', 'all'].includes(params.get('show') ?? '') ? params.get('show') : 'open') as 'open' | 'potential' | 'sold' | 'lost' | 'all';
+  const group = widened ? 'all' : tab;
   const mine = params.get('mine') === '1';
   const spam = params.get('spam') === '1';
   const [view, setView] = useState<'list' | 'board'>(() => (localStorage.getItem('crm_leads_view') === 'board' ? 'board' : 'list'));
@@ -120,6 +125,39 @@ export default function Leads() {
     scrolledBack.current = true;
     document.querySelector(`tr[data-lead="${selected}"]`)?.scrollIntoView({ block: 'center' });
   }, [data, selected]);
+
+  /** Leads matching the search, wherever they are; null while there is no answer yet. */
+  const [hits, setHits] = useState<Set<string> | null>(null);
+  const jump = useRef(false);
+  const searchBox = useRef<HTMLInputElement>(null);
+  const found = useMemo(() => (hits && data ? data.leads.filter((l) => hits.has(l.id)).map((l) => l.id) : []), [hits, data]);
+  const at = selected ? found.indexOf(selected) : -1;
+  const elsewhere = (hits?.size ?? 0) - found.length;
+  const goTo = (id: string) => { select(id); document.querySelector(`tr[data-lead="${id}"]`)?.scrollIntoView({ block: 'center' }); };
+  const step = (by: 1 | -1) => {
+    if (found.length) goTo(found[at < 0 ? (by === 1 ? 0 : found.length - 1) : (at + by + found.length) % found.length]);
+  };
+  useEffect(() => {
+    setHits(null); jump.current = false;
+    if (!query || !projectId || view !== 'list') return;
+    const p = new URLSearchParams({ projectId, q: query, limit: '5000' });
+    if (mine) p.set('assignedTo', user.id);
+    if (spam) p.set('spam', 'true');
+    let live = true;
+    get<{ leads: Lead[] }>(`/api/leads?${p}`).then((r) => {
+      if (!live) return;
+      jump.current = true;
+      setHits(new Set(r.leads.map((l) => l.id)));
+    }, (e) => { if (live) setError(e.message); });
+    return () => { live = false; };
+  }, [query, projectId, view, mine, spam, user.id]);
+  // A new answer: go to the first match (or stay on the selected row if it is one). None in this tab: look in All.
+  useEffect(() => {
+    if (!jump.current || !hits || !data) return;
+    if (found.length) { jump.current = false; goTo(at < 0 ? found[0] : found[at]); }
+    else if (hits.size && group !== 'all') setWidened(true); // jumps once All is loaded
+    else jump.current = false;
+  }, [hits, data]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const patchLocal = (id: string, p: Partial<Lead>) => setData((d) => d && { ...d, leads: d.leads.map((l) => (l.id === id ? { ...l, ...p } : l)) });
   const saveField = async (lead: Lead, body: Record<string, unknown>, local: Partial<Lead>) => {
@@ -165,11 +203,20 @@ export default function Leads() {
 
   const set = (k: string, v: string) => { const p = new URLSearchParams(params); if (v) p.set(k, v); else p.delete(k); setParams(p, { replace: true }); };
 
+  const search = () => {
+    const text = q.trim();
+    if (text && text === query) { if (view === 'list') step(1); return; }
+    setWidened(false); setError(''); set('q', text);
+  };
+  /** Back to the whole table, in the tab you were in; the row you were on stays selected. */
+  const clearSearch = () => { setQ(''); setWidened(false); if (query) set('q', ''); };
+
+  const boardQuery = view === 'board' ? query : '';
   useEffect(() => {
     if (!projectId) return;
     const p = new URLSearchParams();
     p.set('projectId', projectId);
-    if (view === 'list' && !params.get('q')) {
+    if (view === 'list') {
       if (group === 'potential' || group === 'sold' || group === 'lost') p.set('status', group);
       else if (group === 'open') { if (status) p.set('status', status); else p.set('open', 'true'); }
     }
@@ -177,22 +224,37 @@ export default function Leads() {
     p.set('order', 'created'); // rows keep their place: newest lead first, edits and emails don't move them
     if (mine) p.set('assignedTo', user.id);
     if (spam) p.set('spam', 'true');
-    if (params.get('q')) p.set('q', params.get('q')!);
-    get(`/api/leads?${p}`).then(setData, (e) => setError(e.message));
-  }, [projectId, status, group, mine, spam, params, user.id, view, reload]);
+    if (boardQuery) p.set('q', boardQuery);
+    let live = true; // a slow answer for the previous tab must not replace this one
+    get(`/api/leads?${p}`).then((d) => { if (live) setData(d); }, (e) => { if (live) setError(e.message); });
+    return () => { live = false; };
+  }, [projectId, status, group, mine, spam, boardQuery, user.id, view, reload]);
 
   if (!projectId) return <div className="empty">{user.role === 'admin' ? <>No projects in this workspace yet. <Link to="/projects">Create the first one</Link></> : 'You are not in any project yet. Ask an admin to add you.'}</div>;
 
   return (
     <>
-      <div className="head">
+      <div className={`head${query ? ' searching' : ''}`}>
         <h1>Leads</h1>
         <span className="muted">{projects.find((p) => p.id === projectId)?.name}</span>
         <span className="muted">{data ? `${data.total} total` : ''}</span>
         <div className="grow" />
         <button className="btn primary" onClick={() => setAdding(true)} disabled={adding}>+ Add lead</button>
-        <form onSubmit={(e) => { e.preventDefault(); set('q', q.trim()); }}>
-          <input placeholder="Search name, email or phone" value={q} onChange={(e) => setQ(e.target.value)} style={{ width: 260 }} />
+        <form className="lead-search" role="search" onSubmit={(e) => { e.preventDefault(); search(); }}>
+          {view === 'list' && query && q.trim() === query && hits && <span className="found" role="status">
+            {hits.size === 0 ? 'No match' : found.length === 0 ? '' : at < 0 ? `${found.length} found` : `${at + 1} of ${found.length}`}
+            {found.length > 1 && <>
+              <button type="button" className="btn small" aria-label="Previous match" title="Previous match" onClick={() => step(-1)}>↑</button>
+              <button type="button" className="btn small" aria-label="Next match" title="Next match (Enter)" onClick={() => step(1)}>↓</button></>}
+            {elsewhere > 0 && group !== 'all' && <button type="button" className="btn small" title="These matches are not in this tab" onClick={() => setWidened(true)}>{elsewhere}{found.length > 0 && ' more'} in All</button>}
+          </span>}
+          <span className="search-in">
+            <input ref={searchBox} aria-label="Search leads" placeholder="Search name, email or phone" value={q}
+              onChange={(e) => { if (e.target.value) setQ(e.target.value); else clearSearch(); }}
+              onKeyDown={(e) => { if (e.key === 'Escape' && q) { e.preventDefault(); clearSearch(); } }} />
+            {q && <button type="button" className="search-x" aria-label="Clear search" title="Clear search"
+              onClick={() => { clearSearch(); searchBox.current?.focus({ preventScroll: true }); }}>×</button>}
+          </span>
         </form>
       </div>
       <div className="row">
@@ -203,7 +265,7 @@ export default function Leads() {
         {view === 'list' && <div className="view-toggle" role="group" aria-label="Which leads">
           {([['open', 'In work'], ['potential', 'Potential'], ['sold', 'Sold'], ['lost', 'Lost'], ['all', 'All']] as const).map(([g, label]) => (
             <button key={g} className={group === g ? 'on' : ''} aria-pressed={group === g}
-              onClick={() => { const p = new URLSearchParams(params); if (g === 'open') p.delete('show'); else p.set('show', g); p.delete('status'); setParams(p, { replace: true }); }}>{label}</button>
+              onClick={() => { setWidened(false); const p = new URLSearchParams(params); if (g === 'open') p.delete('show'); else p.set('show', g); p.delete('status'); setParams(p, { replace: true }); }}>{label}</button>
           ))}
         </div>}
         {view === 'list' && group === 'open' && <select value={status} onChange={(e) => set('status', e.target.value)}>
