@@ -289,7 +289,7 @@ export class AiService {
    * The send queue, in two parts:
    * - first: new leads with a ready first-email draft;
    * - reply: leads whose latest email is from the customer, with the AI's suggested reply when there is one.
-   * Leads without an email address and spam are left out. Oldest first so nobody waits. mine: only leads assigned to the user.
+   * Leads without an email address and spam are left out. First emails go newest first, replies oldest first so nobody waits. mine: only leads assigned to the user.
    */
   async queue(user: User, f: { projectId?: string; mine?: boolean }): Promise<QueueItem[]> {
     const ids = await this.core.projectIdsFor(user);
@@ -320,7 +320,7 @@ export class AiService {
     }
     return items
       .filter((r) => r.lead && r.lead.email && !r.lead.is_spam && (!f.mine || r.lead.assigned_to === user.id))
-      .sort((a, b) => (a.section === b.section ? +a.since - +b.since : a.section === 'first' ? -1 : 1))
+      .sort((a, b) => (a.section !== b.section ? (a.section === 'first' ? -1 : 1) : a.section === 'first' ? +b.since - +a.since : +a.since - +b.since))
       .slice(0, 300);
   }
 
