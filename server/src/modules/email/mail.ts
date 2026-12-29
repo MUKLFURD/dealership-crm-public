@@ -113,11 +113,12 @@ export class MailService {
     const rows = await sql<MailThread[]>`
       with msgs as (
         select e.lead_id, l.email as addr, '' as from_name, e.direction, e.subject, e.text_body, e.created_at, e.created_at as saved_at,
-          false as unread, jsonb_array_length(e.attachments) > 0 as has_files
+          false as unread, jsonb_array_length(e.attachments) > 0 as has_files,
+          e.direction = 'out' and e.open_token is not null as tracked, e.opened_at
         from emails e join leads l on l.id = e.lead_id where e.project_id = ${projectId}
         union all
         select l.id, m.addr, case when m.direction = 'in' then m.from_name else '' end, m.direction, m.subject, m.text_body, m.created_at, m.saved_at,
-          m.read_at is null, jsonb_array_length(m.files) > 0
+          m.read_at is null, jsonb_array_length(m.files) > 0, false, null
         from mailbox_messages m
         left join lateral (select id from leads where project_id = m.project_id and email = m.addr order by created_at desc limit 1) l on true
         where m.project_id = ${projectId} and m.hidden_at is null
@@ -127,7 +128,8 @@ export class MailService {
           bool_or(unread) as copy_unread, bool_or(direction = 'in') as has_in, bool_or(direction = 'out') as has_out,
           max(saved_at) filter (where direction = 'in') as last_in_saved,
           (array_agg(from_name order by created_at desc) filter (where from_name <> ''))[1] as from_name,
-          (array_agg(json_build_object('subject', subject, 'snippet', left(text_body, 300), 'direction', direction, 'at', created_at) order by created_at desc)
+          (array_agg(json_build_object('subject', subject, 'snippet', left(text_body, 300), 'direction', direction, 'at', created_at,
+              'tracked', tracked, 'opened_at', opened_at) order by created_at desc)
             ${f.view === 'sent' ? sql`filter (where direction = 'out')` : sql``})[1] as last,
           max(created_at) ${f.view === 'sent' ? sql`filter (where direction = 'out')` : sql``} as last_at
           ${like ? sql`, bool_or(subject ilike ${like} or text_body ilike ${like} or addr ilike ${like} or from_name ilike ${like}) as hit` : sql``}
@@ -142,7 +144,7 @@ export class MailService {
         left join mail_threads mt on t.lead_id is null and mt.project_id = ${projectId} and mt.addr = t.addr
       )
       select key, lead_id, addr, name, last->>'subject' as subject, regexp_replace(last->>'snippet', '\\s+', ' ', 'g') as snippet,
-        last->>'direction' as direction, last_at, count, has_files, unread, starred, pinned, archived
+        last->>'direction' as direction, (last->>'tracked')::boolean as tracked, (last->>'opened_at')::timestamptz as opened_at, last_at, count, has_files, unread, starred, pinned, archived
       from x
       where ${{ inbox: sql`has_in and not archived`, sent: sql`has_out`, starred: sql`starred`, archived: sql`archived` }[f.view]}
         ${like ? sql`and (hit or name ilike ${like})` : sql``}
