@@ -465,6 +465,14 @@ tr.click:hover td.cell-ed { background: #fdf8ea; }
 .name-edit { all: unset; cursor: text; border-radius: 6px; padding: 0 4px; margin: 0 -4px; }
 .name-edit:hover { background: #eef1f5; }
 .name-edit:focus-visible { outline: 2px solid var(--blue); }
+.name-pen { all: unset; cursor: pointer; display: inline-flex; vertical-align: -2px; margin-left: 3px; padding: 2px; border-radius: 4px; color: var(--muted); opacity: .5; }
+.click:hover .name-pen, .row-sel .name-pen { opacity: 1; }
+.name-pen:hover { color: var(--blue); background: #fff; }
+.name-pen:focus-visible { outline: 2px solid var(--blue); opacity: 1; }
+.name-boxes { display: grid; gap: 3px; cursor: default; }
+.name-boxes input { width: 100%; min-width: 0; box-sizing: border-box; height: 26px; padding: 0 6px; font: inherit; }
+.name-boxes input.bad { border-color: var(--red); }
+.name-err { color: var(--red); font-size: 12px; font-weight: 400; }
 .conv.embedded { border: 0; border-radius: 0; background: none; }
 .conv.embedded .conv-bar { border: 1px solid var(--line); border-radius: 10px; }
 .conv.embedded .conv-title, .conv.embedded .msgs { padding-left: 0; padding-right: 0; }
