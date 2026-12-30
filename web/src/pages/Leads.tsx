@@ -9,6 +9,7 @@ import LeadBoard from '../components/LeadBoard';
 import AddLead from '../components/AddLead';
 import WhyLost from '../components/WhyLost';
 import { TodoChip } from '../components/LeadWork';
+import NameCell from '../components/NameCell';
 import NoteCell from '../components/NoteCell';
 import HScroll from '../components/HScroll';
 import CopyText from '../components/CopyText';
@@ -372,7 +373,7 @@ export default function Leads() {
                   onMouseDown={(e) => { e.currentTarget.draggable = !(e.target as HTMLElement).closest(NO_DRAG); select(l.id); }} onFocus={() => select(l.id)} onDoubleClick={(e) => { if (!(e.target as HTMLElement).closest('textarea, input, select, button')) nav(`/leads/${l.id}`); }}>
                   <td title="Drag to move this lead"><span className={`src src-${l.channel}`} title={SRC[l.channel]?.[1]}>{SRC[l.channel]?.[0] ?? 'R'}</span></td>
                   <td className="nowrap">{postedDay(l.created_at)}</td>
-                  <td><div style={{ fontWeight: 600 }}>{l.email_pinned && <span className="lead-flag" title="Pinned">📌</span>}{l.email_starred && <span className="lead-flag star" title="Starred">★</span>}{fullName(l)}{l.email_unread && <span className="unread-dot" title="Unread email" />}</div>{l.vehicle_interest && <div className="muted" style={{ fontSize: 12 }}>{l.vehicle_interest}</div>}{(l.open_todos ?? 0) > 0 && <TodoChip n={l.open_todos!} due={l.next_due ?? null} />}
+                  <td><div style={{ fontWeight: 600 }}>{l.email_pinned && <span className="lead-flag" title="Pinned">📌</span>}{l.email_starred && <span className="lead-flag star" title="Starred">★</span>}<NameCell lead={l} save={(first_name, last_name) => saveField(l, { first_name, last_name }, { first_name, last_name })} />{l.email_unread && <span className="unread-dot" title="Unread email" />}</div>{l.vehicle_interest && <div className="muted" style={{ fontSize: 12 }}>{l.vehicle_interest}</div>}{(l.open_todos ?? 0) > 0 && <TodoChip n={l.open_todos!} due={l.next_due ?? null} />}
                     {l.returned_at && <div className="returning-tag" title={`Was already a lead. New request ${new Date(l.returned_at).toLocaleString()}`}>
                       Returning · new request {postedDay(l.returned_at)}
                       <button type="button" aria-label="Dismiss returning mark" title="Seen, remove the mark" onClick={(e) => { e.stopPropagation(); dismissReturning(l); }}>×</button>
