@@ -114,6 +114,43 @@ describe('intake and leads', () => {
     expect((await s.app.inject({ method: 'POST', url: '/api/intake/nope', payload: {} })).statusCode).toBe(404);
   });
 
+  it('the same email or phone is the same lead, even under another name, and the differences are noted', async () => {
+    const p = await project();
+    const send = async (payload: object) => (await s.app.inject({ method: 'POST', url: `/api/intake/${p.intake_token}`, payload })).json();
+    const first = await send({ name: 'Maria Diaz', email: 'maria@x.com', phone: '(555) 111-2222' });
+    expect(await send({ name: 'Carlos Diaz', phone: '+1 555.111.2222', email: 'carlos@x.com' })).toMatchObject({ created: false, leadId: first.leadId });
+    expect(await send({ name: 'Rosa', email: 'MARIA@x.com', phone: '5559998888' })).toMatchObject({ created: false, leadId: first.leadId });
+    const { lead, timeline } = (await s.call(s.adminAuth, 'GET', `/api/leads/${first.leadId}`)).body;
+    expect(lead).toMatchObject({ first_name: 'Maria', last_name: 'Diaz', email: 'maria@x.com', phone: '5551112222' });
+    const notes = timeline.filter((e: any) => e.kind === 'inquiry').map((e: any) => e.body.note);
+    expect(notes[1]).toBe('Repeat inquiry. Name given this time: Carlos Diaz. Email given this time: carlos@x.com.');
+    expect(notes[2]).toBe('Repeat inquiry. Name given this time: Rosa. Phone given this time: (555) 999-8888.');
+    // the same person in another project is that project's own lead
+    const other = await project('Other');
+    expect((await s.app.inject({ method: 'POST', url: `/api/intake/${other.intake_token}`, payload: { email: 'maria@x.com' } })).json().created).toBe(true);
+  });
+
+  it('a form sent several times at once makes one lead', async () => {
+    const p = await project();
+    const all = await Promise.all(Array.from({ length: 12 }, () => s.app.inject({ method: 'POST', url: `/api/intake/${p.intake_token}`,
+      payload: { name: 'Ann', email: 'ann@x.com', phone: '5553334444' } })));
+    expect(all.filter((r) => r.json().created)).toHaveLength(1);
+    expect(new Set(all.map((r) => r.json().leadId)).size).toBe(1);
+  });
+
+  it('a lead cannot be edited into a duplicate of another one', async () => {
+    const p = await project();
+    const send = async (payload: object) => (await s.app.inject({ method: 'POST', url: `/api/intake/${p.intake_token}`, payload })).json().leadId;
+    await send({ name: 'Maria Diaz', email: 'maria@x.com', phone: '5551112222' });
+    const id = await send({ name: 'Tom', email: 'tom@x.com' });
+    const edit = (b: object) => s.call(s.adminAuth, 'PATCH', `/api/leads/${id}`, b);
+    const r = await edit({ phone: '(555) 111-2222' });
+    expect(r.status).toBe(400);
+    expect(JSON.stringify(r.body)).toContain('Another lead, Maria Diaz, already has this phone number');
+    expect((await edit({ email: 'maria@x.com' })).status).toBe(400);
+    expect((await edit({ first_name: 'Tomas', email: 'tom@x.com', phone: '5557778888' })).status).toBe(200);
+  });
+
   it('reopens a lost lead as working, keeps a sold lead sold, and notes it', async () => {
     const p = await project();
     const send = (payload: object) => s.app.inject({ method: 'POST', url: `/api/intake/${p.intake_token}`, payload });

@@ -19,8 +19,10 @@ The Metrics page also reads `/api/admin/metrics/email` (email module) and `/api/
 Everyone: `GET /api/attention`, for every project (admins) or the projects the user is in
 (due to-dos, pick-ups and deliveries today/tomorrow in US Eastern, sold leads without a pick-up date, ongoing deals, upcoming pick-ups).
 
-Matching repeat inquiries: same email or phone in the project. If the first names differ (two people sharing a family
-email or phone), the inquiry becomes its own lead, with a note naming the other one.
+Matching repeat inquiries: the same email or the same phone in the project is the same lead, even under another name. The lead keeps
+its own name, email and phone; different ones in the new inquiry are noted on the timeline. Inquiries are matched one at a time per
+project (advisory lock), so two that arrive together cannot make two leads. Changing a lead's email or phone to one that another lead
+in the project has is refused (400).
 
 - `GET /api/leads?followup=true`: the leads to follow up today, most urgent first, each with `followup: { level, reason, done }`. The rules are in `followup.ts`: potential leads on top, then who wrote and waits for an answer, then to-dos and days named in the newest comment, then urgent words in it, then the rest. Left out: lost and sold leads, 3 follow-ups done since the latest inquiry (filled day notes, or days we wrote or called after the first contact), a comment that says 407, wanna come or full loan, a comment since the latest inquiry that says not interested, bought elsewhere or wrong number, leads worked on or received today, a comment that names a later day, and inquiries older than 14 days with nothing due (potential leads stay). Ongoing deals only show when something is due.
 - Leads with an email but no phone number get follow-up emails instead of calls (`emailFollowUpDue()` in `followup.ts`; the AI module writes them): due 2 days (US Eastern dates) after our last email while they have not answered, at most 3 since they last wrote, and stopped by the same comments, by a comment that names a later day, and by × for that day. Leads whose last email is over 14 days old are left alone (potential leads stay). In between, a regular follow-up for them stays off the Follow-up list too.
