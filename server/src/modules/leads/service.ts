@@ -96,7 +96,7 @@ export class LeadsService {
 
   async list(user: User, f: { projectId?: string; status?: LeadStatus; assignedTo?: string; q?: string;
     spam?: boolean; /** everything but lost leads (a returning lead shows even if lost) */ open?: boolean;
-    /** created: a fixed order, newest lead first, that edits and emails don't change (the leads page). Default: latest activity first. */
+    /** created: a fixed order, newest lead first, that edits and emails don't change, with the rows this user dragged in their place (the leads page). Default: latest activity first. */
     order?: 'activity' | 'created'; limit?: number; offset?: number }) {
     const ids = await this.core.projectIdsFor(user);
     if (ids.length === 0) return { leads: [], total: 0 };
@@ -117,7 +117,8 @@ export class LeadsService {
           ${qDigits && qDigits.length >= 3 ? sql`or phone like ${'%' + qDigits + '%'}` : sql``}
         )` : sql``}`;
     // message: what the customer wrote in their latest inquiry, for the list view
-    const leads = await sql<(Lead & { message: string | null })[]>`select leads.*,
+    const fixed = f.order === 'created';
+    const leads = await sql<(Lead & { message: string | null; placed?: boolean })[]>`select leads.*, ${fixed ? sql`p.lead_id is not null as placed,` : sql``}
       coalesce(leads.message_edit, (select e.body->>'message' from lead_events e where e.lead_id = leads.id and e.kind = 'inquiry'
         order by e.created_at desc, e.id desc limit 1)) as message,
       (select count(*)::int from lead_todos t where t.lead_id = leads.id and t.done_at is null) as open_todos,
@@ -126,12 +127,46 @@ export class LeadsService {
       (select jsonb_build_object('id', e.id, 'text', e.body->>'text', 'at', e.created_at, 'by', u.name)
         from lead_events e left join users u on u.id = e.user_id
         where e.lead_id = leads.id and e.kind = 'note' order by e.created_at desc, e.id desc limit 1) as last_comment
-      from leads ${where}
-      order by ${f.order === 'created' ? sql`(case status when 'deal' then 0 when 'potential' then 1 else 2 end),` : sql``}
-        (returned_at is not null) desc, email_pinned desc,
-        ${f.order === 'created' ? sql`created_at desc, id desc` : sql`last_activity_at desc`} limit ${Math.min(f.limit ?? 50, LIST_MAX)} offset ${f.offset ?? 0}`;
+      from leads ${fixed ? this.placesOf(user.id) : sql``} ${where}
+      order by ${fixed ? sql`k_rank, k_returned desc, k_pinned desc, k_at desc, k_tie desc, k_seq desc`
+        : sql`(returned_at is not null) desc, email_pinned desc, last_activity_at desc`} limit ${Math.min(f.limit ?? 50, LIST_MAX)} offset ${f.offset ?? 0}`;
     const [{ n }] = await sql<{ n: number }[]>`select count(*)::int as n from leads ${where}`;
     return { leads, total: n };
+  }
+
+  /** Joins the places this user gave to leads by dragging them (p, only those that still count), and the leads table's sort key (k). */
+  private placesOf(userId: string) {
+    const rank = this.sql`(case leads.status when 'deal' then 0 when 'potential' then 1 else 2 end)`;
+    return this.sql`
+      left join lead_places p on p.lead_id = leads.id and p.user_id = ${userId} and p.was_rank = ${rank}
+        and (leads.returned_at is null or leads.returned_at <= p.placed_at) and (p.was_pinned or not leads.email_pinned)
+      cross join lateral (select coalesce(p.key_rank, ${rank}) as k_rank, coalesce(p.key_returned, leads.returned_at is not null) as k_returned,
+        coalesce(p.key_pinned, leads.email_pinned) as k_pinned, coalesce(p.key_at, leads.created_at) as k_at,
+        coalesce(p.key_tie, leads.id) as k_tie, coalesce(p.key_seq, 0) as k_seq, ${rank} as own_rank) k`;
+  }
+
+  /** The user dragged a lead in the leads table: puts it right above or below another one, for this user only. */
+  async place(user: User, id: string, next: { id: string; side: 'above' | 'below' }) {
+    const lead = await this.getForUser(user, id), other = await this.getForUser(user, next.id);
+    if (id === next.id || lead.project_id !== other.project_id) throw badRequest('Move the lead next to another lead of the same project');
+    const up = next.side === 'above', sql = this.sql;
+    // between the other row and whatever already sits on that side of it
+    await sql`
+      with o as (select k.* from leads ${this.placesOf(user.id)} where leads.id = ${next.id}),
+        me as (select own_rank, email_pinned from leads ${this.placesOf(user.id)} where leads.id = ${id}),
+        taken as (select key_seq as seq from lead_places, o where user_id = ${user.id} and lead_id <> ${id} and key_tie = o.k_tie union select 0),
+        edge as (select ${up ? sql`min(seq)` : sql`max(seq)`} as seq from taken, o where ${up ? sql`seq > o.k_seq` : sql`seq < o.k_seq`})
+      insert into lead_places (user_id, lead_id, key_rank, key_returned, key_pinned, key_at, key_tie, key_seq, was_rank, was_pinned)
+      select ${user.id}, ${id}, o.k_rank, o.k_returned, o.k_pinned, o.k_at, o.k_tie,
+        coalesce((o.k_seq + edge.seq) * 0.5, o.k_seq + ${up ? 1 : -1}::int), me.own_rank, me.email_pinned from o, me, edge
+      on conflict (user_id, lead_id) do update set key_rank = excluded.key_rank, key_returned = excluded.key_returned, key_pinned = excluded.key_pinned,
+        key_at = excluded.key_at, key_tie = excluded.key_tie, key_seq = excluded.key_seq, was_rank = excluded.was_rank, was_pinned = excluded.was_pinned, placed_at = now()`;
+  }
+
+  /** Back to the automatic order in this project, for this user. */
+  async clearPlaces(user: User, projectId: string) {
+    if (!(await this.core.canAccessProject(user, projectId))) throw notFound('Project not found');
+    await this.sql`delete from lead_places where user_id = ${user.id} and lead_id in (select id from leads where project_id = ${projectId})`;
   }
 
   async timeline(leadId: string): Promise<LeadEvent[]> {

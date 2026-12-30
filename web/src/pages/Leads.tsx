@@ -90,6 +90,51 @@ function useColumnWidths(userId: string, projectId: string | null) {
   return { widths, startResize, reset };
 }
 
+/**
+ * Drag a row to another place. Any part of a row that is not a control or a text box can be dragged.
+ * The line that shows where it lands is drawn straight on the row, so a long table is not rendered again on every move.
+ */
+function useRowDrag(onMove: (id: string, next: { id: string; side: 'above' | 'below' }) => void) {
+  const drag = useRef<{ id: string; row: HTMLElement } | null>(null);
+  const mark = useRef<{ row: HTMLElement; side: 'above' | 'below' } | null>(null);
+  const clear = () => { mark.current?.row.classList.remove('drop-above', 'drop-below'); mark.current = null; };
+  const rowOf = (e: React.SyntheticEvent) => (e.target as HTMLElement).closest<HTMLElement>('tr[data-lead]');
+  return {
+    onDragStart: (e: React.DragEvent) => {
+      const row = rowOf(e);
+      if (!row || e.target !== row) return; // selected text or a link
+      e.dataTransfer.setData('application/x-crm-lead', row.dataset.lead!);
+      e.dataTransfer.effectAllowed = 'move';
+      drag.current = { id: row.dataset.lead!, row };
+      row.classList.add('row-dragging');
+    },
+    onDragOver: (e: React.DragEvent) => {
+      if (!drag.current) return;
+      e.preventDefault(); // also over the note boxes, so nothing lands in them
+      e.dataTransfer.dropEffect = 'move';
+      const row = rowOf(e);
+      if (!row) return;
+      const box = row.getBoundingClientRect(), side = e.clientY < box.top + box.height / 2 ? 'above' : 'below';
+      if (mark.current?.row === row && mark.current.side === side) return;
+      clear();
+      if (row === drag.current.row) return;
+      row.classList.add(`drop-${side}`);
+      mark.current = { row, side };
+    },
+    onDragLeave: (e: React.DragEvent) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) clear(); },
+    onDrop: (e: React.DragEvent) => {
+      if (!drag.current) return;
+      e.preventDefault();
+      const to = mark.current;
+      clear();
+      if (to) onMove(drag.current.id, { id: to.row.dataset.lead!, side: to.side });
+    },
+    onDragEnd: () => { clear(); drag.current?.row.classList.remove('row-dragging'); drag.current = null; },
+  };
+}
+/** Text boxes and controls keep the mouse for themselves; React does not touch draggable after this. */
+const NO_DRAG = 'textarea, input, select, button, a, .copy-text';
+
 export default function Leads() {
   const { projects, user, projectId } = useSession();
   const nav = useNavigate();
@@ -180,6 +225,32 @@ export default function Leads() {
     setError(''); patchLocal(lead.id, { email_sent_at: on ? new Date().toISOString() : null });
     try { await saveField(lead, { email_sent: on }, {}); }
     catch (e) { patchLocal(lead.id, { email_sent_at: lead.email_sent_at }); setError((e as Error).message); }
+  };
+
+  /** Puts a row in its new place at once; the server keeps it there for this user. */
+  const moveRow = async (id: string, next: { id: string; side: 'above' | 'below' }) => {
+    const rows = data?.leads ?? [], from = rows.findIndex((l) => l.id === id);
+    if (from < 0) return;
+    const rest = rows.filter((l) => l.id !== id), to = rest.findIndex((l) => l.id === next.id) + (next.side === 'below' ? 1 : 0);
+    if (to === from) return;
+    setError(''); select(id);
+    setData((d) => {
+      const lead = d?.leads.find((l) => l.id === id);
+      if (!d || !lead) return d;
+      const leads = d.leads.filter((l) => l.id !== id), at = leads.findIndex((l) => l.id === next.id);
+      if (at < 0) return d;
+      leads.splice(at + (next.side === 'below' ? 1 : 0), 0, { ...lead, placed: true });
+      return { ...d, leads };
+    });
+    try { await api('PUT', `/api/leads/${id}/place`, next); }
+    catch (e) { setError((e as Error).message); setReload((n) => n + 1); }
+  };
+  const rowDrag = useRowDrag(moveRow);
+  const resetOrder = async () => {
+    if (!confirm('Put all the leads you moved back in the automatic order?')) return;
+    setError('');
+    try { await api('DELETE', `/api/leads/places?projectId=${projectId}`); setReload((n) => n + 1); }
+    catch (e) { setError((e as Error).message); }
   };
 
   const changeStatus = async (lead: Lead, to: LeadStatus) => {
@@ -274,6 +345,7 @@ export default function Leads() {
         </select>}
         <label className="row muted"><input type="checkbox" checked={mine} onChange={(e) => set('mine', e.target.checked ? '1' : '')} style={{ height: 'auto' }} /> Only mine</label>
         <label className="row muted"><input type="checkbox" checked={spam} onChange={(e) => set('spam', e.target.checked ? '1' : '')} style={{ height: 'auto' }} /> Spam</label>
+        {view === 'list' && data?.leads.some((l) => l.placed) && <button className="btn small" onClick={resetOrder} title="Put the leads you moved back where they were: deals and potential first, then newest first">Reset order</button>}
       </div>
       {adding && <AddLead projectId={projectId} onClose={() => setAdding(false)} />}
       {losing && <WhyLost lead={losing} save={(reason) => markLost(losing, reason)} onClose={() => setLosing(null)} />}
@@ -291,14 +363,14 @@ export default function Leads() {
                 <span className="col-grip" role="separator" aria-orientation="vertical" aria-label={`Resize ${c.label} column`} title="Drag to resize, double-click to reset"
                   onPointerDown={(e) => cols.startResize(c.key, e)} onDoubleClick={() => cols.reset(c.key)} onClick={(e) => e.stopPropagation()} />
               </th>))}</tr></thead>
-            <tbody>
+            <tbody {...rowDrag}>
               {data?.leads.map((l) => {
                 const area = areaInfo(l.phone);
                 return (
                 <tr key={l.id} data-lead={l.id} aria-selected={selected === l.id}
                   className={`click row-${l.status}${l.returned_at ? ' row-returning' : ''}${selected === l.id ? ' row-sel' : ''}`}
-                  onMouseDown={() => select(l.id)} onFocus={() => select(l.id)} onDoubleClick={(e) => { if (!(e.target as HTMLElement).closest('textarea, input, select, button')) nav(`/leads/${l.id}`); }}>
-                  <td><span className={`src src-${l.channel}`} title={SRC[l.channel]?.[1]}>{SRC[l.channel]?.[0] ?? 'R'}</span></td>
+                  onMouseDown={(e) => { e.currentTarget.draggable = !(e.target as HTMLElement).closest(NO_DRAG); select(l.id); }} onFocus={() => select(l.id)} onDoubleClick={(e) => { if (!(e.target as HTMLElement).closest('textarea, input, select, button')) nav(`/leads/${l.id}`); }}>
+                  <td title="Drag to move this lead"><span className={`src src-${l.channel}`} title={SRC[l.channel]?.[1]}>{SRC[l.channel]?.[0] ?? 'R'}</span></td>
                   <td className="nowrap">{postedDay(l.created_at)}</td>
                   <td><div style={{ fontWeight: 600 }}>{l.email_pinned && <span className="lead-flag" title="Pinned">📌</span>}{l.email_starred && <span className="lead-flag star" title="Starred">★</span>}{fullName(l)}{l.email_unread && <span className="unread-dot" title="Unread email" />}</div>{l.vehicle_interest && <div className="muted" style={{ fontSize: 12 }}>{l.vehicle_interest}</div>}{(l.open_todos ?? 0) > 0 && <TodoChip n={l.open_todos!} due={l.next_due ?? null} />}
                     {l.returned_at && <div className="returning-tag" title={`Was already a lead. New request ${new Date(l.returned_at).toLocaleString()}`}>
