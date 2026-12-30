@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { api, get, workspaceHeader } from '../api';
 import { statusLabel } from '../components/StatusPill';
 import type { LeadStatus } from '../api';
+import { useFileDrop } from '../lib/fileDrop';
 import { usePhone, usePhoneChanges } from './PhoneProvider';
 import { Icon } from './icons';
 import { clock, fileSize, RESULT_CHOICES, RESULTS, middle, seconds, showPhone, type PhoneCall, type PhoneFile, type PhoneText, type PhoneThread as Thread } from './types';
@@ -186,6 +187,8 @@ function Player({ c }: { c: PhoneCall }) {
   );
 }
 
+const TEXT_FILES = 'image/*,video/mp4,application/pdf';
+
 function Composer({ t }: { t: Thread }) {
   const { phone, from, setFrom } = usePhone();
   const [text, setText] = useState(drafts.get(t.id) ?? '');
@@ -195,6 +198,8 @@ function Composer({ t }: { t: Thread }) {
   const [err, setErr] = useState('');
   const area = useRef<HTMLTextAreaElement>(null);
   const write = (v: string) => { setText(v); drafts.set(t.id, v); };
+  const drop = useFileDrop({ className: 'pt-compose', label: 'Drop pictures and files to attach them', accept: TEXT_FILES,
+    disabled: !!busy || phone?.numbers.find((n) => n.id === from)?.kind === 'sip', onFiles: (f) => attach(f), onError: (m) => { if (m) setErr(m); } });
   if (!phone || t.phone === 'hidden') return null;
   const mine = phone.numbers.filter((n) => n.mine), number = mine.find((n) => n.id === from);
   if (!mine.length) return <div className="pt-none muted">{phone.numbers.length ? 'No phone number of this project is assigned to you, so you can only read here.' : 'This project has no phone number yet.'}</div>;
@@ -228,7 +233,7 @@ function Composer({ t }: { t: Thread }) {
   };
   const sip = number?.kind === 'sip';
   return (
-    <form className="pt-compose" onSubmit={send} onPaste={(e) => { const f = [...e.clipboardData.files]; if (f.length) { e.preventDefault(); attach(f); } }}>
+    <form {...drop} onSubmit={send} onPaste={(e) => { const f = [...e.clipboardData.files]; if (f.length) { e.preventDefault(); attach(f); } }}>
       {t.opted_out && <div className="err">They texted STOP. Texts to them are blocked until they text START.</div>}
       {sip && <div className="muted">{number.label} is a SIP number. Texts only work from a Twilio number.</div>}
       {files.length > 0 && <div className="row">{files.map((f) => <span key={f.id} className="pt-chip">{f.mime.startsWith('image/') ? <img src={`/api/phone/files/${f.id}`} alt="" /> : <Icon name="file" />}{f.name}<button type="button" aria-label={`Remove ${f.name}`} onClick={() => setFiles(files.filter((x) => x !== f))}>×</button></span>)}</div>}
@@ -242,7 +247,7 @@ function Composer({ t }: { t: Thread }) {
         <div className="r">
           <div className="pt-menu"><button type="button" className="btn" aria-label="Add emoji" title="Add emoji" aria-expanded={emoji} disabled={sip} onClick={() => setEmoji(!emoji)}><Icon name="smile" size={19} /></button>
             {emoji && <div className="pt-emoji">{EMOJI.map(([e, n]) => <button key={n} type="button" aria-label={n} title={n} onClick={() => put(e)}>{e}</button>)}</div>}</div>
-          <label className="btn" title="Attach pictures and files"><Icon name="clip" size={18} /><input type="file" multiple accept="image/*,video/mp4,application/pdf" aria-label="Attach pictures and files" disabled={sip}
+          <label className="btn" title="Attach pictures and files, or drag them here"><Icon name="clip" size={18} /><input type="file" multiple accept={TEXT_FILES} aria-label="Attach pictures and files" disabled={sip}
             onChange={(e) => { attach([...(e.target.files ?? [])]); e.target.value = ''; }} /></label>
           <button className="btn primary" disabled={sip || !!busy || (!text.trim() && !files.length)}>Send</button>
         </div>

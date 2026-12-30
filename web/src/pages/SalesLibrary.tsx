@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react';
 import { api, get, workspaceHeader } from '../api';
+import { useFileDrop } from '../lib/fileDrop';
 
 interface Guide {
   id: string; title: string; about: string; notes: string; active: boolean; builtin: boolean; edited: boolean;
   status: 'reading' | 'ready' | 'failed'; error: string | null; parts: number; parts_done: number;
 }
+const BOOKS = '.pdf,.epub,.docx,.txt,.md';
 const MAX_BYTES = 50 * 1024 * 1024;
 
 /** Admin tab: the sales methods and books the AI uses when it writes emails. */
@@ -17,6 +19,7 @@ export default function SalesLibrary() {
   useEffect(() => { load(); }, []);
   const reading = !!guides?.some((g) => g.status === 'reading');
   useEffect(() => { if (!reading) return; const t = setInterval(load, 3000); return () => clearInterval(t); }, [reading]);
+  const drop = useFileDrop({ className: 'card sl', label: 'Drop books to add them', accept: BOOKS, disabled: !!busy, onFiles: (f) => upload(f), onError: (m) => { if (m) setErr(m); } });
   if (!guides) return err ? <div className="err">{err}</div> : null;
 
   const run = async (what: string, f: () => Promise<{ guides: Guide[] }>, done = '') => {
@@ -55,7 +58,7 @@ export default function SalesLibrary() {
     : g.status === 'failed' ? g.error : g.builtin ? g.about + (g.edited ? ' Changed by you.' : '') : 'Your book';
 
   return (
-    <div className="card sl">
+    <div {...drop}>
       <div><h2>Sales library</h2>
         <div className="muted">The AI uses the guides that are on in every email it writes in this workspace. It picks what fits each customer. Your instructions and each project's email guide always win.</div></div>
       <div className="sl-list">{guides.map((g) => (
@@ -79,11 +82,11 @@ export default function SalesLibrary() {
         </div>
       ))}</div>
       <div className="row">
-        <label className="btn with-icon" aria-disabled={!!busy}>Upload a book<input type="file" hidden multiple accept=".pdf,.epub,.docx,.txt,.md" disabled={!!busy}
+        <label className="btn with-icon" aria-disabled={!!busy}>Upload a book<input type="file" hidden multiple accept={BOOKS} disabled={!!busy}
           onChange={(e) => { const f = [...(e.target.files ?? [])]; e.target.value = ''; if (f.length) upload(f); }} /></label>
         {busy && <span className="muted">{busy}</span>}{err && <span className="err">{err}</span>}{msg && <span className="ok">{msg}</span>}
       </div>
-      <div className="muted">PDF, EPUB, Word or text, up to 50 MB. The AI reads the whole book once with your AI key and writes a short guide from it, which you can edit here. The book itself is not kept.</div>
+      <div className="muted">PDF, EPUB, Word or text, up to 50 MB. You can also drag books here. The AI reads the whole book once with your AI key and writes a short guide from it, which you can edit here. The book itself is not kept.</div>
     </div>
   );
 }

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { api, get, workspaceHeader } from '../api';
+import { useFileDrop } from '../lib/fileDrop';
 import { useSession } from '../session';
 import VariableHelp from '../components/VariableHelp';
 import { tryTalk, type Said, type TryTalk } from './tryTalk';
@@ -163,6 +164,8 @@ function VoiceCard({ a, d, save, saveKey, saveLocal }: { a: Agent; d: Data; save
   );
 }
 
+const AUDIO = 'audio/*,.mp3,.m4a,.wav,.ogg,.webm,.flac';
+
 /** Real calls become text, and the AI writes from them how this team handles a call. */
 function Learn({ a, guide, setGuide, saveGuide }: { a: Agent; guide: string; setGuide: (g: string) => void; saveGuide: () => Promise<boolean> }) {
   const url = `/api/phone/agents/${a.id}`;
@@ -185,6 +188,7 @@ function Learn({ a, guide, setGuide, saveGuide }: { a: Agent; guide: string; set
       if (!r.ok) throw new Error((await r.json().catch(() => null))?.error ?? 'The upload did not work');
     }
   });
+  const drop = useFileDrop({ className: 'card ag-card', label: 'Drop call recordings', accept: AUDIO, disabled: !!busy, onFiles: upload, onError: (m) => { if (m) setErr(m); } });
   const write = () => run('Reading the calls. This can take a minute or two...', async () => {
     const r = await api('POST', `${url}/guide`);
     setGuide(r.guide); setNote(`Written from ${r.calls} call${r.calls === 1 ? '' : 's'}. Read it, change what you like, then save.`);
@@ -192,10 +196,10 @@ function Learn({ a, guide, setGuide, saveGuide }: { a: Agent; guide: string; set
   const ready = d?.lessons.filter((l) => l.status === 'ready').length ?? 0;
   const calls = d?.calls.filter((c) => !c.used) ?? [];
   return (
-    <div className="card ag-card">
+    <div {...drop}>
       <div><h2>Learn from your calls</h2><div className="muted">Add calls that went well. The AI reads them and writes down how your team handles a call: the order, the questions, the phrases. The agent then follows that. Ten or more good calls work better than one.</div></div>
       <div className="row">
-        <label className="btn with-icon" aria-disabled={!!busy}>Upload recordings<input type="file" hidden multiple accept="audio/*,.mp3,.m4a,.wav,.ogg,.webm,.flac" disabled={!!busy} onChange={(e) => { const f = [...(e.target.files ?? [])]; e.target.value = ''; if (f.length) upload(f); }} /></label>
+        <label className="btn with-icon" aria-disabled={!!busy} title="Pick recordings, or drag them here">Upload recordings<input type="file" hidden multiple accept={AUDIO} disabled={!!busy} onChange={(e) => { const f = [...(e.target.files ?? [])]; e.target.value = ''; if (f.length) upload(f); }} /></label>
         <button className="btn" onClick={() => setPicking(!picking)} aria-expanded={picking}>Pick calls from the CRM</button>
         <span className={err ? 'err' : 'muted'} role="status">{err || busy || note}</span>
       </div>

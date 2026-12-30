@@ -3,6 +3,7 @@ import { loadVariables } from './VariableHelp';
 import { workspaceHeader, api, get, type Draft, type Lead, type SavedDraft } from '../api';
 import { clearAiJob, jobFor, keepEmail, markSeen, startAiJob, useAiJobs, type EditorEmail, type Upload } from '../lib/aiJobs';
 import { useDraftSaving } from '../lib/savedDrafts';
+import { useFileDrop } from '../lib/fileDrop';
 import SavedDraftGate, { DraftStatus } from './SavedDraftGate';
 import { thumbUrl, photoUrl } from './CarPhotos';
 
@@ -20,7 +21,7 @@ const SIZES = [{ v: '2', label: 'Small' }, { v: '3', label: 'Normal' }, { v: '4'
  * The email editor, the same on a lead and on the Mail page: subject, formatted text, insert a template at the cursor,
  * ask the AI to write or change it, the car photos a first email starts with (removable, or swapped for another
  * car's photos when the wrong car was picked), pictures from the computer
- * (paper clip), Send and Discard. The signature is not shown; the server adds it when sending.
+ * (paper clip, or dragged onto the email), Send and Discard. The signature is not shown; the server adds it when sending.
  * The AI goes on when the user leaves this email; opening it again shows its version (lib/aiJobs.ts).
  * What the user writes is saved as they type (Mail > Drafts) and is here again when they come back.
  * Nothing is sent until the user clicks Send.
@@ -176,18 +177,20 @@ function Editor({ lead, draft, replyTo, sendLabel = 'Send', lockSubject = false,
     setDraftId(draft.id); setSubject(draft.subject); setHtml(draft.body_html); setPhotoIds(draft.photo_ids);
   }, [draft?.id]);
 
-  const addFiles = async (files: FileList | null) => {
-    if (!files?.length) return;
+  const addFiles = async (files: File[]) => {
+    if (!files.length) return;
     setBusy('upload'); setErr('');
     try {
       const form = new FormData();
-      for (const f of Array.from(files)) form.append('file', f, f.name);
+      for (const f of files) form.append('file', f, f.name);
       const res = await fetch(`/api/leads/${lead.id}/uploads`, { method: 'POST', body: form, credentials: 'same-origin', headers: workspaceHeader() });
       const data = await res.json().catch(() => null);
       if (!res.ok) throw new Error(data?.error ?? 'Upload failed');
       setUploads((u) => [...u, ...data.uploads]); touch();
     } catch (e) { setErr((e as Error).message); } finally { setBusy(''); if (fileInput.current) fileInput.current.value = ''; }
   };
+
+  const drop = useFileDrop({ className: 'composer', label: 'Drop pictures to attach them', accept: 'image/*', disabled: !!busy, onFiles: addFiles, onError: setErr });
 
   const send = async () => {
     if (busy) return;
@@ -259,7 +262,7 @@ function Editor({ lead, draft, replyTo, sendLabel = 'Send', lockSubject = false,
   ));
 
   return (
-    <div className="composer">
+    <div {...drop}>
       {locked
         ? <div className="subject-locked" title="Replies keep the conversation's subject"><span className="muted">Subject</span> {subject}</div>
         : <label className="f">Subject<input value={subject} onChange={(e) => { setSubject(e.target.value); touch(); }} placeholder="Subject" /></label>}
@@ -335,11 +338,11 @@ function Editor({ lead, draft, replyTo, sendLabel = 'Send', lockSubject = false,
           )}
         </div>
       )}
-      <input ref={fileInput} type="file" accept="image/*" multiple hidden onChange={(e) => addFiles(e.target.files)} />
+      <input ref={fileInput} type="file" accept="image/*" multiple hidden onChange={(e) => addFiles([...(e.target.files ?? [])])} />
 
       {err && <div className="err">{err}</div>}
       <div className="row">
-        <button className="btn clip" onClick={() => fileInput.current?.click()} disabled={!!busy} title="Attach pictures from your computer" aria-label="Attach pictures">
+        <button className="btn clip" onClick={() => fileInput.current?.click()} disabled={!!busy} title="Attach pictures from your computer, or drag them onto the email" aria-label="Attach pictures">
           {busy === 'upload' ? '…' : <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" /></svg>}
           {uploads.length > 0 && <span className="clip-n">{uploads.length}</span>}
         </button>
