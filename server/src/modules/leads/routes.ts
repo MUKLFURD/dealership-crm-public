@@ -34,6 +34,19 @@ export function leadsRoutes(app: FastifyInstance, leads: LeadsService, core: Cor
     return { widths: await leads.saveColumnWidths(user, projectId, widths) };
   });
 
+  // Rows dragged to another place in the leads table, per user
+  app.put('/api/leads/:id/place', async (req) => {
+    const user = requireUser(req);
+    const { id } = parse(idParam, req.params);
+    await leads.place(user, id, parse(z.object({ id: z.uuid(), side: z.enum(['above', 'below']) }), req.body));
+    return { ok: true };
+  });
+  app.delete('/api/leads/places', async (req) => {
+    const user = requireUser(req);
+    await leads.clearPlaces(user, parse(z.object({ projectId: z.uuid() }), req.query).projectId);
+    return { ok: true };
+  });
+
   app.get('/api/leads/:id', async (req) => {
     const user = requireUser(req);
     const { id } = parse(idParam, req.params);

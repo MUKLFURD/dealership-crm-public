@@ -104,6 +104,53 @@ describe('notes typed in the leads list', () => {
     expect(list.map((l: any) => l.email)).toEqual(['a@x.com', 'd@x.com', 'b@x.com', 'e@x.com', 'c@x.com']);
   });
 
+  it('keeps rows where a user dragged them, for that user only, with new leads and deals still on top', async () => {
+    const { p } = await projectWithLead('One', 'a@x.com');
+    const { lead: elsewhere } = await projectWithLead('Two', 'z@x.com');
+    const add = async (e: string) => { await s.app.inject({ method: 'POST', url: `/api/intake/${p.intake_token}`, payload: { email: `${e}@x.com`, first_name: 'X' } }); await settle(s); };
+    for (const e of ['b', 'c', 'd', 'e', 'f']) await add(e);
+    const list = async (as = s.adminAuth) => (await s.call(as, 'GET', `/api/leads?projectId=${p.id}&order=created`)).body.leads as any[];
+    const order = async (as = s.adminAuth) => (await list(as)).map((l) => l.email[0]).join('');
+    const ids = Object.fromEntries((await list()).map((l) => [l.email[0], l.id]));
+    const move = (e: string, side: string, to: string) => s.call(s.adminAuth, 'PUT', `/api/leads/${ids[e]}/place`, { id: ids[to], side });
+    expect(await order()).toBe('fedcba');
+
+    // any sequence of moves gives the order the user sees
+    let want = 'fedcba', seed = 7;
+    const rand = (n: number) => (seed = (seed * 1103515245 + 12345) % 2147483648) % n;
+    for (let i = 0; i < 60; i++) {
+      const e = want[rand(6)], rest = want.replace(e, ''), to = rest[rand(5)], side = rand(100) < 50 ? 'above' : 'below';
+      expect((await move(e, side, to)).status).toBe(200);
+      want = rest.replace(to, side === 'above' ? e + to : to + e);
+      expect(await order()).toBe(want);
+    }
+
+    // another user keeps the automatic order
+    await s.call(s.adminAuth, 'POST', '/api/users', { email: 'u@test.com', name: 'U', password: 'user-password-1', role: 'user', projectIds: [p.id] });
+    expect(await order(await s.login('u@test.com', 'user-password-1'))).toBe('fedcba');
+    expect((await s.call(s.adminAuth, 'DELETE', `/api/leads/places?projectId=${p.id}`)).status).toBe(200);
+    expect(await order()).toBe('fedcba');
+
+    await move('b', 'above', 'e');
+    expect(await order()).toBe('fbedca');
+    expect((await list()).filter((l) => l.placed).map((l) => l.email[0])).toEqual(['b']);
+    await add('g');
+    await s.call(s.adminAuth, 'PATCH', `/api/leads/${ids.b}`, { status: 'working' });
+    await s.call(s.adminAuth, 'PATCH', `/api/leads/${ids.a}`, { status: 'deal' });
+    expect(await order()).toBe('agfbedc');
+    // a moved lead that becomes a deal goes on top like any other
+    await s.call(s.adminAuth, 'PATCH', `/api/leads/${ids.b}`, { status: 'deal' });
+    expect(await order()).toBe('bagfedc');
+    // and one that asks again too
+    await move('c', 'below', 'f');
+    expect(await order()).toBe('bagfced');
+    await add('c');
+    expect((await list()).findIndex((l) => l.email === 'c@x.com')).toBe(2);
+
+    expect((await s.call(s.adminAuth, 'PUT', `/api/leads/${ids.c}/place`, { id: elsewhere.id, side: 'above' })).status).toBe(400);
+    expect((await move('c', 'above', 'c')).status).toBe(400);
+  });
+
   it('keeps leads-table column widths per user and project', async () => {
     const { p } = await projectWithLead('One', 'a@x.com');
     const { p: q } = await projectWithLead('Two', 'b@x.com');

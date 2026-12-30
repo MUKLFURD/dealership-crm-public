@@ -23,3 +23,4 @@ Matching repeat inquiries: same email or phone in the project. If the first name
 email or phone), the inquiry becomes its own lead, with a note naming the other one.
 
 - `GET /api/leads/columns?projectId=` and `PUT /api/leads/columns` `{ projectId, widths }`: the leads-table column widths each user dragged, kept per project (`lead_column_widths`).
+- `PUT /api/leads/:id/place` `{ id, side: 'above'|'below' }`: the user dragged a row in the leads table next to lead `id` (`lead_places`, per user). All other rows keep the automatic order, and new leads still come in on top. The place ends when the lead moves to or from Deal or Potential, asks again (returning) or gets pinned. `DELETE /api/leads/places?projectId=` puts the user's rows back in the automatic order. Rows with a place have `placed: true` in `GET /api/leads?order=created`.
