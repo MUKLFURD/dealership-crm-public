@@ -36,8 +36,8 @@ const COLS = [
 ] as const;
 type ColKey = (typeof COLS)[number]['key'];
 const MIN_COL = 36;
-/** Width of the × column, only in the Follow-up list. */
-const FU_COL = 38;
+/** Width of the column with × and open in a new tab, only in the Follow-up list. */
+const FU_COL = 70;
 const DAYS = [
   ['day1', 'day1_note', 'day1_note_at'],
   ['day2', 'day2_note', 'day2_note_at'],
@@ -229,6 +229,8 @@ export default function Leads() {
     try { await api('PATCH', `/api/leads/${lead.id}`, { returning: false }); }
     catch (e) { patchLocal(lead.id, { returned_at: lead.returned_at }); setError((e as Error).message); }
   };
+  /** Double click on a row. From the Follow-up list the lead opens in a new browser tab, so the list stays open behind it. */
+  const openLead = (id: string) => { if (following) window.open(`/leads/${id}`, '_blank', 'noopener'); else nav(`/leads/${id}`); };
   const takeOff = async (lead: Lead) => {
     setError('');
     try { await api('PUT', `/api/leads/${lead.id}/followup`, { off: true }); }
@@ -381,7 +383,7 @@ export default function Leads() {
         ) : (
           <table className="lead-grid-t" style={{ width: COLS.reduce((n, c) => n + cols.widths[c.key], following ? FU_COL : 0) }}>
             <colgroup>{following && <col style={{ width: FU_COL }} />}{COLS.map((c) => <col key={c.key} style={{ width: cols.widths[c.key] }} />)}</colgroup>
-            <thead><tr>{following && <th aria-label="Take off today's follow-ups" />}{COLS.map((c) => (
+            <thead><tr>{following && <th aria-label="Take off today's follow-ups, or open in a new tab" />}{COLS.map((c) => (
               <th key={c.key} className={'edit' in c ? 'ed' : undefined} title={'title' in c ? c.title : undefined}>
                 <span className="th-l">{c.label}</span>
                 <span className="col-grip" role="separator" aria-orientation="vertical" aria-label={`Resize ${c.label} column`} title="Drag to resize, double-click to reset"
@@ -393,8 +395,11 @@ export default function Leads() {
                 return (
                 <tr key={l.id} data-lead={l.id} aria-selected={selected === l.id}
                   className={`click row-${l.status}${l.returned_at ? ' row-returning' : ''}${selected === l.id ? ' row-sel' : ''}`}
-                  onMouseDown={(e) => { e.currentTarget.draggable = !following && !(e.target as HTMLElement).closest(NO_DRAG); select(l.id); }} onFocus={() => select(l.id)} onDoubleClick={(e) => { if (!(e.target as HTMLElement).closest('textarea, input, select, button')) nav(`/leads/${l.id}`); }}>
-                  {following && <td className="fu-x"><button type="button" aria-label={`Take ${fullName(l)} off today's follow-ups`} title="Take off today's follow-ups. The lead keeps its stage." onClick={(e) => { e.stopPropagation(); takeOff(l); }}>×</button></td>}
+                  onMouseDown={(e) => { e.currentTarget.draggable = !following && !(e.target as HTMLElement).closest(NO_DRAG); select(l.id); }} onFocus={() => select(l.id)} onDoubleClick={(e) => { if (!(e.target as HTMLElement).closest('textarea, input, select, button, a')) openLead(l.id); }}>
+                  {following && <td className="fu-x"><button type="button" aria-label={`Take ${fullName(l)} off today's follow-ups`} title="Take off today's follow-ups. The lead keeps its stage." onClick={(e) => { e.stopPropagation(); takeOff(l); }}>×</button>
+                    <a href={`/leads/${l.id}`} target="_blank" rel="noopener" draggable={false} aria-label={`Open ${fullName(l)} in a new tab`} title="Open in a new tab (or double-click the row)">
+                      <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M6.5 3H3v10h10V9.5M9.5 2.5h4v4M13.2 2.8 7.5 8.5" /></svg>
+                    </a></td>}
                   <td title={following ? undefined : 'Drag to move this lead'}><span className={`src src-${l.channel}`} title={SRC[l.channel]?.[1]}>{SRC[l.channel]?.[0] ?? 'R'}</span></td>
                   <td className="nowrap">{postedDay(l.created_at)}</td>
                   <td><div style={{ fontWeight: 600 }}>{l.email_pinned && <span className="lead-flag" title="Pinned">📌</span>}{l.email_starred && <span className="lead-flag star" title="Starred">★</span>}<NameCell lead={l} save={(first_name, last_name) => saveField(l, { first_name, last_name }, { first_name, last_name })} />{l.email_unread && <span className="unread-dot" title="Unread email" />}</div>{l.vehicle_interest && <div className="muted" style={{ fontSize: 12 }}>{l.vehicle_interest}</div>}{(l.open_todos ?? 0) > 0 && <TodoChip n={l.open_todos!} due={l.next_due ?? null} />}
