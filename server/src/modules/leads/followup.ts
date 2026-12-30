@@ -21,11 +21,22 @@ const LEAVE_OUT = [
   /\bfull[\s-]*loans?\b/g,
 ];
 
+const OTHER_PLACE = '(?:elsewhere|somewhere else|(?:from |at |with )?(?:another|a different|other) (?:dealer(?:ship)?|place|seller))';
+const NOT_BUYING = [
+  // "not interested in financing" is about the financing, not the car
+  /\b(?:not|no longer|isn't|isnt|wasn't|wasnt|ain't) (?:really |very |that )?interested\b(?! in (?:a |an |the |our |any )?(?:trad|financ|loan|leas|warrant|deliver|shipp))/g,
+  /\blost interest\b/g,
+  new RegExp(`\\b(?:bought|purchased|got|found)(?: (?:a|an|the|his|her|their|another|one|it|car|truck|suv|vehicle)){0,2} ${OTHER_PLACE}\\b`, 'g'),
+  /\balready (?:bought|purchased)\b(?!.*\bfrom us\b)/g,
+  /\bwrong (?:number|phone|person)\b/g,
+];
+
+const says = (text: string, phrases: RegExp[]) => plain(text).split(/[,;.!?\n]+(?!\d)/).some((part) => phrases.some((re) =>
+  [...part.matchAll(re)].some((m) => !NOT_BEFORE.test(part.slice(0, m.index)))));
 /** A comment says 407, wanna come or full loan ("doesn't want to come" and "no full loan" don't count). */
-export function leaveOut(text: string): boolean {
-  return plain(text).split(/[,;.!?\n]+(?!\d)/).some((part) => LEAVE_OUT.some((re) =>
-    [...part.matchAll(re)].some((m) => !NOT_BEFORE.test(part.slice(0, m.index)))));
-}
+export const leaveOut = (text: string) => says(text, LEAVE_OUT);
+/** A comment says they are not interested, bought elsewhere, or the number is wrong. */
+export const notBuying = (text: string) => says(text, NOT_BUYING);
 
 const WEEKDAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
 const PAST = /\b(?:called|spoke|talked|texted|emailed|sent|left|tried|last|yesterday|was|came|visited)\b/;
@@ -88,6 +99,8 @@ export function followUp(l: FollowUpFacts, now = new Date()): (FollowUp & { sort
 
   // Follow-ups since the latest inquiry: filled day notes, or days we wrote or called after the first contact, whichever is more.
   const since = Math.max(+l.created_at, +(l.asked_at ?? 0));
+  // A new request after "not interested" or "bought elsewhere" means they are buying again.
+  if (l.notes.some((n) => (!n.at || +n.at >= since) && notBuying(n.text))) return null;
   const out = l.out.filter((d) => +d >= since);
   const dayNotes = l.notes.filter((n) => n.day && (!n.at || +n.at >= since));
   const done = Math.max(dayNotes.length, new Set(out.map(dayOf)).size - 1, 0);

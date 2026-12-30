@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { dayAsked, followUp, leaveOut, soundsUrgent, type FollowUpFacts } from '../modules/leads/followup.js';
+import { dayAsked, followUp, leaveOut, notBuying, soundsUrgent, type FollowUpFacts } from '../modules/leads/followup.js';
 import { setup, settle } from './helpers.js';
 
 const at = (s: string) => new Date(s);
@@ -16,6 +16,17 @@ describe('follow-up rules', () => {
       expect(leaveOut(t), t).toBe(true);
     for (const t of ['', 'pays $407/mo', 'at 1,407 miles', '555-407-1234', '4070', "doesn't want to come", 'no full loan', 'not a full loan', 'loan approved', 'will come back to me'])
       expect(leaveOut(t), t).toBe(false);
+  });
+
+  it('leaves out who is not buying, until they ask again', () => {
+    for (const t of ['Not interested', 'no longer interested', "isn’t interested anymore", 'called, not really interested', 'lost interest', 'bought elsewhere', 'Bought a car somewhere else',
+      'got one from another dealer', 'purchased at a different dealership', 'already bought', 'WRONG NUMBER', 'wrong person', "Why it's lost: Bought from another dealer"])
+      expect(notBuying(t), t).toBe(true);
+    for (const t of ['very interested', 'not interested in financing', 'not interested in a trade-in', "hasn't bought elsewhere", 'already bought two cars from us', 'new number', 'got another call', 'looking elsewhere too'])
+      expect(notBuying(t), t).toBe(false);
+    expect(why({ notes: [note('Not interested')] })).toBeNull();
+    expect(why({ status: 'potential', notes: [note('wrong number', '2026-12-28T15:00:00Z', true)] })).toBeNull();
+    expect(why({ created_at: at('2026-11-01T15:00:00Z'), asked_at: at('2026-12-28T15:00:00Z'), notes: [note('bought elsewhere', '2026-11-03T15:00:00Z')] })).toBe('Follow-up 1 of 3');
   });
 
   it('reads the day a comment asks for', () => {
