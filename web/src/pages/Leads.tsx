@@ -231,6 +231,8 @@ export default function Leads() {
   };
   /** Double click on a row. From the Follow-up list the lead opens in a new browser tab, so the list stays open behind it. */
   const openLead = (id: string) => { if (following) window.open(`/leads/${id}`, '_blank', 'noopener'); else nav(`/leads/${id}`); };
+  /** Scroll click (middle button) on any part of a row opens the lead in a new browser tab. Real links already do that themselves. */
+  const isScrollClick = (e: React.MouseEvent) => e.button === 1 && !(e.target as HTMLElement).closest('a');
   const takeOff = async (lead: Lead) => {
     setError('');
     try { await api('PUT', `/api/leads/${lead.id}/followup`, { off: true }); }
@@ -395,7 +397,12 @@ export default function Leads() {
                 return (
                 <tr key={l.id} data-lead={l.id} aria-selected={selected === l.id}
                   className={`click row-${l.status}${l.returned_at ? ' row-returning' : ''}${selected === l.id ? ' row-sel' : ''}`}
-                  onMouseDown={(e) => { e.currentTarget.draggable = !following && !(e.target as HTMLElement).closest(NO_DRAG); select(l.id); }} onFocus={() => select(l.id)} onDoubleClick={(e) => { if (!(e.target as HTMLElement).closest('textarea, input, select, button, a')) openLead(l.id); }}>
+                  onMouseDown={(e) => {
+                    if (isScrollClick(e)) e.preventDefault(); // otherwise the browser starts scrolling with the mouse and there is no click
+                    e.currentTarget.draggable = e.button === 0 && !following && !(e.target as HTMLElement).closest(NO_DRAG); select(l.id);
+                  }}
+                  onAuxClick={(e) => { if (isScrollClick(e)) { e.preventDefault(); window.open(`/leads/${l.id}`, '_blank', 'noopener'); } }}
+                  onFocus={() => select(l.id)} onDoubleClick={(e) => { if (!(e.target as HTMLElement).closest('textarea, input, select, button, a')) openLead(l.id); }}>
                   {following && <td className="fu-x"><button type="button" aria-label={`Take ${fullName(l)} off today's follow-ups`} title="Take off today's follow-ups. The lead keeps its stage." onClick={(e) => { e.stopPropagation(); takeOff(l); }}>×</button>
                     <a href={`/leads/${l.id}`} target="_blank" rel="noopener" draggable={false} aria-label={`Open ${fullName(l)} in a new tab`} title="Open in a new tab (or double-click the row)">
                       <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M6.5 3H3v10h10V9.5M9.5 2.5h4v4M13.2 2.8 7.5 8.5" /></svg>
