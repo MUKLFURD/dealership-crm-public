@@ -25,7 +25,7 @@ How to write:
 Return JSON with "subject" (plain text, no marks) and "body".`;
 
 export interface PromptInput {
-  kind: 'first' | 'reply';
+  kind: 'first' | 'reply' | 'followup';
   dealership: { name: string; dealership: string; website: string; address: string; phone?: string };
   /** Confirmed business policies, one per line. */
   policies?: string;
@@ -99,6 +99,15 @@ ${p.salesGuides.trim()}`);
   }
   if (p.kind === 'first') {
     parts.push(`# Task\nWrite the first email to this customer, answering their inquiry.`);
+  } else if (p.kind === 'followup') {
+    const lastIn = p.emails.map((e) => e.direction).lastIndexOf('in');
+    const unanswered = p.emails.length - 1 - lastIn;
+    parts.push(`# Task
+Write a follow-up email to this customer. They have not answered our last ${unanswered > 1 ? `${unanswered} emails` : 'email'}, and we have no phone number for them, so email is the only way to reach them.
+- Keep it short: about 40 to 90 words, unless the rules or the guide say otherwise. No headings.
+- Do not repeat the earlier emails. Bring one new, useful thing from the facts you have (a detail of the car, an answer to a likely question, a simple next step) and end with one easy question.
+- Stay friendly. Never blame them for not answering, and do not say how many times we wrote.
+- You may invite them to share a phone number if a call or text is easier for them, but not if an earlier email already asked.${unanswered >= 3 ? '\n- This is the last follow-up. Let them know kindly that you will not keep writing, and that they can answer any time.' : ''}`);
   } else {
     const r = p.replyTo;
     parts.push(`# Task\nWrite a reply to the customer's latest email${r ? `:\n<customer_email>\nSubject: ${esc(r.subject)}\n${esc(clip(stripQuoted(r.text), 4000))}\n</customer_email>` : '.'}`);

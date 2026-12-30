@@ -48,7 +48,7 @@ export default function DraftPanel({ lead, replyTo, initial, onSent, onScheduled
   return (
     <div className="draft" id="reply-box">
       <div className="row">
-        {ready ? <span className="badge-ai">AI draft · {ready.kind === 'first' ? 'first email' : 'reply'}{ready.edited ? ' · edited' : ''}</span>
+        {ready ? <span className="badge-ai">AI draft · {ready.kind === 'first' ? 'first email' : ready.kind === 'followup' ? 'follow-up' : 'reply'}{ready.edited ? ' · edited' : ''}</span>
           : <strong>{replyTo ? 'Reply to' : 'Email'} {lead.first_name || 'this lead'}</strong>}
         <span className="muted">to {lead.email}</span>
       </div>

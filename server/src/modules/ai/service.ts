@@ -17,9 +17,10 @@ import { stripQuoted } from './prompt.js';
 import type { Project } from '../core/service.js';
 import { badRequest, notFound } from '../../shared/errors.js';
 
+export type DraftKind = 'first' | 'reply' | 'followup';
 export interface AiSettings { provider: ProviderName; model: string; apiKeyEnc: string | null; baseUrl?: string }
 export interface Draft {
-  id: string; project_id: string; lead_id: string; kind: 'first' | 'reply'; reply_to_email_id: string | null;
+  id: string; project_id: string; lead_id: string; kind: DraftKind; reply_to_email_id: string | null;
   status: 'generating' | 'ready' | 'failed' | 'sent' | 'discarded'; subject: string; body: string;
   instructions: string; provider: string; model: string; error: string | null; edited: boolean;
   sent_email_id: string | null; created_by: string | null; created_at: Date; updated_at: Date;
@@ -30,15 +31,20 @@ export interface Draft {
 /** Adds body_html to a row from ai_drafts. */
 const shown = (d: Draft): Draft => ({ ...d, body_html: d.body ? draftToHtml(d.body) : '' });
 export interface QueueItem {
-  section: 'first' | 'reply'; lead: Lead; draft: Draft | null;
+  section: DraftKind; lead: Lead; draft: Draft | null;
   lastIn: { id: string; subject: string; created_at: Date } | null; since: Date;
 }
-export interface Guide { guide: string; auto_first_draft: boolean; auto_reply_draft: boolean }
+export interface Guide { guide: string; auto_first_draft: boolean; auto_reply_draft: boolean;
+  /** a follow-up email every 2 days to leads without a phone number */ auto_followup_draft: boolean }
 
 /** Background drafts that talk to the AI at the same time; more at once trips the provider's rate limits. */
 const BACKGROUND_SLOTS = 2;
 /** Tries per background draft before it is marked failed. */
 const BACKGROUND_TRIES = 3;
+/** Follow-up emails started per round; the rest come in the next one. */
+const FOLLOWUPS_PER_ROUND = 50;
+/** Wait before trying a follow-up email again that the AI could not write. */
+const FOLLOWUP_RETRY_MS = 60 * 60 * 1000;
 /** A draft still 'generating' after this long was cut off (e.g. a restart) and can be written again. */
 const STUCK_MS = 10 * 60 * 1000;
 
@@ -64,7 +70,12 @@ export class AiService {
       const g = await this.guide(projectId);
       if (g.auto_first_draft) await this.autoDraft(leadId, 'first', null);
     });
+    // once anyone writes, a follow-up still waiting to be sent is out of date
+    const dropFollowUp = (leadId: string, status: string[]) => this.sql`update ai_drafts set status = 'discarded', updated_at = now()
+      where lead_id = ${leadId} and kind = 'followup' and status in ${this.sql(status)}`;
+    events.on('email.sent', async ({ leadId }) => { await dropFollowUp(leadId, ['ready', 'failed']); }); // not 'generating': that is the one being sent
     events.on('email.received', async ({ leadId, projectId, emailId }) => {
+      await dropFollowUp(leadId, ['ready', 'failed', 'generating']);
       const g = await this.guide(projectId);
       if (g.auto_reply_draft) await this.autoDraft(leadId, 'reply', emailId);
     });
@@ -270,24 +281,25 @@ export class AiService {
 
   // ---- guide (per project) ----
   async guide(projectId: string): Promise<Guide> {
-    const [g] = await this.sql<Guide[]>`select guide, auto_first_draft, auto_reply_draft from project_ai_guides where project_id = ${projectId}`;
-    return g ?? { guide: '', auto_first_draft: true, auto_reply_draft: true };
+    const [g] = await this.sql<Guide[]>`select guide, auto_first_draft, auto_reply_draft, auto_followup_draft from project_ai_guides where project_id = ${projectId}`;
+    return g ?? { guide: '', auto_first_draft: true, auto_reply_draft: true, auto_followup_draft: true };
   }
 
   async saveGuide(projectId: string, userId: string, g: Partial<Guide>) {
     const cur = await this.guide(projectId);
     const next = { ...cur, ...Object.fromEntries(Object.entries(g).filter(([, v]) => v !== undefined)) } as Guide;
-    await this.sql`insert into project_ai_guides (project_id, guide, auto_first_draft, auto_reply_draft, updated_by)
-      values (${projectId}, ${next.guide}, ${next.auto_first_draft}, ${next.auto_reply_draft}, ${userId})
+    await this.sql`insert into project_ai_guides (project_id, guide, auto_first_draft, auto_reply_draft, auto_followup_draft, updated_by)
+      values (${projectId}, ${next.guide}, ${next.auto_first_draft}, ${next.auto_reply_draft}, ${next.auto_followup_draft}, ${userId})
       on conflict (project_id) do update set guide = excluded.guide, auto_first_draft = excluded.auto_first_draft,
-        auto_reply_draft = excluded.auto_reply_draft, updated_by = excluded.updated_by, updated_at = now()`;
+        auto_reply_draft = excluded.auto_reply_draft, auto_followup_draft = excluded.auto_followup_draft, updated_by = excluded.updated_by, updated_at = now()`;
     return next;
   }
 
   // ---- drafts ----
   /**
-   * The send queue, in two parts:
+   * The send queue, in three parts:
    * - first: new leads with a ready first-email draft;
+   * - followup: leads without a phone number that did not answer our last email, 2 days later;
    * - reply: leads whose latest email is from the customer, with the AI's suggested reply when there is one.
    * Leads without an email address and spam are left out. First emails go newest first, replies oldest first so nobody waits. mine: only leads assigned to the user.
    */
@@ -318,9 +330,14 @@ export class AiService {
     for (const d of draftBy.values()) {
       if (d.kind === 'first' && !waitingIds.has(d.lead_id) && !stale(d) && leads.get(d.lead_id)?.status !== 'lost') items.push({ section: 'first', lead: leads.get(d.lead_id)!, draft: d, lastIn: null, since: d.created_at });
     }
+    const followUps = [...draftBy.values()].filter((d) => d.kind === 'followup' && !waitingIds.has(d.lead_id) && !stale(d) && leads.has(d.lead_id));
+    // the lead may have changed since it was written: a phone number, a comment, taken off for today...
+    const { due } = await this.dueFollowUps(followUps.map((d) => leads.get(d.lead_id)!));
+    for (const lead of due) items.push({ section: 'followup', lead, draft: draftBy.get(lead.id)!, lastIn: null, since: draftBy.get(lead.id)!.created_at });
+    const part = { first: 0, followup: 1, reply: 2 };
     return items
       .filter((r) => r.lead && r.lead.email && !r.lead.is_spam && (!f.mine || r.lead.assigned_to === user.id))
-      .sort((a, b) => (a.section !== b.section ? (a.section === 'first' ? -1 : 1) : a.section === 'first' ? +b.since - +a.since : +a.since - +b.since))
+      .sort((a, b) => (a.section !== b.section ? part[a.section] - part[b.section] : a.section === 'first' ? +b.since - +a.since : +a.since - +b.since))
       .slice(0, 300);
   }
 
@@ -362,7 +379,7 @@ export class AiService {
   }
 
   /** Background draft after a new lead or an incoming email. Skips quietly when email or AI is not set up. */
-  private async autoDraft(leadId: string, kind: 'first' | 'reply', replyToEmailId: string | null) {
+  private async autoDraft(leadId: string, kind: DraftKind, replyToEmailId: string | null) {
     const lead = await this.leads.get(leadId);
     if (!lead?.email || lead.is_spam) return;
     if (!(await this.email.isReady(lead.project_id))) return;
@@ -371,9 +388,44 @@ export class AiService {
     await this.background(lead, kind, replyToEmailId);
   }
 
+  private async dueFollowUps(leads: Lead[]) {
+    const mail = await this.email.unanswered(leads.map((l) => l.id));
+    return { mail, due: await this.leads.dueFollowUpEmail(leads.filter((l) => mail.has(l.id)), mail) };
+  }
+
+  /**
+   * Run every few minutes: has the AI write a follow-up email for each lead that is due one (leads/followup.ts). It waits
+   * on the Mail page for someone to send it. Discarding it means no follow-up until the next email with that lead.
+   * Returns how many are being written.
+   */
+  async draftFollowUps(): Promise<number> {
+    let n = 0;
+    for (const projectId of await this.email.readyProjects()) {
+      if (!(await this.guide(projectId)).auto_followup_draft) continue;
+      const project = await this.core.getProject(projectId);
+      if (!project || !(await this.settings(project.workspace_id)).apiKeyEnc) continue;
+      const { mail, due } = await this.dueFollowUps(await this.leads.emailOnly(projectId));
+      if (!due.length) continue;
+      const drafts = await this.sql<Pick<Draft, 'lead_id' | 'status' | 'created_at' | 'updated_at'>[]>`select lead_id, status, created_at, updated_at
+        from ai_drafts where kind = 'followup' and lead_id in ${this.sql(due.map((l) => l.id))}`;
+      for (const lead of due) {
+        const { last_id, out } = mail.get(lead.id)!;
+        const lastOut = Math.max(...out.map(Number));
+        const has = drafts.some((d) => d.lead_id === lead.id && +d.created_at > lastOut && (d.status === 'failed' ? Date.now() - +d.updated_at < FOLLOWUP_RETRY_MS
+          : d.status !== 'generating' || Date.now() - +d.updated_at < STUCK_MS));
+        if (has) continue;
+        if (n >= FOLLOWUPS_PER_ROUND) return n;
+        await this.background(lead, 'followup', last_id);
+        n++;
+      }
+    }
+    return n;
+  }
+
   /** Creates the draft row now; the AI writes it in the background, a few at a time, retrying on errors. */
-  private async background(lead: Lead, kind: 'first' | 'reply', replyToEmailId: string | null) {
-    const draft = await this.createRow(lead, kind, replyToEmailId, '', null);
+  private async background(lead: Lead, kind: DraftKind, replyToEmailId: string | null) {
+    // (a follow-up that failed stays marked failed: discarded means a person did not want it)
+    const draft = await this.createRow(lead, kind, replyToEmailId, '', null, undefined, kind === 'followup');
     const run = this.inSlot(() => this.fill(draft.id, lead, kind, replyToEmailId, '', null, null, BACKGROUND_TRIES));
     this.pending.add(run);
     run.finally(() => this.pending.delete(run));
@@ -418,7 +470,7 @@ export class AiService {
    * take a minute, and a browser that waits on several of them has no connection left to open other emails.
    * The version before it stays until the new one is ready, so nothing is lost when the AI fails or the user goes to another email.
    */
-  async requestDraft(user: User, leadId: string, opts: { kind?: 'first' | 'reply'; instructions?: string;
+  async requestDraft(user: User, leadId: string, opts: { kind?: DraftKind; instructions?: string;
     /** html: the email as it is in the editor, so the AI sees its formatting too. */
     current?: { subject: string; body: string; html?: string }; photoIds?: string[]; background?: boolean }) {
     const lead = await this.leads.getForUser(user, leadId);
@@ -426,8 +478,11 @@ export class AiService {
     await this.provider(workspaceOf(user)); // fail fast if no key
     const emails = await this.email.forLead(leadId);
     const lastIn = [...emails].reverse().find((e) => e.direction === 'in') ?? null;
-    const kind = opts.kind ?? (lastIn ? 'reply' : 'first');
-    const replyTo = kind === 'reply' ? lastIn?.id ?? null : null;
+    const last = emails.at(-1);
+    // a change to the follow-up that is waiting is still a follow-up
+    const following = last?.direction === 'out' && (await this.listForLead(leadId))[0]?.kind === 'followup';
+    const kind = opts.kind ?? (following ? 'followup' : lastIn ? 'reply' : 'first');
+    const replyTo = kind === 'followup' ? last?.id ?? null : kind === 'reply' ? lastIn?.id ?? null : null;
     const draft = await this.createRow(lead, kind, replyTo, opts.instructions ?? '', user.id, opts.photoIds, true);
     const run = this.write(draft.id, lead, kind, replyTo, opts.instructions ?? '', user,
       opts.current ? { subject: opts.current.subject, body: opts.current.html?.trim() ? htmlToDraft(opts.current.html) : opts.current.body } : null);
@@ -458,7 +513,7 @@ export class AiService {
    * chosen: the pictures already on the email the user is working on (kept as they are); otherwise picked here.
    * keepOlder: leave the draft before it in place for now.
    */
-  private async createRow(lead: Lead, kind: 'first' | 'reply', replyTo: string | null, instructions: string, userId: string | null,
+  private async createRow(lead: Lead, kind: DraftKind, replyTo: string | null, instructions: string, userId: string | null,
     chosen?: string[], keepOlder = false) {
     const photoIds = chosen ? await this.projectPhotos(lead, chosen) : kind === 'first' ? await this.photosFor(lead) : [];
     const [d] = await this.sql<Draft[]>`insert into ai_drafts (project_id, lead_id, kind, reply_to_email_id, instructions, created_by, photo_ids)
@@ -526,7 +581,7 @@ export class AiService {
     return sets.sort((a, b) => Number(b.asked) - Number(a.asked) || Number(b.available) - Number(a.available));
   }
 
-  private async fill(draftId: string, lead: Lead, kind: 'first' | 'reply', replyToEmailId: string | null,
+  private async fill(draftId: string, lead: Lead, kind: DraftKind, replyToEmailId: string | null,
     instructions: string, user: User | null, current: { subject: string; body: string } | null = null, tries = 1) {
     try {
       const project = await this.core.getProject(lead.project_id);
@@ -546,15 +601,19 @@ export class AiService {
           await new Promise((r) => setTimeout(r, this.retryDelayMs * n));
         }
       }
+      // a follow-up goes on in the same conversation
+      const parent = kind === 'followup' && replyToEmailId ? (await this.email.get(replyToEmailId))?.subject.trim() : '';
+      if (parent) out = { ...out, subject: /^re:/i.test(parent) ? parent : `Re: ${parent}` };
       await this.sql`update ai_drafts set status = 'ready', subject = ${out.subject}, body = ${out.body},
-        provider = ${provider.name}, model = ${provider.model}, error = null, updated_at = now() where id = ${draftId}`;
+        provider = ${provider.name}, model = ${provider.model}, error = null, updated_at = now()
+        where id = ${draftId} and (kind <> 'followup' or status = 'generating')`; // the customer may have written meanwhile
     } catch (e) {
       await this.sql`update ai_drafts set status = 'failed', error = ${(e as Error).message}, updated_at = now()
-        where id = ${draftId}`;
+        where id = ${draftId} and (kind <> 'followup' or status = 'generating')`;
     }
   }
 
-  async buildPrompt(lead: Lead, kind: 'first' | 'reply', replyToEmailId: string | null, instructions: string, user: User | null,
+  async buildPrompt(lead: Lead, kind: DraftKind, replyToEmailId: string | null, instructions: string, user: User | null,
     photoIds: string[] = [], current: { subject: string; body: string } | null = null) {
     const project = await this.core.getProject(lead.project_id);
     if (!project) throw notFound('Project not found');
@@ -567,7 +626,7 @@ export class AiService {
     const vars = await this.valuesFor(project, assigned, lead);
     const car = await this.inventory.matchCar(lead.project_id, lead.vehicle_interest);
     const fill = (t: string) => fillVariables(t, vars);
-    const replyTo = replyToEmailId ? emails.find((e) => e.id === replyToEmailId) ?? null : null;
+    const replyTo = kind === 'reply' && replyToEmailId ? emails.find((e) => e.id === replyToEmailId) ?? null : null;
     return buildUserPrompt({
       kind,
       dealership: { name: project.name, dealership: project.dealership, website: project.website, address: project.address, phone: project.phone },
@@ -584,7 +643,7 @@ export class AiService {
         at: e.created_at, message: String(e.body.message ?? ''), vehicleInterest: String(e.body.vehicleInterest ?? ''),
         source: String(e.body.source ?? ''),
       })),
-      emails: emails.filter((e) => e.id !== replyToEmailId).map((e) => ({ direction: e.direction, at: e.created_at, subject: e.subject, text: e.text_body })),
+      emails: emails.filter((e) => e.id !== replyTo?.id).map((e) => ({ direction: e.direction, at: e.created_at, subject: e.subject, text: e.text_body })),
       replyTo: replyTo ? { subject: replyTo.subject, text: replyTo.text_body } : null,
       instructions,
       current,
