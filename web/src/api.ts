@@ -65,6 +65,8 @@ export interface Lead {
   returned_at?: string | null;
   /** This user dragged it to its place in the leads table. */
   placed?: boolean;
+  /** Only in the Follow-up list: why it is due today. level 0 is most urgent, 3 is a regular follow-up. */
+  followup?: { level: 0 | 1 | 2 | 3; reason: string; done: number };
   /** Newest comment from the lead page; only in the leads list. */
   last_comment?: { id: number; text: string; at: string; by: string | null } | null;
   /** "Sent" tick: set when the first email goes out, or by hand. */

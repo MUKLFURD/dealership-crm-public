@@ -36,6 +36,8 @@ const COLS = [
 ] as const;
 type ColKey = (typeof COLS)[number]['key'];
 const MIN_COL = 36;
+/** Width of the × column, only in the Follow-up list. */
+const FU_COL = 38;
 const DAYS = [
   ['day1', 'day1_note', 'day1_note_at'],
   ['day2', 'day2_note', 'day2_note_at'],
@@ -161,6 +163,11 @@ export default function Leads() {
   const [adding, setAdding] = useState(false);
   /** The lead being marked as lost, while the popup asks why. */
   const [losing, setLosing] = useState<Lead | null>(null);
+  /** The stage filter's Follow-up: leads due today, most urgent first, instead of one stage. */
+  const following = view === 'list' && group === 'open' && status === 'followup';
+  /** The lead just taken off the Follow-up list, to undo it. */
+  const [takenOff, setTakenOff] = useState<Lead | null>(null);
+  useEffect(() => setTakenOff(null), [projectId, following]);
   const cols = useColumnWidths(user.id, projectId);
   // The row you're working on: one click highlights it (kept when you come back from the lead), a double click opens the lead.
   const [selected, setSelected] = useState<string | null>(() => { try { return sessionStorage.getItem('crm_leads_selected'); } catch { return null; } });
@@ -221,6 +228,18 @@ export default function Leads() {
     setError(''); patchLocal(lead.id, { returned_at: null });
     try { await api('PATCH', `/api/leads/${lead.id}`, { returning: false }); }
     catch (e) { patchLocal(lead.id, { returned_at: lead.returned_at }); setError((e as Error).message); }
+  };
+  const takeOff = async (lead: Lead) => {
+    setError('');
+    try { await api('PUT', `/api/leads/${lead.id}/followup`, { off: true }); }
+    catch (e) { setError((e as Error).message); return; }
+    setTakenOff(lead);
+    setData((d) => d && { leads: d.leads.filter((l) => l.id !== lead.id), total: d.leads.some((l) => l.id === lead.id) ? d.total - 1 : d.total });
+  };
+  const putBack = async (lead: Lead) => {
+    setError('');
+    try { await api('PUT', `/api/leads/${lead.id}/followup`, { off: false }); setTakenOff(null); setReload((n) => n + 1); }
+    catch (e) { setError((e as Error).message); }
   };
   const toggleSent = async (lead: Lead, on: boolean) => {
     setError(''); patchLocal(lead.id, { email_sent_at: on ? new Date().toISOString() : null });
@@ -290,6 +309,7 @@ export default function Leads() {
     p.set('projectId', projectId);
     if (view === 'list') {
       if (group === 'potential' || group === 'sold' || group === 'lost') p.set('status', group);
+      else if (following) p.set('followup', 'true');
       else if (group === 'open') { if (status) p.set('status', status); else p.set('open', 'true'); }
     }
     p.set('limit', '5000'); // every lead on one page
@@ -300,7 +320,7 @@ export default function Leads() {
     let live = true; // a slow answer for the previous tab must not replace this one
     get(`/api/leads?${p}`).then((d) => { if (live) setData(d); }, (e) => { if (live) setError(e.message); });
     return () => { live = false; };
-  }, [projectId, status, group, mine, spam, boardQuery, user.id, view, reload]);
+  }, [projectId, status, group, mine, spam, boardQuery, user.id, view, reload, following]);
 
   if (!projectId) return <div className="empty">{user.role === 'admin' ? <>No projects in this workspace yet. <Link to="/projects">Create the first one</Link></> : 'You are not in any project yet. Ask an admin to add you.'}</div>;
 
@@ -342,38 +362,43 @@ export default function Leads() {
         </div>}
         {view === 'list' && group === 'open' && <select value={status} onChange={(e) => set('status', e.target.value)}>
           <option value="">Any stage in work</option>
+          <option value="followup">Follow-up (today)</option>
           {STATUSES.filter((s) => s !== 'lost').map((s) => <option key={s} value={s}>{statusLabel(s)}</option>)}
         </select>}
         <label className="row muted"><input type="checkbox" checked={mine} onChange={(e) => set('mine', e.target.checked ? '1' : '')} style={{ height: 'auto' }} /> Only mine</label>
         <label className="row muted"><input type="checkbox" checked={spam} onChange={(e) => set('spam', e.target.checked ? '1' : '')} style={{ height: 'auto' }} /> Spam</label>
-        {view === 'list' && data?.leads.some((l) => l.placed) && <button className="btn small" onClick={resetOrder} title="Put the leads you moved back where they were: deals and potential first, then newest first">Reset order</button>}
+        {following && <span className="muted">Most urgent first, potential on top</span>}
+        {view === 'list' && !following && data?.leads.some((l) => l.placed) && <button className="btn small" onClick={resetOrder} title="Put the leads you moved back where they were: deals and potential first, then newest first">Reset order</button>}
       </div>
       {adding && <AddLead projectId={projectId} onClose={() => setAdding(false)} />}
       {losing && <WhyLost lead={losing} save={(reason) => markLost(losing, reason)} onClose={() => setLosing(null)} />}
+      {following && takenOff && <div className="row fu-undo" role="status">{fullName(takenOff)} is off today's follow-ups. <button className="btn small" onClick={() => putBack(takenOff)}>Undo</button></div>}
       {error && <div className="err">{error}</div>}
       {view === 'board' ? (data && <LeadBoard leads={data.leads} onChanged={() => setReload((n) => n + 1)} />) : (
       <HScroll className="card" style={{ padding: 0 }}>
         {data && data.leads.length === 0 ? (
-          <div className="empty">No leads yet. New inquiries from your website show up here, or use Add lead for emails and calls.</div>
+          <div className="empty">{following ? 'Nobody left to follow up today.' : <>No leads yet. New inquiries from your website show up here, or use Add lead for emails and calls.</>}</div>
         ) : (
-          <table className="lead-grid-t" style={{ width: COLS.reduce((n, c) => n + cols.widths[c.key], 0) }}>
-            <colgroup>{COLS.map((c) => <col key={c.key} style={{ width: cols.widths[c.key] }} />)}</colgroup>
-            <thead><tr>{COLS.map((c) => (
+          <table className="lead-grid-t" style={{ width: COLS.reduce((n, c) => n + cols.widths[c.key], following ? FU_COL : 0) }}>
+            <colgroup>{following && <col style={{ width: FU_COL }} />}{COLS.map((c) => <col key={c.key} style={{ width: cols.widths[c.key] }} />)}</colgroup>
+            <thead><tr>{following && <th aria-label="Take off today's follow-ups" />}{COLS.map((c) => (
               <th key={c.key} className={'edit' in c ? 'ed' : undefined} title={'title' in c ? c.title : undefined}>
                 <span className="th-l">{c.label}</span>
                 <span className="col-grip" role="separator" aria-orientation="vertical" aria-label={`Resize ${c.label} column`} title="Drag to resize, double-click to reset"
                   onPointerDown={(e) => cols.startResize(c.key, e)} onDoubleClick={() => cols.reset(c.key)} onClick={(e) => e.stopPropagation()} />
               </th>))}</tr></thead>
-            <tbody {...rowDrag}>
+            <tbody {...(following ? {} : rowDrag)}>
               {data?.leads.map((l) => {
                 const area = areaInfo(l.phone);
                 return (
                 <tr key={l.id} data-lead={l.id} aria-selected={selected === l.id}
                   className={`click row-${l.status}${l.returned_at ? ' row-returning' : ''}${selected === l.id ? ' row-sel' : ''}`}
-                  onMouseDown={(e) => { e.currentTarget.draggable = !(e.target as HTMLElement).closest(NO_DRAG); select(l.id); }} onFocus={() => select(l.id)} onDoubleClick={(e) => { if (!(e.target as HTMLElement).closest('textarea, input, select, button')) nav(`/leads/${l.id}`); }}>
-                  <td title="Drag to move this lead"><span className={`src src-${l.channel}`} title={SRC[l.channel]?.[1]}>{SRC[l.channel]?.[0] ?? 'R'}</span></td>
+                  onMouseDown={(e) => { e.currentTarget.draggable = !following && !(e.target as HTMLElement).closest(NO_DRAG); select(l.id); }} onFocus={() => select(l.id)} onDoubleClick={(e) => { if (!(e.target as HTMLElement).closest('textarea, input, select, button')) nav(`/leads/${l.id}`); }}>
+                  {following && <td className="fu-x"><button type="button" aria-label={`Take ${fullName(l)} off today's follow-ups`} title="Take off today's follow-ups. The lead keeps its stage." onClick={(e) => { e.stopPropagation(); takeOff(l); }}>×</button></td>}
+                  <td title={following ? undefined : 'Drag to move this lead'}><span className={`src src-${l.channel}`} title={SRC[l.channel]?.[1]}>{SRC[l.channel]?.[0] ?? 'R'}</span></td>
                   <td className="nowrap">{postedDay(l.created_at)}</td>
                   <td><div style={{ fontWeight: 600 }}>{l.email_pinned && <span className="lead-flag" title="Pinned">📌</span>}{l.email_starred && <span className="lead-flag star" title="Starred">★</span>}<NameCell lead={l} save={(first_name, last_name) => saveField(l, { first_name, last_name }, { first_name, last_name })} />{l.email_unread && <span className="unread-dot" title="Unread email" />}</div>{l.vehicle_interest && <div className="muted" style={{ fontSize: 12 }}>{l.vehicle_interest}</div>}{(l.open_todos ?? 0) > 0 && <TodoChip n={l.open_todos!} due={l.next_due ?? null} />}
+                    {following && l.followup && <div><span className={`fu-why fu-${l.followup.level}`}>{l.followup.reason}</span></div>}
                     {l.returned_at && <div className="returning-tag" title={`Was already a lead. New request ${new Date(l.returned_at).toLocaleString()}`}>
                       Returning · new request {postedDay(l.returned_at)}
                       <button type="button" aria-label="Dismiss returning mark" title="Seen, remove the mark" onClick={(e) => { e.stopPropagation(); dismissReturning(l); }}>×</button>

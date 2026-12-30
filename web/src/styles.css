@@ -675,3 +675,13 @@ input.tick { width: 18px; height: 18px; margin: 0; flex: none; }
 .stat-label { font-size: 13px; color: var(--muted); }
 .stat-value { font-size: 24px; font-weight: 700; margin: 2px 0; }
 table.metrics th:first-child, table.metrics td:first-child { width: 22%; }
+
+/* Follow-up list: × takes a lead off for today, and a tag says why it is due */
+.lead-grid-t td.fu-x { padding: 4px; text-align: center; cursor: default; }
+.fu-x button { width: 28px; height: 28px; border: 1px solid var(--line2); border-radius: 6px; background: #fff; color: #4b5563; font-size: 17px; line-height: 1; cursor: pointer; }
+.fu-x button:hover, .fu-x button:focus-visible { border-color: #dc2626; background: #fef2f2; color: #dc2626; }
+.fu-why { display: inline-block; margin-top: 4px; padding: 1px 7px; border-radius: 6px; background: #fff; border: 1px solid var(--line2); color: #374151; font-size: 11px; font-weight: 600; }
+.fu-0 { background: #dc2626; border-color: #dc2626; color: #fff; }
+.fu-1 { background: #ffedd5; border-color: #fdba74; color: #9a3412; }
+.fu-2 { background: #fef9c3; border-color: #fde047; color: #854d0e; }
+.fu-undo { font-size: 14px; }
