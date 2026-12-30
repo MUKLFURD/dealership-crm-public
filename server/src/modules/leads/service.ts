@@ -1,7 +1,7 @@
 import type { Sql } from '../../db.js';
 import type { EventBus } from '../../shared/events.js';
 import type { CoreService, User } from '../core/service.js';
-import { normalizeEmail, normalizePhone } from '../../shared/phone.js';
+import { formatPhone, normalizeEmail, normalizePhone } from '../../shared/phone.js';
 import { badRequest, forbidden, notFound } from '../../shared/errors.js';
 import { dayOf, emailFollowUpDue, followUp, type FollowUp, type FollowUpFacts } from './followup.js';
 import { BUSINESS_TZ, periodSince, type MetricsBy, type Period } from '../../shared/period.js';
@@ -65,16 +65,6 @@ export interface DealMetrics {
 export interface ManualLead {
   channel: 'email' | 'call'; first_name?: string; last_name?: string; email?: string | null; phone?: string | null;
   vehicle_interest?: string; message?: string; postal_code?: string;
-}
-
-/**
- * True when two first names can be the same person: either is blank, they match, or one starts the other ("Jo" / "Joanna").
- */
-export function sameFirstName(a: string, b: string): boolean {
-  const x = a.toLowerCase().replace(/[^a-z]/g, '');
-  const y = b.toLowerCase().replace(/[^a-z]/g, '');
-  if (!x || !y) return true;
-  return x === y || x.startsWith(y) || y.startsWith(x);
 }
 
 /** Leads: the lead record and its timeline. Leads belong to a project; everyone in the project works them. */
@@ -236,11 +226,11 @@ export class LeadsService {
     return this.sql<LeadEvent[]>`select * from lead_events where lead_id = ${leadId} order by created_at, id`;
   }
 
-  async addEvent(leadId: string, kind: string, body: Record<string, unknown> = {}, userId: string | null = null) {
-    const [e] = await this.sql<LeadEvent[]>`
+  async addEvent(leadId: string, kind: string, body: Record<string, unknown> = {}, userId: string | null = null, sql: Sql = this.sql) {
+    const [e] = await sql<LeadEvent[]>`
       insert into lead_events (lead_id, kind, body, user_id)
-      values (${leadId}, ${kind}, ${this.sql.json(body as any)}, ${userId}) returning *`;
-    await this.sql`update leads set last_activity_at = now() where id = ${leadId}`;
+      values (${leadId}, ${kind}, ${sql.json(body as any)}, ${userId}) returning *`;
+    await sql`update leads set last_activity_at = now() where id = ${leadId}`;
     return e;
   }
 
@@ -255,9 +245,9 @@ export class LeadsService {
   }
 
   /** Every lead in the project with the same email or phone, newest first. */
-  async findMatches(projectId: string, email: string | null, phone: string | null): Promise<Lead[]> {
+  async findMatches(projectId: string, email: string | null, phone: string | null, sql: Sql = this.sql): Promise<Lead[]> {
     if (!email && !phone) return [];
-    return this.sql<Lead[]>`
+    return sql<Lead[]>`
       select * from leads where project_id = ${projectId}
         and (${email}::text is not null and email = ${email} or ${phone}::text is not null and phone = ${phone})
       order by created_at desc limit 50`;
@@ -277,7 +267,7 @@ export class LeadsService {
   }
 
   /**
-   * Creates a lead from an inquiry, or updates the existing one.
+   * Creates a lead from an inquiry, or updates the existing one: the same email or the same phone is the same lead, whatever the name.
    * A lost lead with a new inquiry goes back to working; a sold lead stays sold.
    */
   async upsertFromInquiry(projectId: string, inquiryId: string | null, c: InquiryContact,
@@ -290,56 +280,58 @@ export class LeadsService {
       c.email?.trim() && !email ? `Email as sent: ${c.email.trim()}.` : '',
     ].filter(Boolean).join(' ');
     const withAsSent = (note: string) => (asSent ? `${note} ${asSent}` : note);
-    // Same email or phone but a different first name: two people sharing a family email or phone.
-    // Keep them as two leads instead of hiding the second one inside the first.
-    const matches = await this.findMatches(projectId, email, phone);
-    const first = c.firstName ?? '';
-    const norm = (n: string) => n.toLowerCase().replace(/[^a-z]/g, '');
-    const existing = matches.find((l) => norm(l.first_name) && norm(l.first_name) === norm(first))
-      ?? matches.find((l) => sameFirstName(l.first_name, first)) ?? null;
-    const sharedWith = existing ? null : matches[0] ?? null;
-    if (existing) {
-      const reopen = existing.status === 'lost';
-      const [lead] = await this.sql<Lead[]>`
-        update leads set
-          email = coalesce(email, ${email}), phone = coalesce(phone, ${phone}),
-          first_name = case when first_name = '' then ${c.firstName ?? ''} else first_name end,
-          last_name = case when last_name = '' then ${c.lastName ?? ''} else last_name end,
-          vehicle_interest = case when ${c.vehicleInterest ?? ''} <> '' then ${c.vehicleInterest ?? ''} else vehicle_interest end,
-          postal_code = case when ${c.postalCode ?? ''} <> '' then ${(c.postalCode ?? '').slice(0, 20)} else postal_code end,
-          status = ${reopen ? 'working' : existing.status},
-          returned_at = now(),
-          last_activity_at = now()
-        where id = ${existing.id} returning *`;
-      const note = reopen
-        ? 'New inquiry on a lost lead. Reopened as Working.'
-        : existing.status === 'sold'
-          ? 'New inquiry from a sold customer. Status stays Sold.'
-          : 'Repeat inquiry.';
+    const first = (c.firstName ?? '').trim(), last = (c.lastName ?? '').trim();
+    const norm = (n: string) => n.toLowerCase().replace(/[^\p{L}]/gu, '');
+    const done = await this.sql.begin(async (tx) => {
+      const sql = tx as unknown as Sql;
+      // One inquiry at a time per project, so a form sent twice at once cannot make two leads.
+      await sql`select pg_advisory_xact_lock(hashtext('lead-intake'), hashtext(${projectId}))`;
+      const matches = await this.findMatches(projectId, email, phone, sql);
+      // More than one (duplicates from before): the one with the same first name, or else the newest.
+      const existing = matches.find((l) => norm(l.first_name) && norm(l.first_name) === norm(first)) ?? matches[0];
+      if (existing) {
+        const reopen = existing.status === 'lost';
+        const [lead] = await sql<Lead[]>`
+          update leads set
+            email = coalesce(email, ${email}), phone = coalesce(phone, ${phone}),
+            first_name = case when first_name = '' then ${first} else first_name end,
+            last_name = case when last_name = '' then ${last} else last_name end,
+            vehicle_interest = case when ${c.vehicleInterest ?? ''} <> '' then ${c.vehicleInterest ?? ''} else vehicle_interest end,
+            postal_code = case when ${c.postalCode ?? ''} <> '' then ${(c.postalCode ?? '').slice(0, 20)} else postal_code end,
+            status = ${reopen ? 'working' : existing.status},
+            returned_at = now(),
+            last_activity_at = now()
+          where id = ${existing.id} returning *`;
+        // The lead keeps its own details; anything different in this inquiry is kept on the timeline.
+        const different = [
+          first && existing.first_name && norm(first) !== norm(existing.first_name) ? `Name given this time: ${[first, last].filter(Boolean).join(' ')}.` : '',
+          email && existing.email && email !== existing.email ? `Email given this time: ${email}.` : '',
+          phone && existing.phone && phone !== existing.phone ? `Phone given this time: ${formatPhone(phone)}.` : '',
+        ];
+        const note = [reopen
+          ? 'New inquiry on a lost lead. Reopened as Working.'
+          : existing.status === 'sold'
+            ? 'New inquiry from a sold customer. Status stays Sold.'
+            : 'Repeat inquiry.', ...different].filter(Boolean).join(' ');
+        await this.addEvent(lead.id, 'inquiry', { inquiryId, source: c.source ?? '', message: c.message ?? '',
+          vehicleInterest: c.vehicleInterest ?? '', note: withAsSent(note), channel: opts.channel ?? 'request' }, opts.addedBy ?? null, sql);
+        return { lead, created: false, reopen };
+      }
+      // Leads belong to the project: everyone in it works them. Only a lead added by hand is marked with who added it.
+      const [lead] = await sql<Lead[]>`
+        insert into leads (project_id, first_name, last_name, email, phone, source, vehicle_interest, postal_code, channel, assigned_to)
+        values (${projectId}, ${first}, ${last}, ${email}, ${phone},
+                ${c.source ?? ''}, ${c.vehicleInterest ?? ''}, ${(c.postalCode ?? '').slice(0, 20)}, ${opts.channel ?? 'request'}, ${opts.assignTo ?? null})
+        returning *`;
       await this.addEvent(lead.id, 'inquiry', { inquiryId, source: c.source ?? '', message: c.message ?? '',
-        vehicleInterest: c.vehicleInterest ?? '', note: withAsSent(note), channel: opts.channel ?? 'request' }, opts.addedBy ?? null);
-      if (reopen) await this.events.emit('lead.status_changed', { leadId: lead.id, projectId, from: 'lost', to: 'working' });
-      await this.events.emit('lead.repeat', { leadId: lead.id, projectId, inquiryId });
-      return { lead, created: false };
-    }
-    const [lead] = await this.sql<Lead[]>`
-      insert into leads (project_id, first_name, last_name, email, phone, source, vehicle_interest, postal_code, channel)
-      values (${projectId}, ${c.firstName ?? ''}, ${c.lastName ?? ''}, ${email}, ${phone},
-              ${c.source ?? ''}, ${c.vehicleInterest ?? ''}, ${(c.postalCode ?? '').slice(0, 20)}, ${opts.channel ?? 'request'})
-      returning *`;
-    await this.addEvent(lead.id, 'inquiry', { inquiryId, source: c.source ?? '', message: c.message ?? '',
-      vehicleInterest: c.vehicleInterest ?? '',
-      note: withAsSent([opts.addedBy ? 'Added by hand.' : 'New lead.',
-        sharedWith ? `Same ${sharedWith.email && sharedWith.email === email ? 'email' : 'phone'} as ${[sharedWith.first_name, sharedWith.last_name].filter(Boolean).join(' ') || 'another lead'}, kept as a separate lead.` : '',
-      ].filter(Boolean).join(' ')),
-      channel: opts.channel ?? 'request', ...(sharedWith ? { sharedWithLeadId: sharedWith.id } : {}) },
-      opts.addedBy ?? null);
-    // Leads belong to the project: everyone in it works them. Only a lead added by hand is marked with who added it.
-    const assigned = opts.assignTo
-      ? (await this.sql<Lead[]>`update leads set assigned_to = ${opts.assignTo} where id = ${lead.id} returning *`)[0]
-      : null;
-    await this.events.emit('lead.created', { leadId: lead.id, projectId, inquiryId });
-    return { lead: assigned ?? lead, created: true };
+        vehicleInterest: c.vehicleInterest ?? '', note: withAsSent(opts.addedBy ? 'Added by hand.' : 'New lead.'),
+        channel: opts.channel ?? 'request' }, opts.addedBy ?? null, sql);
+      return { lead, created: true, reopen: false };
+    });
+    const { lead, created, reopen } = done;
+    if (reopen) await this.events.emit('lead.status_changed', { leadId: lead.id, projectId, from: 'lost', to: 'working' });
+    await this.events.emit(created ? 'lead.created' : 'lead.repeat', { leadId: lead.id, projectId, inquiryId });
+    return { lead, created };
   }
 
   /** Adds a lead by hand. Assigned to the person adding it; an existing lead with the same email or phone gets the new inquiry instead. */
@@ -371,6 +363,13 @@ export class LeadsService {
     if (patch.email && !email) throw badRequest('Invalid email');
     const phone = patch.phone === undefined ? undefined : patch.phone === null || patch.phone === '' ? null : normalizePhone(patch.phone);
     if (patch.phone && !phone) throw badRequest('Phone must be a 10 digit US number');
+    // A changed email or phone may not turn this lead into a duplicate of another one.
+    const newEmail = email && email !== lead.email ? email : null, newPhone = phone && phone !== lead.phone ? phone : null;
+    const other = (await this.findMatches(lead.project_id, newEmail, newPhone)).find((l) => l.id !== id);
+    if (other) {
+      const name = [other.first_name, other.last_name].filter(Boolean).join(' ');
+      throw badRequest(`Another lead${name ? `, ${name},` : ''} already has this ${newEmail && other.email === newEmail ? 'email' : 'phone number'}`);
+    }
     if (patch.status && !LEAD_STATUSES.includes(patch.status)) throw badRequest('Invalid status');
     const losing = patch.status === 'lost' && lead.status !== 'lost';
     const lostReason = patch.lost_reason?.trim();

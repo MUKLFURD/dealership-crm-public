@@ -96,17 +96,17 @@ describe('no inquiry is lost', () => {
     expect(lead.timeline.find((e: any) => e.kind === 'inquiry').body.note).toMatch(/Phone as sent: 555-0123/);
   });
 
-  it('keeps two people who share an email or phone as two leads', async () => {
+  it('two people who share an email or phone are one lead, with the other name on its timeline', async () => {
     const p = await project();
     const send = (o: object) => post(p.intake_token, JSON.stringify(o), 'application/json').then((r) => r.json());
     const a = await send({ first_name: 'Mike', email: 'family@x.com' });
-    const b = await send({ first_name: 'Sara', email: 'family@x.com' });
-    expect(b.created).toBe(true);
-    expect(b.leadId).not.toBe(a.leadId);
-    // each one's next inquiry still goes to their own lead
-    expect(await send({ first_name: 'mike', email: 'family@x.com' })).toMatchObject({ created: false, leadId: a.leadId });
-    expect(await send({ first_name: 'Sara', email: 'family@x.com' })).toMatchObject({ created: false, leadId: b.leadId });
-    expect(await send({ email: 'family@x.com' })).toMatchObject({ created: false });
+    for (const o of [{ first_name: 'Sara' }, { first_name: 'mike' }, {}]) {
+      expect(await send({ ...o, email: 'family@x.com' })).toMatchObject({ created: false, leadId: a.leadId });
+    }
+    const { lead, timeline } = (await s.call(s.adminAuth, 'GET', `/api/leads/${a.leadId}`)).body;
+    expect(lead.first_name).toBe('Mike');
+    expect(timeline.filter((e: any) => e.kind === 'inquiry').map((e: any) => e.body.note))
+      .toEqual(['New lead.', 'Repeat inquiry. Name given this time: Sara.', 'Repeat inquiry.', 'Repeat inquiry.']);
   });
 
   it('saves the inquiry when making the lead fails, retries it, and lets someone make or dismiss the rest', async () => {
