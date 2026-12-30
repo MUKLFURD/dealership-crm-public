@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { dayAsked, followUp, leaveOut, notBuying, soundsUrgent, type FollowUpFacts } from '../modules/leads/followup.js';
+import { dayAsked, emailFollowUpDue, followUp, leaveOut, notBuying, soundsUrgent, type FollowUpFacts } from '../modules/leads/followup.js';
 import { setup, settle } from './helpers.js';
 
 const at = (s: string) => new Date(s);
 const now = at('2026-12-30T17:00:00Z'); // Wednesday noon Eastern
 const lead = (x: Partial<FollowUpFacts> = {}): FollowUpFacts => ({
-  status: 'working', created_at: at('2026-12-27T15:00:00Z'), returned_at: null, followup_off_on: null, next_due: null,
+  email: 'a@x.com', phone: '3055550101', status: 'working', created_at: at('2026-12-27T15:00:00Z'), returned_at: null, followup_off_on: null, next_due: null,
   asked_at: null, notes: [], out: [at('2026-12-27T15:05:00Z')], in_at: null, spoke_at: null, ...x });
 const note = (text: string, when = '2026-12-29T15:00:00Z', day = false) => ({ text, at: at(when), day });
 const why = (x: Partial<FollowUpFacts>) => followUp(lead(x), now)?.reason ?? null;
@@ -62,6 +62,146 @@ describe('follow-up rules', () => {
     expect(why({ in_at: at('2026-12-29T15:00:00Z'), spoke_at: at('2026-12-29T16:00:00Z') })).toBe('Follow-up 1 of 3');
     expect(why({ followup_off_on: '2026-12-30' })).toBeNull();
     expect(why({ followup_off_on: '2026-12-29' })).toBe('Follow-up 1 of 3');
+  });
+});
+
+describe('follow-up emails to leads without a phone', () => {
+  const due = (x: Partial<FollowUpFacts> = {}) => emailFollowUpDue(lead({ phone: null, created_at: at('2026-12-28T15:00:00Z'), out: [at('2026-12-28T22:00:00Z')], ...x }), now);
+
+  it('is due 2 days after our last email, while they have not answered', () => {
+    expect(due()).toBe(true);
+    expect(due({ out: [at('2026-12-29T14:00:00Z')] })).toBe(false);
+    expect(due({ phone: '3055550101' })).toBe(false);
+    expect(due({ email: null })).toBe(false);
+    expect(due({ out: [] })).toBe(false); // never emailed: that is a first email
+    expect(due({ in_at: at('2026-12-29T15:00:00Z') })).toBe(false);
+    expect(due({ asked_at: at('2026-12-29T15:00:00Z') })).toBe(false);
+    for (const status of ['deal', 'sold', 'lost']) expect(due({ status }), status).toBe(false);
+    expect(due({ followup_off_on: '2026-12-30' })).toBe(false);
+  });
+
+  it('stops after 3, for the same comments as the Follow-up list, and for old leads', () => {
+    const sent = (...days: string[]) => ({ created_at: at('2026-12-20T15:00:00Z'), out: days.map((d) => at(`2026-12-${d}T16:00:00Z`)) });
+    expect(due(sent('22', '24', '26'))).toBe(true);
+    expect(due(sent('22', '24', '26', '28'))).toBe(false);
+    expect(due({ ...sent('22', '24', '26', '28'), in_at: at('2026-12-25T15:00:00Z') })).toBe(true); // they wrote in between: counted from there
+    expect(due({ notes: ['27', '28', '29'].map((d) => note('Emailed', `2026-12-${d}T16:00:00Z`, true)), created_at: at('2026-12-26T15:00:00Z') })).toBe(false);
+    for (const t of ['407', 'wants to come', 'full loan', 'not interested', 'bought elsewhere', 'email him Friday']) expect(due({ notes: [note(t)] }), t).toBe(false);
+    expect(due({ notes: [note('asked about colors')] })).toBe(true);
+    const old = { created_at: at('2026-12-01T15:00:00Z'), out: [at('2026-12-01T16:00:00Z')] };
+    expect(due(old)).toBe(false);
+    expect(due({ ...old, status: 'potential' })).toBe(true);
+  });
+
+  it('keeps a lead off the Follow-up list too until the next email is due', () => {
+    expect(why({ phone: null, out: [at('2026-12-29T14:00:00Z')] })).toBeNull();
+    expect(why({ phone: null, out: [at('2026-12-28T14:00:00Z')] })).toBe('Follow-up 1 of 3');
+    expect(why({ out: [at('2026-12-29T14:00:00Z')] })).toBe('Follow-up 1 of 3');
+  });
+});
+
+describe('writing the follow-up emails', () => {
+  let s: Awaited<ReturnType<typeof setup>>;
+  beforeEach(async () => { s = await setup(); });
+  afterEach(async () => { await s.close(); });
+
+  const mailbox = { from_name: 'Sales', email: 'sales@one.test', smtp_host: 'smtp.x', smtp_port: 465, smtp_secure: true, smtp_user: 'u', smtp_pass: 'p',
+    imap_host: 'imap.x', imap_port: 993, imap_secure: true, imap_user: 'u', imap_pass: 'p', enabled: true };
+  const call = (method: string, url: string, body?: object) => s.call(s.adminAuth, method as any, url, body);
+  const queue = async (p: any) => (await call('GET', `/api/drafts/queue?projectId=${p.id}`)).body.queue;
+  const later = async (days: number) => {
+    const ago = `${days} days`;
+    for (const t of ['leads', 'lead_events', 'emails', 'ai_drafts']) await s.sql`update ${s.sql(t)} set created_at = created_at - ${ago}::interval`;
+    await s.sql`update ai_drafts set updated_at = updated_at - ${ago}::interval`;
+  };
+  const write = async () => { const n = await s.services.ai.draftFollowUps(); await settle(s); await s.services.ai.idle(); return n; };
+  /** A project with a lead without a phone and one with, both sent their first email. */
+  const start = async () => {
+    const p = (await call('POST', '/api/projects', { name: 'One', dealership: 'One', address: '1 Main St' })).body.project;
+    expect((await call('PUT', `/api/projects/${p.id}/mailbox`, mailbox)).status).toBe(200);
+    await call('PUT', '/api/admin/ai', { provider: 'claude', apiKey: 'sk-test' });
+    await s.services.email.poll(p.id);
+    for (const payload of [{ email: 'mail@x.com', first_name: 'Mail' }, { email: 'phone@x.com', first_name: 'Phone', phone: '305-555-0101' }])
+      await s.app.inject({ method: 'POST', url: `/api/intake/${p.intake_token}`, payload });
+    await settle(s); await s.services.ai.idle();
+    for (const x of await queue(p)) expect((await call('POST', `/api/drafts/${x.draft.id}/send`)).status).toBe(200);
+    return { p, id: (await s.sql`select id from leads where email = 'mail@x.com'`)[0].id as string };
+  };
+
+  it('writes one every 2 days for a person to send, in the same conversation, 3 at most', async () => {
+    const { p } = await start();
+    expect(await write()).toBe(0);
+    for (let n = 1; n <= 3; n++) {
+      await later(2);
+      expect(await write(), `follow-up ${n}`).toBe(1);
+      expect(await write()).toBe(0); // already waiting
+      const sent = s.transport.sent.length;
+      const q = await queue(p);
+      expect(q).toMatchObject([{ section: 'followup', lead: { first_name: 'Mail' }, draft: { kind: 'followup', subject: 'Re: About your inquiry' } }]);
+      const prompt = s.provider.calls.at(-1)!.user;
+      expect(prompt).toContain('Write a follow-up email');
+      expect(prompt).toContain('First email body'); // sees what we wrote before
+      expect(prompt.includes('This is the last follow-up')).toBe(n === 3);
+      expect(s.transport.sent).toHaveLength(sent); // nothing goes out by itself
+      expect((await call('POST', `/api/drafts/${q[0].draft.id}/send`)).status).toBe(200);
+      expect(s.transport.sent.at(-1)).toMatchObject({ to: 'mail@x.com', subject: 'Re: About your inquiry', inReplyTo: expect.stringMatching(/^<out-/) });
+      expect(await queue(p)).toEqual([]);
+      expect(await write()).toBe(0);
+    }
+    await later(2);
+    expect(await write()).toBe(0);
+  });
+
+  it('a discarded one is not written again, and a changed one is still a follow-up', async () => {
+    const { p, id } = await start();
+    await later(2); await write();
+    const changed = (await call('POST', `/api/leads/${id}/drafts`, { instructions: 'shorter', current: { subject: 'x', body: 'My words' } })).body.draft;
+    expect(changed).toMatchObject({ kind: 'followup', subject: 'Re: About your inquiry' });
+    expect((await queue(p)).map((x: any) => x.draft.id)).toEqual([changed.id]);
+    await call('DELETE', `/api/drafts/${changed.id}`);
+    expect(await queue(p)).toEqual([]);
+    await later(3);
+    expect(await write()).toBe(0);
+  });
+
+  it('leaves the queue when they answer, get a phone number, or a comment rules it out', async () => {
+    const { p, id } = await start();
+    await later(2); await write();
+    await call('PATCH', `/api/leads/${id}`, { phone: '305-555-0199' });
+    expect(await queue(p)).toEqual([]);
+    await call('PATCH', `/api/leads/${id}`, { phone: null });
+    expect(await queue(p)).toHaveLength(1);
+    s.transport.inbox.push({ uid: 1, messageId: '<in@x.com>', inReplyTo: null, references: '', fromAddr: 'mail@x.com', toAddrs: 'sales@one.test',
+      subject: 'Re: About your inquiry', text: 'Is it still there?', html: null, date: new Date() });
+    await s.services.email.poll(p.id); await settle(s); await s.services.ai.idle();
+    expect(await queue(p)).toMatchObject([{ section: 'reply', draft: { kind: 'reply' } }]);
+    expect((await call('GET', `/api/leads/${id}/drafts`)).body.drafts.map((d: any) => d.kind)).not.toContain('followup');
+    // our answer starts the 2 days again; then a comment stops it
+    await call('POST', `/api/drafts/${(await queue(p))[0].draft.id}/send`);
+    await later(2); expect(await write()).toBe(1);
+    await call('PATCH', `/api/leads/${id}`, { comment: 'Not interested' });
+    expect(await queue(p)).toEqual([]);
+  });
+
+  it('waits for a scheduled email, an AI that is down, and can be switched off per project', async () => {
+    const { p, id } = await start();
+    await later(2);
+    await call('PUT', `/api/projects/${p.id}/ai-guide`, { auto_followup_draft: false });
+    expect(await write()).toBe(0);
+    await call('PUT', `/api/projects/${p.id}/ai-guide`, { auto_followup_draft: true });
+    const sch = await call('POST', `/api/leads/${id}/scheduled`, { subject: 'Hi', html: 'Later', sendAt: new Date(Date.now() + 86_400_000).toISOString() });
+    expect(sch.status).toBe(200);
+    expect(await write()).toBe(0);
+    await call('DELETE', `/api/scheduled/${sch.body.scheduled.id}`);
+    const usual = s.provider.draft;
+    s.services.ai.retryDelayMs = 0;
+    s.provider.draft = async () => { throw new Error('AI is down'); };
+    expect(await write()).toBe(1);
+    s.provider.draft = usual;
+    expect(await write()).toBe(0); // not again right away
+    await s.sql`update ai_drafts set updated_at = updated_at - interval '2 hours' where status = 'failed'`;
+    expect(await write()).toBe(1);
+    expect(await queue(p)).toMatchObject([{ section: 'followup' }]);
   });
 });
 

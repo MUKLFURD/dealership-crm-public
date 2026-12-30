@@ -90,6 +90,7 @@ export function aiRoutes(app: FastifyInstance, ai: AiService, core: CoreService,
     await core.assertProjectAccess(user, id);
     const body = parse(z.object({
       guide: z.string().max(20000).optional(), auto_first_draft: z.boolean().optional(), auto_reply_draft: z.boolean().optional(),
+      auto_followup_draft: z.boolean().optional(),
     }), req.body);
     return { guide: await ai.saveGuide(id, user.id, body) };
   });

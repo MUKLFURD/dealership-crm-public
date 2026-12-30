@@ -94,9 +94,11 @@ export interface MailMessage {
   text_body: string; html_body: string | null; files: { name: string; size: number }[]; created_at: string; can_download: boolean;
 }
 export interface Draft {
-  id: string; kind: 'first' | 'reply'; status: 'generating' | 'ready' | 'failed' | 'sent' | 'discarded';
+  id: string; kind: 'first' | 'reply' | 'followup'; status: 'generating' | 'ready' | 'failed' | 'sent' | 'discarded';
   subject: string; body: string; error: string | null; edited: boolean; model: string; created_at: string;
   photo_ids: string[]; prompt?: string;
+  /** The email it answers or, for a follow-up, our last one. */
+  reply_to_email_id: string | null;
   /** The body with its bold, headings and lists, for the editor. */
   body_html: string;
 }

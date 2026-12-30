@@ -256,6 +256,34 @@ export class EmailService {
     return new Map(rows.map((r) => [r.lead_id, r.at]));
   }
 
+  /** Projects whose mailbox is on. */
+  async readyProjects(): Promise<string[]> {
+    return (await this.sql<{ project_id: string }[]>`select project_id from project_mailboxes where enabled`).map((r) => r.project_id);
+  }
+
+  /**
+   * For follow-up emails: the leads whose latest email is ours, with nothing scheduled (or stuck) to go out. last_id is that email;
+   * out and in_at also count the mailbox copy, so an email sent from another mail app moves the next follow-up back.
+   */
+  async unanswered(leadIds: string[]): Promise<Map<string, { last_id: string; out: Date[]; in_at: Date | null }>> {
+    if (!leadIds.length) return new Map();
+    const rows = await this.sql<{ lead_id: string; last_id: string; out: Date[]; in_at: Date | null }[]>`
+      with last as (
+        select distinct on (lead_id) lead_id, id, direction from emails where lead_id = any(${leadIds}::uuid[]) order by lead_id, created_at desc, id desc
+      ), mail as (
+        select lead_id, direction, created_at from emails where lead_id = any(${leadIds}::uuid[])
+        union all
+        select l.id, m.direction, m.created_at from leads l join mailbox_messages m on m.project_id = l.project_id and m.addr = l.email
+        where l.id = any(${leadIds}::uuid[]) and not exists (select 1 from emails e where e.project_id = m.project_id and e.message_id = m.message_id)
+      )
+      select last.lead_id, last.id as last_id, array_agg(mail.created_at) filter (where mail.direction = 'out') as out,
+        max(mail.created_at) filter (where mail.direction = 'in') as in_at
+      from last join mail on mail.lead_id = last.lead_id
+      where last.direction = 'out' and not exists (select 1 from scheduled_emails s where s.lead_id = last.lead_id and s.status in ('scheduled', 'sending', 'failed'))
+      group by last.lead_id, last.id`;
+    return new Map(rows.map((r) => [r.lead_id, r]));
+  }
+
   /**
    * Emails sent and received in the period, per project (the row with project_id null is all of them together) or per user.
    * Counts what the Mail page shows: the emails on leads and the rest of the mailbox, each once. Spam leads are left out.

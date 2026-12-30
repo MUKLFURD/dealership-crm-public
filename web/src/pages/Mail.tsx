@@ -16,13 +16,16 @@ import PersonMail from '../components/PersonMail';
 import ListSplit, { useListSplit } from '../components/ListSplit';
 
 interface Item {
-  section: 'first' | 'reply'; lead: Lead; draft: Draft | null;
+  section: 'first' | 'followup' | 'reply'; lead: Lead; draft: Draft | null;
   lastIn: { id: string; subject: string; created_at: string } | null; since: string;
 }
 
 /** Which queue entry this is. The selection follows this, not the position in the list, so it stays put when entries above it are sent and leave.
  * A new version of the AI's draft is still the same entry. */
 const keyOf = (x: Item) => `${x.lead.id}:${x.lastIn?.id ?? ''}`;
+
+/** The email this entry's editor answers or follows up on. */
+const replyIdOf = (x: Item) => x.lastIn?.id ?? (x.section === 'followup' ? x.draft?.reply_to_email_id ?? null : null);
 
 /** An email that has not loaded after this long gets an error and a Try again button. */
 const LOAD_MS = 20_000;
@@ -34,9 +37,9 @@ const VIEWS: [View, string][] = [['inbox', 'Inbox'], ['replies', 'Replies'], ['s
 type RowTarget = Pick<MailThread, 'lead_id' | 'addr' | 'name' | 'unread' | 'pinned' | 'archived'>;
 
 /**
- * The project's mail. On top, new leads with an AI first email to send. Under them the whole mailbox: every
+ * The project's mail. On top, new leads with an AI first email to send, and follow-up emails for leads without a phone number. Under them the whole mailbox: every
  * conversation, with leads and with anyone else, and "Replies" for customers waiting for an answer.
- * Send & next goes through new leads and replies one after another. Nothing is sent without a click.
+ * Send & next goes through new leads, follow-ups and replies one after another. Nothing is sent without a click.
  */
 export default function Mail() {
   const { projects, projectId } = useSession();
@@ -134,7 +137,7 @@ export default function Mail() {
   useEffect(() => {
     setItems((r) => {
       const next = r?.map((x) => {
-        const d = jobFor(jobs, x.lead.id, x.lastIn?.id ?? null, x.draft)?.draft;
+        const d = jobFor(jobs, x.lead.id, replyIdOf(x), x.draft)?.draft;
         return d && d.id !== x.draft?.id ? { ...x, draft: d } : x;
       });
       return next?.some((x, k) => x !== r![k]) ? next : r;
@@ -143,7 +146,7 @@ export default function Mail() {
   /** How the AI change on this lead's email is going, for the lists. */
   const aiState = (leadId: string, x?: Item) => {
     // (a change to an answer the customer has written after is out of date)
-    const j = x ? jobFor(jobs, leadId, x.lastIn?.id ?? null, x.draft) : jobs.get(leadId);
+    const j = x ? jobFor(jobs, leadId, replyIdOf(x), x.draft) : jobs.get(leadId);
     return !j || (j.seen && j.status !== 'writing') ? '' : j.status === 'writing' ? 'AI is writing…' : j.status === 'ready' ? 'AI version ready' : 'AI could not write it';
   };
   const refresh = () => { load(true); loadThreads(); };
@@ -251,13 +254,14 @@ export default function Mail() {
   const shown = cur?.lead ?? (lead?.id === leadId ? lead : null);
   const area = shown ? areaInfo(shown.phone) : null;
   const firsts = (items ?? []).map((r, k) => ({ r, k })).filter((x) => x.r.section === 'first');
+  const followUps = (items ?? []).map((r, k) => ({ r, k })).filter((x) => x.r.section === 'followup');
   const replies = (items ?? []).map((r, k) => ({ r, k })).filter((x) => x.r.section === 'reply');
   const entry = ({ r, k }: { r: Item; k: number }) => (
     <button key={`${r.lead.id}-${k}`} className={`queue-item${k === i ? ' on' : ''}`} onClick={() => openQueue(r)}>
       <div style={{ fontWeight: 600 }}>{fullName(r.lead)}</div>
       <div className="muted" style={{ fontSize: 12 }}>{r.section === 'reply' ? r.lastIn?.subject : r.lead.vehicle_interest || r.draft?.subject}</div>
       <div className="muted" style={{ fontSize: 11 }}>
-        {aiState(r.lead.id, r) || (drafts?.some((d) => d.lead_id === r.lead.id) ? 'Your draft' : r.section === 'reply' ? (r.draft ? 'AI reply ready' : 'Needs a reply') : 'First email')} · {when(r.since)}
+        {aiState(r.lead.id, r) || (drafts?.some((d) => d.lead_id === r.lead.id) ? 'Your draft' : r.section === 'reply' ? (r.draft ? 'AI reply ready' : 'Needs a reply') : r.section === 'followup' ? 'Follow-up ready' : 'First email')} · {when(r.since)}
       </div>
     </button>
   );
@@ -290,7 +294,7 @@ export default function Mail() {
           <OpenedEye email={t} iconOnly />{t.has_files && <span className="d">📎</span>}<span className="d">{when(t.last_at)}</span></div>
         <div className="ml sub"><span className="t">{t.subject || '(no subject)'}</span>
           {draftOf(t) && <span className="mail-tag draft-tag">Draft</span>}
-          {(ai || w?.section === 'reply') && <span className="mail-tag">{ai || (w!.draft ? 'AI reply ready' : 'Needs a reply')}</span>}</div>
+          {(ai || w?.section === 'reply' || w?.section === 'followup') && <span className="mail-tag">{ai || (w!.section === 'followup' ? 'Follow-up ready' : w!.draft ? 'AI reply ready' : 'Needs a reply')}</span>}</div>
         <div className="ml snip"><span className="t">{t.direction === 'out' ? 'You: ' : ''}{snippetOf(t.snippet, t.subject)}</span></div>
       </button>{quick(t)}</div>
     );
@@ -314,7 +318,7 @@ export default function Mail() {
       <div className="head"><h1>Mail</h1>
         {projectId && <span className="pill">{project(projectId)}</span>}
         <span className="muted">
-          {items ? `${firsts.length} new · ${replies.length} repl${replies.length === 1 ? 'y' : 'ies'}` : ''}{sentCount ? ` · ${sentCount} sent` : ''}
+          {items ? `${firsts.length} new · ${followUps.length} follow-up${followUps.length === 1 ? '' : 's'} · ${replies.length} repl${replies.length === 1 ? 'y' : 'ies'}` : ''}{sentCount ? ` · ${sentCount} sent` : ''}
         </span>
         <div className="grow" />
         {(note || drafting > 0) && <span className="muted" style={{ fontSize: 13 }}>{note || `AI is writing ${drafting} first email${drafting === 1 ? '' : 's'}…`}</span>}
@@ -330,6 +334,10 @@ export default function Mail() {
           <div className={`mail-firsts${split.height === null ? '' : ' set'}`} ref={split.top} style={{ height: split.height ?? undefined }}>
             <div className="queue-sec">New leads (first email) <span>{firsts.length}</span></div>
             {firsts.length ? firsts.map(entry) : <div className="muted queue-none">None waiting</div>}
+            {followUps.length > 0 && <>
+              <div className="queue-sec" title="Leads without a phone number who have not answered. The AI writes a follow-up 2 days after our last email, up to 3 times.">Follow-up emails (no phone) <span>{followUps.length}</span></div>
+              {followUps.map(entry)}
+            </>}
           </div>
           <ListSplit split={split} />
           <div className="mail-tools">
@@ -395,7 +403,7 @@ export default function Mail() {
                   composer={cur && (({ replyTo, onScheduled }) => (
                     <div className="draft" id="reply-box">
                       <div className="row">
-                        {cur.draft ? <span className="badge-ai">AI {cur.draft.kind === 'reply' ? 'suggested reply' : 'first email'}</span>
+                        {cur.draft ? <span className="badge-ai">AI {cur.draft.kind === 'reply' ? 'suggested reply' : cur.draft.kind === 'followup' ? 'follow-up' : 'first email'}</span>
                           : <strong>{replyTo ? 'Reply to' : 'Email'} {cur.lead.first_name || 'this lead'}</strong>}
                         <span className="muted">to {cur.lead.email}</span>
                       </div>
@@ -403,7 +411,7 @@ export default function Mail() {
                         sendLabel="Send & next"
                         onSent={() => { setSentCount((c) => c + 1); drop(curKey); }}
                         onScheduled={() => { onScheduled(); drop(curKey); }}
-                        onDiscard={() => { if (cur.section === 'first') drop(curKey); else setItems((r) => r && r.map((x) => (keyOf(x) === curKey ? { ...x, draft: null } : x))); }} />
+                        onDiscard={() => { if (cur.section !== 'reply') drop(curKey); else setItems((r) => r && r.map((x) => (keyOf(x) === curKey ? { ...x, draft: null } : x))); }} />
                     </div>
                   ))} />
               )}

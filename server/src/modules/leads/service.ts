@@ -3,7 +3,7 @@ import type { EventBus } from '../../shared/events.js';
 import type { CoreService, User } from '../core/service.js';
 import { normalizeEmail, normalizePhone } from '../../shared/phone.js';
 import { badRequest, forbidden, notFound } from '../../shared/errors.js';
-import { dayOf, followUp, type FollowUp, type FollowUpFacts } from './followup.js';
+import { dayOf, emailFollowUpDue, followUp, type FollowUp, type FollowUpFacts } from './followup.js';
 import { BUSINESS_TZ, periodSince, type MetricsBy, type Period } from '../../shared/period.js';
 
 export type LeadStatus = 'new' | 'working' | 'potential' | 'deal' | 'sold' | 'lost';
@@ -141,6 +141,19 @@ export class LeadsService {
   async followUps(user: User, f: { projectId?: string; assignedTo?: string; q?: string; spam?: boolean }) {
     const { leads } = await this.list(user, { ...f, open: true, order: 'created', limit: LIST_MAX });
     if (!leads.length) return { leads: [], total: 0 };
+    const facts = await this.followUpFacts(leads);
+    const now = new Date();
+    const due = leads.flatMap((l) => {
+      const next = followUp({ ...facts.get(l.id)!, next_due: l.next_due }, now);
+      return next ? [{ lead: l, next }] : [];
+    });
+    const rest = (l: Lead) => (l.status === 'potential' ? 0 : 1);
+    due.sort((a, b) => rest(a.lead) - rest(b.lead) || a.next.level - b.next.level || a.next.sort - b.next.sort);
+    return { leads: due.map(({ lead, next: { level, reason, done } }) => ({ ...lead, followup: { level, reason, done } satisfies FollowUp })), total: due.length };
+  }
+
+  /** What the follow-up rules look at, per lead (without to-dos). */
+  private async followUpFacts(leads: Lead[]): Promise<Map<string, FollowUpFacts>> {
     type Row = Pick<FollowUpFacts, 'asked_at' | 'in_at' | 'spoke_at'> & { lead_id: string; notes: { text: string; at: string }[] | null; out: Date[] | null };
     const rows = await this.sql<Row[]>`
       select lead_id, max(created_at) filter (where kind = 'inquiry') as asked_at,
@@ -149,20 +162,33 @@ export class LeadsService {
         jsonb_agg(jsonb_build_object('text', body->>'text', 'at', created_at)) filter (where kind = 'note') as notes,
         array_agg(created_at) filter (where kind in ('email_out', 'text_out') or kind = 'call' and body->>'direction' = 'out') as out
       from lead_events where lead_id = any(${leads.map((l) => l.id)}::uuid[]) group by lead_id`;
-    const facts = new Map(rows.map((r) => [r.lead_id, r]));
-    const now = new Date();
-    const due = leads.flatMap((l) => {
-      const x = facts.get(l.id);
+    const byLead = new Map(rows.map((r) => [r.lead_id, r]));
+    return new Map(leads.map((l) => {
+      const x = byLead.get(l.id);
       const notes = [
         ...(x?.notes ?? []).map((n) => ({ text: n.text ?? '', at: new Date(n.at), day: false })),
         ...([1, 2, 3, 4, 5] as const).map((d) => ({ text: l[`day${d}_note`], at: l[`day${d}_note_at`], day: true })).filter((n) => n.text),
       ];
-      const next = followUp({ ...l, notes, out: x?.out ?? [], asked_at: x?.asked_at ?? null, in_at: x?.in_at ?? null, spoke_at: x?.spoke_at ?? null }, now);
-      return next ? [{ lead: l, next }] : [];
+      return [l.id, { ...l, next_due: null, notes, out: x?.out ?? [], asked_at: x?.asked_at ?? null, in_at: x?.in_at ?? null, spoke_at: x?.spoke_at ?? null }];
+    }));
+  }
+
+  /** Open leads in a project we can only email (no phone number) and that had something happen lately; archived conversations are left alone. */
+  async emailOnly(projectId: string): Promise<Lead[]> {
+    return this.sql<Lead[]>`select * from leads where project_id = ${projectId} and email is not null and coalesce(phone, '') = ''
+      and not is_spam and status in ('new', 'working', 'potential') and email_archived_at is null
+      and (status = 'potential' or last_activity_at > now() - interval '30 days')`;
+  }
+
+  /** The ones of these leads that are due a follow-up email (the rules are in followup.ts). mail: emails with them that are not on their timeline. */
+  async dueFollowUpEmail(leads: Lead[], mail: Map<string, { out: Date[]; in_at: Date | null }>, now = new Date()): Promise<Lead[]> {
+    if (!leads.length) return [];
+    const facts = await this.followUpFacts(leads);
+    return leads.filter((l) => {
+      const f = facts.get(l.id)!, m = mail.get(l.id);
+      return !l.is_spam && !l.email_archived_at && emailFollowUpDue({ ...f, out: [...f.out, ...(m?.out ?? [])],
+        in_at: m?.in_at && +m.in_at > +(f.in_at ?? 0) ? m.in_at : f.in_at }, now);
     });
-    const rest = (l: Lead) => (l.status === 'potential' ? 0 : 1);
-    due.sort((a, b) => rest(a.lead) - rest(b.lead) || a.next.level - b.next.level || a.next.sort - b.next.sort);
-    return { leads: due.map(({ lead, next: { level, reason, done } }) => ({ ...lead, followup: { level, reason, done } satisfies FollowUp })), total: due.length };
   }
 
   /** Takes a lead off today's Follow-up list for the whole team, or puts it back. The lead itself does not change. */

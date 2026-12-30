@@ -46,7 +46,7 @@ function Saved({ msg, err }: { msg: string; err: string }) {
 
 function GuideTab({ id }: { id: string }) {
   const { user } = useSession();
-  const [g, setG] = useState<{ guide: string; auto_first_draft: boolean; auto_reply_draft: boolean } | null>(null);
+  const [g, setG] = useState<{ guide: string; auto_first_draft: boolean; auto_reply_draft: boolean; auto_followup_draft: boolean } | null>(null);
   const [msg, setMsg] = useState(''); const [err, setErr] = useState('');
   useEffect(() => { get(`/api/projects/${id}/ai-guide`).then((r) => setG(r.guide)); }, [id]);
   if (!g) return null;
@@ -65,6 +65,7 @@ function GuideTab({ id }: { id: string }) {
         placeholder={'Example:\n- Friendly and short, no pressure.\n- We are open Mon-Sat 9am-7pm, closed Sunday.\n- Always offer a test drive and ask for a day and time.\n- Never quote a monthly payment; say finance will go over options.\n- Sign off with the salesperson\'s first name only.'} />
       <label className="row muted"><input type="checkbox" style={{ height: 'auto' }} checked={g.auto_first_draft} onChange={(e) => setG({ ...g, auto_first_draft: e.target.checked })} /> Write a first-email draft for every new lead</label>
       <label className="row muted"><input type="checkbox" style={{ height: 'auto' }} checked={g.auto_reply_draft} onChange={(e) => setG({ ...g, auto_reply_draft: e.target.checked })} /> Write a reply draft when a customer emails back</label>
+      <label className="row muted"><input type="checkbox" style={{ height: 'auto' }} checked={g.auto_followup_draft} onChange={(e) => setG({ ...g, auto_followup_draft: e.target.checked })} /> Write a follow-up email for leads without a phone number, 2 days after our last email (up to 3)</label>
       <div className="muted">Drafts are never sent by themselves. Someone always reviews and clicks Send.</div>
       <div className="row"><button className="btn primary" onClick={save}>Save guide</button><Saved msg={msg} err={err} /></div>
     </div>

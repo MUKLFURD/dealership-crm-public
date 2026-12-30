@@ -42,6 +42,14 @@ const copyTimer = setInterval(async () => {
   try { await services.mail.syncAll(); } catch (e) { app.log.error(e, 'mailbox copy failed'); } finally { copying = false; }
 }, config.imapPollSeconds * 1000);
 
+// Follow-up emails for leads without a phone number: the AI writes the ones that are due; a person sends them.
+let following = false;
+const followUpTimer = setInterval(async () => {
+  if (following) return;
+  following = true;
+  try { await services.ai.draftFollowUps(); } catch (e) { app.log.error(e, 'follow-up emails failed'); } finally { following = false; }
+}, 5 * 60_000);
+
 // Phone: pick up texts and recordings that did not reach us, and close calls whose ending we missed.
 let phoning = false;
 const phoneTimer = setInterval(async () => {
@@ -54,6 +62,7 @@ const shutdown = async () => {
   clearInterval(timer);
   clearInterval(copyTimer);
   clearInterval(phoneTimer);
+  clearInterval(followUpTimer);
   await app.close();
   await services.ai.idle();
   await sql.end();

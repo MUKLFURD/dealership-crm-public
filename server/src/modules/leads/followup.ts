@@ -6,6 +6,8 @@ import { BUSINESS_TZ } from '../../shared/period.js';
 export const MAX_FOLLOWUPS = 3;
 /** A lead nobody planned anything for drops off this many days after its latest inquiry (potential leads stay). */
 export const FRESH_DAYS = 14;
+/** A lead without a phone number gets a follow-up email this many days after our last email. */
+export const EMAIL_EVERY_DAYS = 2;
 
 const DAY = 86_400_000;
 const dayFormat = new Intl.DateTimeFormat('en-CA', { timeZone: BUSINESS_TZ, year: 'numeric', month: '2-digit', day: '2-digit' });
@@ -79,6 +81,7 @@ export function soundsUrgent(text: string): boolean {
 }
 
 export interface FollowUpFacts {
+  email: string | null; phone: string | null;
   status: string; created_at: Date; returned_at: Date | null; followup_off_on: string | null;
   /** Soonest open to-do. */ next_due: string | null;
   /** Latest inquiry. */ asked_at: Date | null;
@@ -87,6 +90,9 @@ export interface FollowUpFacts {
   /** Latest email, text or missed call from the customer. */ in_at: Date | null;
 }
 export interface FollowUp { /** 0 is most urgent */ level: 0 | 1 | 2 | 3; reason: string; /** follow-ups done */ done: number }
+
+/** We can only email this lead, and our last email is too fresh for another one. */
+const emailTooSoon = (last: number, today: string) => addDays(dayOf(new Date(last)), EMAIL_EVERY_DAYS) > today;
 
 const shortDay = (day: string) => new Date(day).toLocaleDateString('en-US', { timeZone: 'UTC', month: 'short', day: 'numeric' });
 
@@ -129,7 +135,29 @@ export function followUp(l: FollowUpFacts, now = new Date()): (FollowUp & { sort
   if (l.status === 'deal' || l.status === 'sold') return null; // in progress: only when something is due
   if (dayOf(new Date(since)) === today || dayOf(new Date(touched)) === today) return null; // came in, or was worked on, today
   if (!recent(since)) return null;
+  if (!l.phone && l.email && lastOut && emailTooSoon(lastOut, today)) return null;
   const next = `Follow-up ${done + 1} of ${MAX_FOLLOWUPS}`;
   if (lastNote && soundsUrgent(lastNote.text)) return { level: 2, reason: `${next}, urgent comment`, done, sort: +lastNote.at! };
   return { level: 3, reason: next, done, sort: done * 1e14 - since };
+}
+
+/**
+ * Whether a lead we can only email (no phone number) is due a follow-up email: 2 days (US Eastern dates) after our last
+ * email, while they have not answered. The same comments that keep a lead off the Follow-up list stop it, and so do 3
+ * follow-ups since the customer last wrote.
+ */
+export function emailFollowUpDue(l: FollowUpFacts, now = new Date()): boolean {
+  const today = dayOf(now);
+  if (!l.email || l.phone || !['new', 'working', 'potential'].includes(l.status) || l.returned_at || l.followup_off_on === today) return false;
+  const lastOut = Math.max(0, ...l.out.map(Number));
+  const asked = Math.max(+l.created_at, +(l.asked_at ?? 0)), wrote = Math.max(asked, +(l.in_at ?? 0));
+  if (lastOut <= wrote || emailTooSoon(lastOut, today)) return false; // never emailed, waiting for our answer, or too soon
+  if (l.status !== 'potential' && Date.parse(today) - Date.parse(dayOf(new Date(lastOut))) > FRESH_DAYS * DAY) return false;
+  if (l.notes.some((n) => leaveOut(n.text) || ((!n.at || +n.at >= asked) && notBuying(n.text)))) return false;
+  const days = new Set(l.out.filter((d) => +d >= wrote).map(dayOf)).size;
+  const dayNotes = l.notes.filter((n) => n.day && (!n.at || +n.at >= wrote)).length;
+  if (Math.max(days - 1, dayNotes) >= MAX_FOLLOWUPS) return false;
+  const newest = l.notes.filter((n) => n.at).sort((a, b) => +b.at! - +a.at!)[0];
+  const day = newest ? dayAsked(newest.text, newest.at!) : null;
+  return !day || day <= today; // a comment that names a later day waits for it
 }
