@@ -3,6 +3,7 @@ import type { EventBus } from '../../shared/events.js';
 import type { CoreService, User } from '../core/service.js';
 import { normalizeEmail, normalizePhone } from '../../shared/phone.js';
 import { badRequest, forbidden, notFound } from '../../shared/errors.js';
+import { dayOf, followUp, type FollowUp, type FollowUpFacts } from './followup.js';
 import { BUSINESS_TZ, periodSince, type MetricsBy, type Period } from '../../shared/period.js';
 
 export type LeadStatus = 'new' | 'working' | 'potential' | 'deal' | 'sold' | 'lost';
@@ -34,6 +35,8 @@ export interface Lead {
   email_sent_at: Date | null;
   /** The customer's message as corrected by hand; null means show the latest inquiry. */
   message_edit: string | null;
+  /** The day someone took it off the Follow-up list, 'YYYY-MM-DD'; it is off for that day. */
+  followup_off_on: string | null;
 }
 export type LeadChannel = 'request' | 'email' | 'call';
 
@@ -118,7 +121,7 @@ export class LeadsService {
         )` : sql``}`;
     // message: what the customer wrote in their latest inquiry, for the list view
     const fixed = f.order === 'created';
-    const leads = await sql<(Lead & { message: string | null; placed?: boolean })[]>`select leads.*, ${fixed ? sql`p.lead_id is not null as placed,` : sql``}
+    const leads = await sql<(Lead & { message: string | null; placed?: boolean; next_due: string | null })[]>`select leads.*, ${fixed ? sql`p.lead_id is not null as placed,` : sql``}
       coalesce(leads.message_edit, (select e.body->>'message' from lead_events e where e.lead_id = leads.id and e.kind = 'inquiry'
         order by e.created_at desc, e.id desc limit 1)) as message,
       (select count(*)::int from lead_todos t where t.lead_id = leads.id and t.done_at is null) as open_todos,
@@ -132,6 +135,40 @@ export class LeadsService {
         : sql`(returned_at is not null) desc, email_pinned desc, last_activity_at desc`} limit ${Math.min(f.limit ?? 50, LIST_MAX)} offset ${f.offset ?? 0}`;
     const [{ n }] = await sql<{ n: number }[]>`select count(*)::int as n from leads ${where}`;
     return { leads, total: n };
+  }
+
+  /** The leads to follow up today, most urgent first: potential leads on top, then by the rules in followup.ts. */
+  async followUps(user: User, f: { projectId?: string; assignedTo?: string; q?: string; spam?: boolean }) {
+    const { leads } = await this.list(user, { ...f, open: true, order: 'created', limit: LIST_MAX });
+    if (!leads.length) return { leads: [], total: 0 };
+    type Row = Pick<FollowUpFacts, 'asked_at' | 'in_at' | 'spoke_at'> & { lead_id: string; notes: { text: string; at: string }[] | null; out: Date[] | null };
+    const rows = await this.sql<Row[]>`
+      select lead_id, max(created_at) filter (where kind = 'inquiry') as asked_at,
+        max(created_at) filter (where kind in ('email_in', 'text_in') or kind = 'call' and body->>'direction' = 'in' and body->>'result' <> 'answered') as in_at,
+        max(created_at) filter (where kind = 'call' and body->>'direction' = 'in' and body->>'result' = 'answered') as spoke_at,
+        jsonb_agg(jsonb_build_object('text', body->>'text', 'at', created_at)) filter (where kind = 'note') as notes,
+        array_agg(created_at) filter (where kind in ('email_out', 'text_out') or kind = 'call' and body->>'direction' = 'out') as out
+      from lead_events where lead_id = any(${leads.map((l) => l.id)}::uuid[]) group by lead_id`;
+    const facts = new Map(rows.map((r) => [r.lead_id, r]));
+    const now = new Date();
+    const due = leads.flatMap((l) => {
+      const x = facts.get(l.id);
+      const notes = [
+        ...(x?.notes ?? []).map((n) => ({ text: n.text ?? '', at: new Date(n.at), day: false })),
+        ...([1, 2, 3, 4, 5] as const).map((d) => ({ text: l[`day${d}_note`], at: l[`day${d}_note_at`], day: true })).filter((n) => n.text),
+      ];
+      const next = followUp({ ...l, notes, out: x?.out ?? [], asked_at: x?.asked_at ?? null, in_at: x?.in_at ?? null, spoke_at: x?.spoke_at ?? null }, now);
+      return next ? [{ lead: l, next }] : [];
+    });
+    const rest = (l: Lead) => (l.status === 'potential' ? 0 : 1);
+    due.sort((a, b) => rest(a.lead) - rest(b.lead) || a.next.level - b.next.level || a.next.sort - b.next.sort);
+    return { leads: due.map(({ lead, next: { level, reason, done } }) => ({ ...lead, followup: { level, reason, done } satisfies FollowUp })), total: due.length };
+  }
+
+  /** Takes a lead off today's Follow-up list for the whole team, or puts it back. The lead itself does not change. */
+  async setFollowUpOff(user: User, id: string, off: boolean) {
+    await this.getForUser(user, id);
+    await this.sql`update leads set followup_off_on = ${off ? dayOf(new Date()) : null} where id = ${id}`;
   }
 
   /** Joins the places this user gave to leads by dragging them (p, only those that still count), and the leads table's sort key (k). */

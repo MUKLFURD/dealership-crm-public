@@ -16,9 +16,10 @@ export function leadsRoutes(app: FastifyInstance, leads: LeadsService, core: Cor
     const user = requireUser(req);
     const q = parse(z.object({
       projectId: z.uuid().optional(), status: statusEnum.optional(), assignedTo: z.uuid().optional(),
-      q: z.string().max(100).optional(), spam: z.enum(['true', 'false']).optional(), open: z.enum(['true', 'false']).optional(), order: z.enum(['activity', 'created']).optional(),
+      q: z.string().max(100).optional(), spam: z.enum(['true', 'false']).optional(), open: z.enum(['true', 'false']).optional(), order: z.enum(['activity', 'created']).optional(), followup: z.enum(['true', 'false']).optional(),
       limit: z.coerce.number().int().min(1).max(LIST_MAX).optional(), offset: z.coerce.number().int().min(0).optional(),
     }), req.query);
+    if (q.followup === 'true') return leads.followUps(user, { projectId: q.projectId, assignedTo: q.assignedTo, q: q.q, spam: q.spam === 'true' });
     return leads.list(user, { ...q, status: q.status as any, spam: q.spam === 'true', open: q.open === 'true' });
   });
 
@@ -44,6 +45,14 @@ export function leadsRoutes(app: FastifyInstance, leads: LeadsService, core: Cor
   app.delete('/api/leads/places', async (req) => {
     const user = requireUser(req);
     await leads.clearPlaces(user, parse(z.object({ projectId: z.uuid() }), req.query).projectId);
+    return { ok: true };
+  });
+
+  // × on the Follow-up list: off for today, or back on it
+  app.put('/api/leads/:id/followup', async (req) => {
+    const user = requireUser(req);
+    const { id } = parse(idParam, req.params);
+    await leads.setFollowUpOff(user, id, parse(z.object({ off: z.boolean() }), req.body).off);
     return { ok: true };
   });
 
