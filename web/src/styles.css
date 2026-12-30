@@ -676,9 +676,11 @@ input.tick { width: 18px; height: 18px; margin: 0; flex: none; }
 .stat-value { font-size: 24px; font-weight: 700; margin: 2px 0; }
 table.metrics th:first-child, table.metrics td:first-child { width: 22%; }
 
-/* Follow-up list: × takes a lead off for today, and a tag says why it is due */
+/* Follow-up list: × takes a lead off for today, the arrow opens it in a new tab, and a tag says why it is due */
 .lead-grid-t td.fu-x { padding: 4px; text-align: center; cursor: default; }
-.fu-x button { width: 28px; height: 28px; border: 1px solid var(--line2); border-radius: 6px; background: #fff; color: #4b5563; font-size: 17px; line-height: 1; cursor: pointer; }
+.fu-x button, .fu-x a { display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; padding: 0; vertical-align: top; width: 28px; height: 28px; border: 1px solid var(--line2); border-radius: 6px; background: #fff; color: #4b5563; font-size: 17px; line-height: 1; cursor: pointer; }
+.fu-x a { margin-left: 4px; }
+.fu-x a:hover, .fu-x a:focus-visible { border-color: var(--blue); background: var(--blue-soft); color: var(--blue); }
 .fu-x button:hover, .fu-x button:focus-visible { border-color: #dc2626; background: #fef2f2; color: #dc2626; }
 .fu-why { display: inline-block; margin-top: 4px; padding: 1px 7px; border-radius: 6px; background: #fff; border: 1px solid var(--line2); color: #374151; font-size: 11px; font-weight: 600; }
 .fu-0 { background: #dc2626; border-color: #dc2626; color: #fff; }
