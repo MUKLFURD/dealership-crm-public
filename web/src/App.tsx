@@ -23,6 +23,7 @@ import Contacts from './pages/Contacts';
 import Calls, { callsWaiting } from './pages/Calls';
 import { PhoneProvider } from './phone/PhoneProvider';
 import { pageName } from './lib/pageName';
+import { useSmallScreen } from './lib/smallScreen';
 
 interface Me { user: User; projects: ProjectRef[]; workspace: WorkspaceRef; workspaces: WorkspaceRef[];
   /** The project this person was in last, kept on the server. */
@@ -72,6 +73,17 @@ export default function App() {
   const [toCallBack, setToCallBack] = useState(0);
   const [sideHidden, setSideHidden] = useState(() => localStorage.getItem('crm_side_hidden') === '1');
   const toggleSide = () => setSideHidden((h) => { localStorage.setItem('crm_side_hidden', h ? '0' : '1'); return !h; });
+  // On a phone the menu slides over the page and the project info opens under the top bar; both start closed.
+  const small = useSmallScreen();
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [infoOpen, setInfoOpen] = useState(false);
+  useEffect(() => { setMenuOpen(false); }, [location.pathname, small]);
+  useEffect(() => {
+    if (!menuOpen) return;
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape') setMenuOpen(false); };
+    window.addEventListener('keydown', key);
+    return () => window.removeEventListener('keydown', key);
+  }, [menuOpen]);
   const signedIn = state !== 'loading' && !!state?.user;
   // the browser tab says which page is open; signed out, it says the app's name
   useEffect(() => { document.title = pageName(signedIn ? location.pathname : ''); }, [signedIn, location.pathname]);
@@ -116,7 +128,7 @@ export default function App() {
   }, [signedIn, pid, location.pathname]);
   /** Picking a project in the sidebar shows that project's version of the page you're on. */
   const switchProject = (id: string) => {
-    setProjectId(id);
+    setProjectId(id); setMenuOpen(false);
     if (location.pathname.startsWith('/projects/')) navigate(`/projects/${id}`);
     else if (location.pathname.startsWith('/leads/')) navigate('/leads');
     else if (location.pathname.startsWith('/calls/')) navigate('/calls');
@@ -136,6 +148,7 @@ export default function App() {
   };
   const stayHere = async () => { await api('POST', `/api/workspaces/${workspace.id}/open`); setMovedAway(false); };
 
+  const waiting = attention + queued + notInLeads + toCallBack;
   return (
     <SessionContext.Provider value={{ ...state, reload, openWorkspace, projectId, setProjectId }}>
       {movedAway && (
@@ -149,11 +162,19 @@ export default function App() {
         </div>
       )}
       <PhoneProvider>
-      <div className={`shell${sideHidden ? ' side-hidden' : ''}${projectId ? ' with-bar' : ''}`}>
-        {sideHidden && <button className="side-open" onClick={toggleSide} title="Show menu" aria-label="Show menu">☰</button>}
+      <div className={`shell${sideHidden && !small ? ' side-hidden' : ''}${projectId ? ' with-bar' : ''}${menuOpen ? ' menu-open' : ''}${infoOpen ? ' info-open' : ''}`}>
+        {small && (
+          <header className="topbar">
+            <button className="topbar-btn" onClick={() => setMenuOpen(true)} aria-label={waiting ? `Open menu, ${waiting} waiting` : 'Open menu'} aria-expanded={menuOpen}>☰{waiting > 0 && <span className="topbar-dot" />}</button>
+            <div className="topbar-t"><b>{pageName(location.pathname)}</b><span>{projects.find((p) => p.id === projectId)?.name ?? workspace.name}</span></div>
+            {projectId && <button className="topbar-btn info" onClick={() => setInfoOpen((o) => !o)} aria-expanded={infoOpen}>Info {infoOpen ? '▴' : '▾'}</button>}
+          </header>
+        )}
+        {small && menuOpen && <div className="side-shade" onClick={() => setMenuOpen(false)} />}
+        {sideHidden && !small && <button className="side-open" onClick={toggleSide} title="Show menu" aria-label="Show menu">☰</button>}
         <aside className="side">
           <div className="brand"><div className="logo">D</div>Dealership CRM<div className="grow" />
-            <button className="side-close" onClick={toggleSide} title="Hide menu" aria-label="Hide menu">«</button></div>
+            <button className="side-close" onClick={small ? () => setMenuOpen(false) : toggleSide} title="Hide menu" aria-label="Hide menu">«</button></div>
           <ProjectPicker workspaces={workspaces} onProject={switchProject} />
           <nav className="nav">
             <NavLink to="/leads">Leads</NavLink>

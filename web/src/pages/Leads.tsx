@@ -11,6 +11,8 @@ import WhyLost from '../components/WhyLost';
 import { TodoChip } from '../components/LeadWork';
 import NameCell from '../components/NameCell';
 import NoteCell from '../components/NoteCell';
+import LeadCards from '../components/LeadCards';
+import { useSmallScreen } from '../lib/smallScreen';
 import HScroll from '../components/HScroll';
 import CopyText from '../components/CopyText';
 
@@ -158,6 +160,11 @@ export default function Leads() {
   const spam = params.get('spam') === '1';
   const [view, setView] = useState<'list' | 'board'>(() => (localStorage.getItem('crm_leads_view') === 'board' ? 'board' : 'list'));
   const switchView = (v: 'list' | 'board') => { localStorage.setItem('crm_leads_view', v); setView(v); };
+  /** On a phone the list is cards, or the same table as on a computer. */
+  const small = useSmallScreen();
+  const [phoneTable, setPhoneTable] = useState(() => localStorage.getItem('crm_leads_phone_table') === '1');
+  const switchPhoneTable = (on: boolean) => { localStorage.setItem('crm_leads_phone_table', on ? '1' : '0'); setPhoneTable(on); switchView('list'); };
+  const cards = small && !phoneTable;
   const [reload, setReload] = useState(0);
   const [saving, setSaving] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
@@ -176,7 +183,7 @@ export default function Leads() {
   useEffect(() => {
     if (scrolledBack.current || !selected || !data) return;
     scrolledBack.current = true;
-    document.querySelector(`tr[data-lead="${selected}"]`)?.scrollIntoView({ block: 'center' });
+    document.querySelector(`[data-lead="${selected}"]`)?.scrollIntoView({ block: 'center' });
   }, [data, selected]);
 
   /** Leads matching the search, wherever they are; null while there is no answer yet. */
@@ -186,7 +193,7 @@ export default function Leads() {
   const found = useMemo(() => (hits && data ? data.leads.filter((l) => hits.has(l.id)).map((l) => l.id) : []), [hits, data]);
   const at = selected ? found.indexOf(selected) : -1;
   const elsewhere = (hits?.size ?? 0) - found.length;
-  const goTo = (id: string) => { select(id); document.querySelector(`tr[data-lead="${id}"]`)?.scrollIntoView({ block: 'center' }); };
+  const goTo = (id: string) => { select(id); document.querySelector(`[data-lead="${id}"]`)?.scrollIntoView({ block: 'center' }); };
   const step = (by: 1 | -1) => {
     if (found.length) goTo(found[at < 0 ? (by === 1 ? 0 : found.length - 1) : (at + by + found.length) % found.length]);
   };
@@ -355,7 +362,8 @@ export default function Leads() {
       </div>
       <div className="row">
         <div className="view-toggle">
-          <button className={view === 'list' ? 'on' : ''} onClick={() => switchView('list')}>List</button>
+          <button className={view === 'list' && !(small && phoneTable) ? 'on' : ''} onClick={() => (small ? switchPhoneTable(false) : switchView('list'))}>List</button>
+          {small && <button className={view === 'list' && phoneTable ? 'on' : ''} onClick={() => switchPhoneTable(true)}>Table</button>}
           <button className={view === 'board' ? 'on' : ''} onClick={() => switchView('board')}>Board</button>
         </div>
         {view === 'list' && <div className="view-toggle" role="group" aria-label="Which leads">
@@ -379,7 +387,10 @@ export default function Leads() {
       {following && takenOff && <div className="row fu-undo" role="status">{fullName(takenOff)} is off today's follow-ups. <button className="btn small" onClick={() => putBack(takenOff)}>Undo</button></div>}
       {error && <div className="err">{error}</div>}
       {view === 'board' ? (data && <LeadBoard leads={data.leads} onChanged={() => setReload((n) => n + 1)} />) : (
-      <HScroll className="card" style={{ padding: 0 }}>
+      cards && data && data.leads.length > 0 ? (
+        <LeadCards leads={data.leads} selected={selected} following={following} saving={saving} onSelect={select} onOpen={(id) => nav(`/leads/${id}`)}
+          onStatus={changeStatus} onSent={toggleSent} onSeen={dismissReturning} onTakeOff={takeOff} saveField={saveField} addComment={addComment} />
+      ) : <HScroll className="card" style={{ padding: 0 }}>
         {data && data.leads.length === 0 ? (
           <div className="empty">{following ? 'Nobody left to follow up today.' : <>No leads yet. New inquiries from your website show up here, or use Add lead for emails and calls.</>}</div>
         ) : (

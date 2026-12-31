@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, Navigate, useNavigate, useParams } from 'react-router-dom';
 import { api, get, type User } from '../api';
 import { useSession } from '../session';
+import { tabInView } from '../lib/smallScreen';
 import TemplateEditor from '../components/TemplateEditor';
 import Metrics from '../components/Metrics';
 import HelperSettings from '../components/HelperSettings';
@@ -28,7 +29,7 @@ export default function Admin() {
       <div className="head"><h1>Admin</h1><span className="muted">{workspace.name}</span></div>
       <div className="tabs">
         {tabs.map(([t, l]) => (
-          <button key={t} className={tab === t ? 'on' : ''} onClick={() => navigate(t === 'users' ? '/admin' : `/admin/${t}`)}>{l}</button>
+          <button key={t} ref={tab === t ? tabInView : undefined} className={tab === t ? 'on' : ''} onClick={() => navigate(t === 'users' ? '/admin' : `/admin/${t}`)}>{l}</button>
         ))}
       </div>
       {tab === 'users' && <UsersTab />}

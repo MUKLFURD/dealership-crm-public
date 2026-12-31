@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { api, get, projectInfoChanged, type Member, type User } from '../api';
 import { airportLabel, type Airport } from '../components/ProjectBar';
 import { useSession } from '../session';
+import { tabInView } from '../lib/smallScreen';
 import TemplateEditor from '../components/TemplateEditor';
 import VariableHelp from '../components/VariableHelp';
 import CarPhotos, { type Photo } from '../components/CarPhotos';
@@ -26,7 +27,7 @@ export default function ProjectSettings() {
     // key: every tab starts fresh when you switch to another project
     <div key={id} style={{ display: 'contents' }}>
       <div className="head"><h1>{project.name}</h1><span className="muted">{project.dealership}</span></div>
-      <div className="tabs">{TABS.map(([t, l]) => <button key={t} className={tab === t ? 'on' : ''} onClick={() => setTab(t)}>{l}</button>)}</div>
+      <div className="tabs">{TABS.map(([t, l]) => <button key={t} ref={tab === t ? tabInView : undefined} className={tab === t ? 'on' : ''} onClick={() => setTab(t)}>{l}</button>)}</div>
       {tab === 'guide' && <GuideTab id={id} />}
       {tab === 'templates' && <TemplateEditor listUrl={`/api/projects/${id}/templates`} restoreUrl={`/api/projects/${id}/templates/restore-defaults`}
         help="Starts with the default templates. Edit or delete them here; it only changes this project. Defaults you haven't edited update when the admin changes them." />}
@@ -310,15 +311,15 @@ function CarsTab({ id }: { id: string }) {
           <div className="row"><button className="btn primary" onClick={save}>Save car</button><button className="btn" onClick={() => setForm(null)}>Cancel</button></div>
         </div>
       )}
-      <table style={{ marginTop: 8 }}>
+      <table className="stack" style={{ marginTop: 8 }}>
         <thead><tr><th>Car</th><th>Price</th><th>Miles</th><th>Stock</th><th>Status</th><th /></tr></thead>
         <tbody>
           {cars.map((c) => [
             <tr key={c.id}>
               <td style={{ fontWeight: 600 }}>{[c.year, c.make, c.model, c.trim].filter(Boolean).join(' ')}</td>
-              <td>{c.price ? `$${Number(c.price).toLocaleString('en-US')}` : '-'}</td>
-              <td>{c.mileage?.toLocaleString('en-US') ?? '-'}</td><td>{c.stock_number || '-'}</td>
-              <td>{c.available ? <span className="pill s-sold">Available</span> : <span className="pill s-lost">Sold</span>}</td>
+              <td data-label="Price">{c.price ? `$${Number(c.price).toLocaleString('en-US')}` : '-'}</td>
+              <td data-label="Miles">{c.mileage?.toLocaleString('en-US') ?? '-'}</td><td data-label="Stock">{c.stock_number || '-'}</td>
+              <td data-label="Status">{c.available ? <span className="pill s-sold">Available</span> : <span className="pill s-lost">Sold</span>}</td>
               <td style={{ whiteSpace: 'nowrap' }}><button className="btn small" onClick={() => edit(c)}>Edit</button>{' '}
                 <button className="btn small danger" onClick={async () => { if (confirm('Delete this car and its photos from this project? It stays in the car library.')) { await api('DELETE', `/api/cars/${c.id}`); load(); } }}>Delete</button></td>
             </tr>,

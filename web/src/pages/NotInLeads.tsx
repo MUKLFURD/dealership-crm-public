@@ -131,12 +131,12 @@ export default function NotInLeads() {
         <>
           <div className="card"><h2>Inquiries that did not become a lead</h2>
             {inq && inq.length === 0 ? <div className="muted">None. Every inquiry from the website and lead providers is a lead.</div> : (
-              <table>
+              <table className="stack">
                 <thead><tr><th>Received</th><th>What came in</th><th>Why it is not a lead</th><th /></tr></thead>
                 <tbody>
                   {inq?.map((i) => (
                     <tr key={i.id}>
-                      <td className="muted nowrap">{when(i.received_at)}{i.source && <div>{i.source}</div>}</td>
+                      <td data-label="Received" className="muted nowrap">{when(i.received_at)}{i.source && <div>{i.source}</div>}</td>
                       <td style={{ minWidth: 260 }}>
                         <div style={{ fontWeight: 600 }}>{nameOf(i.contact) || <span className="muted">No name</span>}</div>
                         {i.contact.message && <div className="muted msg-clip" title={i.contact.message}>{i.contact.message}</div>}
@@ -144,7 +144,7 @@ export default function NotInLeads() {
                         {open === i.id && <MakeLead initial={i.contact} onCancel={() => setOpen(null)}
                           onSave={(c) => act(() => api('POST', `/api/inquiries/${i.id}/lead`, c), true).then(() => {})} />}
                       </td>
-                      <td>{WHY[i.status]}{i.error && <div className="muted" style={{ fontSize: 12 }}>{i.error}</div>}</td>
+                      <td data-label="Why">{WHY[i.status]}{i.error && <div className="muted" style={{ fontSize: 12 }}>{i.error}</div>}</td>
                       <td className="nowrap" style={{ textAlign: 'right', verticalAlign: 'top' }}>
                         <span className="row" style={{ justifyContent: 'flex-end' }}>
                           <button className="btn small" onClick={() => setRaw(raw === i.id ? null : i.id)}>{raw === i.id ? 'Hide' : 'What was sent'}</button>
@@ -162,13 +162,13 @@ export default function NotInLeads() {
           <div className="card"><h2>Emails from people who are not leads</h2>
             <div className="muted" style={{ marginBottom: 8 }}>New customers who wrote to the project mailbox, and lead-provider emails the CRM could not read. Last 90 days.</div>
             {mails && mails.length === 0 ? <div className="muted">None.</div> : (
-              <table>
+              <table className="stack">
                 <thead><tr><th>Received</th><th>From</th><th>Email</th><th /></tr></thead>
                 <tbody>
                   {mails?.map((m) => (
                     <tr key={m.id}>
-                      <td className="muted nowrap">{when(m.created_at)}</td>
-                      <td>{m.from_addr}</td>
+                      <td data-label="Received" className="muted nowrap">{when(m.created_at)}</td>
+                      <td data-label="From">{m.from_addr}</td>
                       <td style={{ minWidth: 260 }}>
                         <div style={{ fontWeight: 600 }}>{m.subject || '(no subject)'}</div>
                         <div className="muted msg-clip" title={m.text_body}>{m.text_body}</div>
@@ -200,16 +200,16 @@ export default function NotInLeads() {
             {log && <span className="muted">{log.length}</span>}
           </div>
           {log && log.length === 0 ? <div className="muted">No inquiries in this time.</div> : (
-            <table>
+            <table className="stack">
               <thead><tr><th>Received</th><th>Name</th><th>Email / phone</th><th>Source</th><th>Result</th></tr></thead>
               <tbody>
                 {log?.map((i) => (
                   <tr key={i.id}>
-                    <td className="muted nowrap">{new Date(i.received_at).toLocaleString()}</td>
-                    <td>{nameOf(i.contact) || <span className="muted">-</span>}</td>
-                    <td>{i.contact.email}{i.contact.email && i.contact.phone ? <br /> : null}{i.contact.phone}</td>
-                    <td>{i.source || <span className="muted">-</span>}</td>
-                    <td>{i.lead_id ? <Link to={`/leads/${i.lead_id}`}>Open lead</Link> : <span className={i.status === 'dismissed' ? 'muted' : 'err'}>{WHY[i.status]}</span>}</td>
+                    <td data-label="Received" className="muted nowrap">{new Date(i.received_at).toLocaleString()}</td>
+                    <td data-label="Name">{nameOf(i.contact) || <span className="muted">-</span>}</td>
+                    <td data-label="Contact">{i.contact.email}{i.contact.email && i.contact.phone ? <br /> : null}{i.contact.phone}</td>
+                    <td data-label="Source">{i.source || <span className="muted">-</span>}</td>
+                    <td data-label="Result">{i.lead_id ? <Link to={`/leads/${i.lead_id}`}>Open lead</Link> : <span className={i.status === 'dismissed' ? 'muted' : 'err'}>{WHY[i.status]}</span>}</td>
                   </tr>
                 ))}
               </tbody>

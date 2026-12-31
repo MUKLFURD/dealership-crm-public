@@ -4,7 +4,7 @@ Phase 1: login with admin and user roles, separate workspaces with their own loc
 
 ## Layout
 - `server/` Node 22 + Fastify + PostgreSQL. Each part of the CRM is its own module in `server/src/modules/<name>/` with its own tables, `service.ts`, `routes.ts` and README. Modules talk through services and events, never each other's tables, so one part can change without touching the rest.
-- `web/` React + Vite. One file per page in `web/src/pages/`.
+- `web/` React + Vite. One file per page in `web/src/pages/`. On phones (760px and narrower) the menu slides in and leads are cards; those rules are the last part of `web/src/styles.css`.
 - `deploy/` the production setup. `deploy/phone/` is the phone system (Asterisk) that signs in to SIP accounts and carries their calls.
 
 ## Run locally
