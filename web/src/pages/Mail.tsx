@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { api, ApiError, fullName, get, when, type Draft, type Email, type Lead, type LeadEvent, type MailMessage, type MailThread, type Member, type SavedDraft } from '../api';
 import { useSession } from '../session';
 import { areaInfo, timeIn } from '../lib/areaCodes';
@@ -12,6 +12,7 @@ import SavedDraftGate from '../components/SavedDraftGate';
 import { clearAiJob, jobFor, useAiJobs } from '../lib/aiJobs';
 import { loadDrafts, removeDraft } from '../lib/savedDrafts';
 import { snippetOf } from '../lib/quoted';
+import { isSmallScreen, useSmallScreen } from '../lib/smallScreen';
 import PersonMail from '../components/PersonMail';
 import ListSplit, { useListSplit } from '../components/ListSplit';
 
@@ -80,6 +81,17 @@ export default function Mail() {
   itemsRef.current = items;
   const openRef = useRef(open);
   openRef.current = open;
+  // On a phone the list and the open email take turns on the screen. The address says which one, so the phone's back button goes back to the list.
+  const small = useSmallScreen();
+  const nav = useNavigate();
+  const { state: cameFrom } = useLocation();
+  const [params, setParams] = useSearchParams();
+  const reading = small && params.has('open');
+  const nothingOpen = !cur && !open;
+  const read = () => { if (small && !reading) setParams({ open: '1' }, { state: { fromList: true } }); };
+  const toList = () => { if (cameFrom?.fromList) nav(-1); else setParams({}, { replace: true }); };
+  useEffect(() => { if (small && !reading) { setOpen(null); setSel(''); } }, [small, reading]);
+  useEffect(() => { if (reading && nothingOpen && items) toList(); }, [reading, nothingOpen, !items]); // eslint-disable-line react-hooks/exhaustive-deps
   const thread = open && open !== 'new' ? open : null;
   /** The lead whose conversation is open, from the queue or from the mailbox. */
   const leadId = cur?.lead.id ?? thread?.lead_id ?? null;
@@ -95,7 +107,7 @@ export default function Mail() {
       setItems(r.queue);
       // start on the first new lead; replies wait in the list until someone opens them. After that, as in the queue: on to the next one
       if (!stay && !openRef.current) {
-        const next = curRef.current ? r.queue[0] : r.queue.find((x) => x.section === 'first');
+        const next = curRef.current ? r.queue[0] : isSmallScreen() ? undefined : r.queue.find((x) => x.section === 'first'); // on a phone the list comes first
         setSel(next ? keyOf(next) : '');
       } setDrafting(r.drafting ?? 0);
       if (!r.drafting) setNote((n) => (n.startsWith('Writing') ? 'Done. The new first emails are in the queue.' : n));
@@ -177,13 +189,13 @@ export default function Mail() {
     if (isOpen && t.lead_id) loadLead(t.lead_id).catch(() => {});
     refresh();
   };
-  const openQueue = (x: Item) => { setOpen(null); setSel(keyOf(x)); setErr(''); };
+  const openQueue = (x: Item) => { setOpen(null); setSel(keyOf(x)); setErr(''); read(); };
   const openThread = (t: MailThread) => {
     // waiting for an answer or a first email: open it with the AI's draft
     const waiting = t.lead_id && items?.find((x) => x.lead.id === t.lead_id);
-    if (waiting) openQueue(waiting); else { setSel(''); setErr(''); setOpen(t); }
+    if (waiting) openQueue(waiting); else { setSel(''); setErr(''); setOpen(t); read(); }
   };
-  const newEmail = (id?: string) => { setSel(''); setErr(''); setWriting({ id: id ?? crypto.randomUUID(), fresh: !id }); setOpen('new'); };
+  const newEmail = (id?: string) => { setSel(''); setErr(''); setWriting({ id: id ?? crypto.randomUUID(), fresh: !id }); setOpen('new'); read(); };
   const isOpenDraft = (d: SavedDraft) => (d.lead_id ? d.lead_id === leadId : d.thread_addr ? thread?.key === d.thread_addr : open === 'new' && writing.id === d.id);
   const openDraft = (d: SavedDraft) => {
     if (isOpenDraft(d)) return;
@@ -314,7 +326,7 @@ export default function Mail() {
   const files = Object.fromEntries((extra?.files ?? []).map((f) => [f.email_id, <MailFiles key={f.id} id={f.id} files={f.files} />]));
 
   return (
-    <div className="mail-page">
+    <div className={`mail-page${reading && !nothingOpen ? ' reading' : ''}`}>
       <div className="head"><h1>Mail</h1>
         {projectId && <span className="pill">{project(projectId)}</span>}
         <span className="muted">
@@ -329,8 +341,9 @@ export default function Mail() {
         </button>
         <button className="btn small primary" onClick={() => newEmail()} disabled={!projectId}>New email</button>
       </div>
-      <div className="mail-panes">
+      <div className={`mail-panes${reading && !nothingOpen ? ' picked' : ''}`}>
         <div className="mail-list">
+          {small && err && <div className="err" style={{ padding: 12 }}>{err}</div>}
           <div className={`mail-firsts${split.height === null ? '' : ' set'}`} ref={split.top} style={{ height: split.height ?? undefined }}>
             <div className="queue-sec">New leads (first email) <span>{firsts.length}</span></div>
             {firsts.length ? firsts.map(entry) : <div className="muted queue-none">None waiting</div>}
@@ -367,6 +380,7 @@ export default function Mail() {
           </div>
         </div>
         <div className="mail-main">
+          {reading && <button className="link-btn mail-back" onClick={toList}>← All mail</button>}
           {err && <div className="err">{err}</div>}
           {open === 'new' && projectId ? (
             <>

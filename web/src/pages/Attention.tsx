@@ -41,7 +41,7 @@ export default function Attention() {
   const table = (section: string, rows: Row[], cols: 'pickup' | 'delivery' | 'sold' | 'deal', empty: string) => rows.length === 0
     ? <div className="muted">{empty}</div>
     : (
-      <table>
+      <table className="stack">
         <thead><tr><th>Customer</th><th>Project</th><th>Vehicle</th>
           {cols === 'pickup' && <th>Pick-up</th>}{cols === 'delivery' && <th>Delivery</th>}
           {cols === 'sold' && <><th>Pick-up</th><th>Delivery</th></>}
@@ -50,12 +50,12 @@ export default function Attention() {
           {rows.map((l) => (
             <tr key={l.id}>
               <td><Link to={`/leads/${l.id}`} style={{ fontWeight: 600 }}>{fullName(l)}</Link><div className="muted">{l.phone ? formatPhone(l.phone) : l.email}</div></td>
-              <td>{project(l.project_id)}</td>
-              <td>{l.vehicle_interest || <span className="muted">-</span>}</td>
-              {cols === 'pickup' && <td><b>{day(l.pickup_date)}</b></td>}
-              {cols === 'delivery' && <td><b>{day(l.delivery_date)}</b></td>}
-              {cols === 'sold' && <><td>{day(l.pickup_date) || <span className="muted">-</span>}</td><td>{day(l.delivery_date) || <span className="muted">-</span>}</td></>}
-              {cols === 'deal' && <><td>{l.last_event ? EVENT[l.last_event.kind] ?? l.last_event.kind : '-'}{l.last_event?.kind === 'note' && <div className="muted msg-clip">{l.last_event.body.text}</div>}</td><td className="muted nowrap">{when(l.last_activity_at)}</td></>}
+              <td data-label="Project">{project(l.project_id)}</td>
+              <td data-label="Vehicle">{l.vehicle_interest || <span className="muted">-</span>}</td>
+              {cols === 'pickup' && <td data-label="Pick-up"><b>{day(l.pickup_date)}</b></td>}
+              {cols === 'delivery' && <td data-label="Delivery"><b>{day(l.delivery_date)}</b></td>}
+              {cols === 'sold' && <><td data-label="Pick-up">{day(l.pickup_date) || <span className="muted">-</span>}</td><td data-label="Delivery">{day(l.delivery_date) || <span className="muted">-</span>}</td></>}
+              {cols === 'deal' && <><td data-label="Latest">{l.last_event ? EVENT[l.last_event.kind] ?? l.last_event.kind : '-'}{l.last_event?.kind === 'note' && <div className="muted msg-clip">{l.last_event.body.text}</div>}</td><td data-label="When" className="muted nowrap">{when(l.last_activity_at)}</td></>}
               <td className="nowrap" style={{ textAlign: 'right' }}>
                 {isAdmin && (confirm === `${section}:${l.id}`
                   ? <span className="row" style={{ justifyContent: 'flex-end' }}><span className="err" style={{ fontSize: 13 }}>Delete for good?</span>
@@ -77,14 +77,14 @@ export default function Attention() {
         <>
           <div className="card"><h2>To-dos due today or overdue</h2>
             {!d.todosDue?.length ? <div className="muted">Nothing due.</div> : (
-              <table>
+              <table className="stack">
                 <thead><tr><th>To do</th><th>Customer</th><th>Project</th><th>Due</th><th /></tr></thead>
                 <tbody>{d.todosDue.map((t) => (
                   <tr key={t.todo_id}>
                     <td style={{ fontWeight: 600 }}>{t.todo_text}</td>
-                    <td><Link to={`/leads/${t.id}`}>{fullName(t)}</Link><div className="muted">{t.phone ? formatPhone(t.phone) : t.email}</div></td>
-                    <td>{project(t.project_id)}</td>
-                    <td className={t.due_date < d.today ? 'err' : ''} style={{ fontWeight: 600 }}>{t.due_date < d.today ? `Overdue (${shortDate(t.due_date)})` : 'Today'}</td>
+                    <td data-label="Customer"><Link to={`/leads/${t.id}`}>{fullName(t)}</Link><div className="muted">{t.phone ? formatPhone(t.phone) : t.email}</div></td>
+                    <td data-label="Project">{project(t.project_id)}</td>
+                    <td data-label="Due" className={t.due_date < d.today ? 'err' : ''} style={{ fontWeight: 600 }}>{t.due_date < d.today ? `Overdue (${shortDate(t.due_date)})` : 'Today'}</td>
                     <td style={{ textAlign: 'right' }}><button className="btn small" onClick={async () => { await api('PATCH', `/api/todos/${t.todo_id}`, { done: true }); await load(); window.dispatchEvent(new Event('crm:attention-changed')); }}>Mark done</button></td>
                   </tr>))}</tbody>
               </table>)}

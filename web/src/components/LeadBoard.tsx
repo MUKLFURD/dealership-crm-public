@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { api, formatPhone, fullName, when, type Lead, type LeadStatus } from '../api';
 import { STATUSES, statusLabel } from './StatusPill';
 import { areaInfo } from '../lib/areaCodes';
+import { useSmallScreen } from '../lib/smallScreen';
 
 /** Lost leads are left off the board; they stay in the List view. */
 const BOARD_STATUSES = STATUSES.filter((s) => s !== 'lost');
@@ -10,6 +11,7 @@ const BOARD_STATUSES = STATUSES.filter((s) => s !== 'lost');
 /** Board view: one column per open stage. Drag a card to another column to change its stage. */
 export default function LeadBoard({ leads, onChanged }: { leads: Lead[]; onChanged: () => void }) {
   const nav = useNavigate();
+  const small = useSmallScreen();
   const [moved, setMoved] = useState<Record<string, LeadStatus>>({});
   const [over, setOver] = useState<LeadStatus | null>(null);
   const [err, setErr] = useState('');
@@ -48,6 +50,9 @@ export default function LeadBoard({ leads, onChanged }: { leads: Lead[]; onChang
                     {st === 'sold' && (l.pickup_date || l.delivery_date
                       ? <div className="board-dates">{l.pickup_date && <span>Pick-up {shortDate(l.pickup_date)}</span>}{l.delivery_date && <span>Delivery {shortDate(l.delivery_date)}</span>}</div>
                       : <div className="err" style={{ fontSize: 12 }}>No pick-up date yet</div>)}
+                    {/* cards cannot be dragged with a finger */}
+                    {small && <select className="board-move" aria-label={`Stage of ${fullName(l)}`} value={st} onClick={(e) => e.stopPropagation()} onChange={(e) => drop(l.id, e.target.value as LeadStatus)}>
+                      {BOARD_STATUSES.map((s) => <option key={s} value={s}>{statusLabel(s)}</option>)}</select>}
                     <div className="board-foot">
                       {l.email_opened_at && <span title={`Opened ${when(l.email_opened_at)}`}>👁 Opened</span>}
                       {l.answered_phone_at && <span>📞 Answered</span>}

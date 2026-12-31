@@ -48,12 +48,12 @@ export default function Projects() {
       )}
       <div className="card" style={{ padding: 0 }}>
         {projects.length === 0 ? <div className="empty">No projects yet.</div> : (
-          <table>
+          <table className="stack">
             <thead><tr><th>Project</th><th>Dealership</th><th>Address</th><th /></tr></thead>
             <tbody>
               {projects.map((p) => (
                 <tr key={p.id} className="click" onClick={() => nav(`/projects/${p.id}`)}>
-                  <td style={{ fontWeight: 600 }}>{p.name}</td><td>{p.dealership}</td><td className="muted">{p.address}</td>
+                  <td style={{ fontWeight: 600 }}>{p.name}</td><td data-label="Dealership">{p.dealership}</td><td data-label="Address" className="muted">{p.address}</td>
                   <td><Link to={`/projects/${p.id}`}>Settings</Link></td>
                 </tr>
               ))}
